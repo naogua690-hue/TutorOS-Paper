@@ -1,0 +1,10 @@
+标题：缺答案测试卷
+大题：阅读理解 | reading | 2
+1. Which season is mentioned in the notice?
+A. Spring.
+B. Winter.
+答案：A
+2. What time does the library close on Sunday?
+A. At 5 p.m.
+B. At 8 p.m.
+解析：本题故意缺失答案，用于验证存 [] 与红字提示。

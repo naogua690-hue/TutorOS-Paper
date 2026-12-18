@@ -1,0 +1,387 @@
+"""TutorOS Paper P1 standalone FastAPI server (127.0.0.1 only, offline, zero legacy DB/repo deps)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, urlparse
+
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+
+from backend.diagrams import render_diagram
+from backend.draft_check import check_paper, plan_export
+from backend.render_pdf import render_locked_document
+from backend.schema import SchemaValidationError, parse_strict_json
+from backend.store import ConflictError, NotFoundError, PaperStore
+from backend.text_parser import parse_paste_text
+
+
+_ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
+
+
+def _host_without_port(raw_host: str) -> str:
+    host = (raw_host or "").strip().lower()
+    if host.startswith("["):
+        end = host.find("]")
+        return host[: end + 1] if end != -1 else host
+    return host.split(":", 1)[0]
+
+
+def _is_local_origin(origin_or_referer: str) -> bool:
+    try:
+        parsed = urlparse(origin_or_referer)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    return _host_without_port(parsed.netloc) in _ALLOWED_HOSTS
+
+
+def create_app(data_dir: Path | str | None = None) -> FastAPI:
+    app = FastAPI(title="TutorOS Paper", version="1.0.0-p1")
+    store = PaperStore(data_dir=data_dir)
+    app.state.store = store
+
+    @app.middleware("http")
+    async def local_security_guard(request: Request, call_next):
+        host = _host_without_port(request.headers.get("host", ""))
+        if host and host not in _ALLOWED_HOSTS:
+            return JSONResponse(status_code=403, content={"detail": f"禁止非本机 Host 访问：{host}"})
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            origin = request.headers.get("origin")
+            referer = request.headers.get("referer")
+            if origin and not _is_local_origin(origin):
+                return JSONResponse(status_code=403, content={"detail": "禁止跨源写入请求。"})
+            if not origin and referer and not _is_local_origin(referer):
+                return JSONResponse(status_code=403, content={"detail": "禁止跨源 Referer 写入请求。"})
+        return await call_next(request)
+
+    async def read_strict_json_body(request: Request) -> dict[str, Any]:
+        raw = await request.body()
+        if len(raw) > 16 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="请求体过大。")
+        try:
+            data = parse_strict_json(raw)
+        except SchemaValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not isinstance(data, dict):
+            raise HTTPException(status_code=422, detail="请求体必须是 JSON 对象。")
+        return data
+
+    def make_image_resolver():
+        def resolve(block: dict[str, Any]) -> bytes:
+            aid = block.get("asset_id")
+            if not aid:
+                raise ValueError("题图缺少 asset_id。")
+            return store.get_asset(aid)
+
+        return resolve
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "service": "tutoros-paper", "phase": "p1"}
+
+    @app.post("/api/parse")
+    async def api_parse(request: Request):
+        body = await read_strict_json_body(request)
+        raw_source = body.get("raw_source", "")
+        if not isinstance(raw_source, str):
+            raise HTTPException(status_code=422, detail="raw_source 必须是字符串。")
+        result = parse_paste_text(
+            raw_source,
+            subject_id=str(body.get("subject_id") or "general"),
+            entry=str(body.get("entry") or "paste"),
+            preset=str(body.get("preset") or "a4_1"),
+            show_binding_line=bool(body.get("show_binding_line", False)),
+        )
+        checks = check_paper(result["draft"], has_asset=store.has_asset)
+        result["checks"] = checks
+        return result
+
+    @app.get("/api/papers")
+    def api_list_papers():
+        return {"papers": store.list_papers()}
+
+    @app.post("/api/papers", status_code=201)
+    async def api_create_paper(request: Request):
+        body = await read_strict_json_body(request)
+        payload = body["document"] if "document" in body and isinstance(body["document"], dict) else body
+        try:
+            saved = store.create_paper(payload)
+        except SchemaValidationError as exc:
+            raise HTTPException(status_code=422, detail={"message": str(exc), "errors": exc.errors}) from exc
+        checks = check_paper(saved, has_asset=store.has_asset)
+        return {"document": saved, "checks": checks}
+
+    @app.get("/api/papers/{paper_id}")
+    def api_get_paper(paper_id: str):
+        try:
+            doc = store.get_paper(paper_id)
+        except NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except SchemaValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        checks = check_paper(doc, has_asset=store.has_asset)
+        return {"document": doc, "checks": checks}
+
+    @app.put("/api/papers/{paper_id}")
+    async def api_update_paper(paper_id: str, request: Request):
+        body = await read_strict_json_body(request)
+        expected_revision = body.get("expected_revision")
+        expected_digest = body.get("expected_digest")
+        document = body.get("document")
+        if type(expected_revision) is not int or not isinstance(expected_digest, str) or not isinstance(document, dict):
+            raise HTTPException(
+                status_code=422,
+                detail="PUT /api/papers/{id} 必须提供 document、expected_revision 和 expected_digest。",
+            )
+        try:
+            saved = store.update_paper(
+                paper_id,
+                document,
+                expected_revision=expected_revision,
+                expected_digest=expected_digest,
+            )
+        except NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ConflictError as exc:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error_code": "revision_conflict",
+                    "message": str(exc),
+                    "current": exc.current,
+                },
+            )
+        except SchemaValidationError as exc:
+            raise HTTPException(status_code=422, detail={"message": str(exc), "errors": exc.errors}) from exc
+        checks = check_paper(saved, has_asset=store.has_asset)
+        return {"document": saved, "checks": checks}
+
+    @app.get("/api/papers/{paper_id}/revisions")
+    def api_list_revisions(paper_id: str):
+        try:
+            revs = store.list_revisions(paper_id)
+        except NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"revisions": revs}
+
+    @app.post("/api/papers/{paper_id}/restore")
+    async def api_restore_revision(paper_id: str, request: Request):
+        body = await read_strict_json_body(request)
+        try:
+            saved = store.restore_revision(
+                paper_id,
+                target_revision=int(body["target_revision"]),
+                target_digest=str(body["target_digest"]),
+                expected_revision=int(body["expected_revision"]),
+                expected_digest=str(body["expected_digest"]),
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=422, detail=f"缺少字段：{exc}") from exc
+        except NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ConflictError as exc:
+            return JSONResponse(
+                status_code=409,
+                content={"error_code": "revision_conflict", "message": str(exc), "current": exc.current},
+            )
+        checks = check_paper(saved, has_asset=store.has_asset)
+        return {"document": saved, "checks": checks}
+
+    @app.post("/api/assets")
+    async def api_upload_asset(file: UploadFile = File(...)):
+        raw = await file.read()
+        if len(raw) > 20 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="图片文件过大（上限 20MB）。")
+        try:
+            asset_id = store.save_asset(raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"asset_id": asset_id, "size": len(raw)}
+
+    @app.get("/api/assets/{asset_id}")
+    def api_get_asset(asset_id: str):
+        try:
+            raw = store.get_asset(asset_id)
+        except NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except SchemaValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        media_type = "image/png"
+        if raw[:3] == b"\xff\xd8\xff":
+            media_type = "image/jpeg"
+        elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            media_type = "image/webp"
+        return Response(content=raw, media_type=media_type, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    @app.post("/api/diagrams/render")
+    async def api_render_diagram(request: Request):
+        body = await read_strict_json_body(request)
+        spec = body.get("spec")
+        alt = str(body.get("alt") or "题图")
+        stem = str(body.get("stem") or "")
+        answers = body.get("answers")
+        sanitize = bool(body.get("sanitize", False))
+        try:
+            raw = await run_in_threadpool(
+                render_diagram, spec, alt=alt, stem=stem, answers=answers, sanitize=sanitize
+            )
+            asset_id = store.save_asset(raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"asset_id": asset_id, "alt": alt, "size": len(raw)}
+
+    @app.post("/api/papers/{paper_id}/preflight")
+    async def api_preflight(paper_id: str, request: Request):
+        body = await read_strict_json_body(request)
+        revision = body.get("revision")
+        version_digest = body.get("version_digest")
+        if type(revision) is not int or not isinstance(version_digest, str):
+            raise HTTPException(status_code=422, detail="必须提供 revision 和 version_digest。")
+        try:
+            doc = store.get_locked_snapshot(paper_id, revision, version_digest)
+        except NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ConflictError as exc:
+            return JSONResponse(
+                status_code=409,
+                content={"error_code": "revision_conflict", "message": str(exc), "current": exc.current},
+            )
+        plan = plan_export(doc, has_asset=store.has_asset)
+        plan.pop("filtered_doc", None)
+        return plan
+
+    async def _handle_render(paper_id: str, body: dict[str, Any], *, is_preview: bool):
+        revision = body.get("revision")
+        version_digest = body.get("version_digest")
+        audience = body.get("audience")
+        print_profile = body.get("print_profile")
+        fmt = "pdf" if is_preview else body.get("format")
+        skip_invalid = bool(body.get("skip_invalid", False))
+
+        if (
+            type(revision) is not int
+            or not isinstance(version_digest, str)
+            or audience not in ("student", "teacher", "teacher_quick")
+            or not isinstance(print_profile, dict)
+            or fmt not in ("word", "pdf")
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="必传参数：revision、version_digest、audience、print_profile（export 另须传 format）。",
+            )
+
+        try:
+            doc = store.get_locked_snapshot(paper_id, revision, version_digest)
+        except NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ConflictError as exc:
+            return JSONResponse(
+                status_code=409,
+                content={"error_code": "revision_conflict", "message": str(exc), "current": exc.current},
+            )
+
+        # Print profile must match locked snapshot per 05-first-build.md
+        snap_profile = doc["meta"]["print_profile"]
+        req_preset = print_profile.get("preset")
+        req_binding = bool(print_profile.get("show_binding_line", False))
+        if req_preset != snap_profile["preset"] or req_binding != bool(snap_profile["show_binding_line"]):
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error_code": "profile_mismatch",
+                    "message": "请求的版式与已保存快照不一致，请先保存最新印刷版式后再预览或导出。",
+                    "current": doc,
+                },
+            )
+
+        plan = plan_export(doc, has_asset=store.has_asset)
+        target_doc = doc
+        skip_sig = "full"
+        if plan["skipped"]:
+            if not is_preview and not skip_invalid:
+                return JSONResponse(
+                    status_code=422,
+                    content={
+                        "error_code": "export_confirmation_required",
+                        "message": "存在未修复硬错，请确认跳过清单后再导出。",
+                        "preflight": {k: v for k, v in plan.items() if k != "filtered_doc"},
+                    },
+                )
+            if not plan["can_export"]:
+                return JSONResponse(
+                    status_code=422,
+                    content={
+                        "error_code": "zero_printable_questions",
+                        "message": "跳过异常题后没有可打印题目，请先修复原稿。",
+                        "preflight": {k: v for k, v in plan.items() if k != "filtered_doc"},
+                    },
+                )
+            target_doc = plan["filtered_doc"]
+            skip_sig = "skip:" + ",".join(s["entity_id"] for s in plan["skipped"])
+        elif not plan["can_export"]:
+            return JSONResponse(
+                status_code=422,
+                content={"error_code": "zero_printable_questions", "message": "试卷中没有可打印题目。"},
+            )
+
+        try:
+            rendered = await run_in_threadpool(
+                render_locked_document,
+                target_doc,
+                audience=audience,
+                fmt=fmt,
+                preset=req_preset,
+                show_binding_line=req_binding,
+                image_resolver=make_image_resolver(),
+                skip_signature=skip_sig,
+            )
+        except (ValueError, RuntimeError, NotFoundError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        disp = f"inline; filename*=UTF-8''{quote(rendered.filename, safe='')}" if is_preview else (
+            f"attachment; filename*=UTF-8''{quote(rendered.filename, safe='')}"
+        )
+        headers = {
+            "Content-Disposition": disp,
+            "X-Paper-Id": paper_id,
+            "X-Paper-Revision": str(revision),
+            "X-Paper-Digest": version_digest,
+            "X-Paper-Audience": audience,
+            "X-Paper-Number-Map": json.dumps(plan["number_map"], ensure_ascii=True, separators=(",", ":")),
+            "X-Typst-Engine": rendered.engine_used,
+            "X-Typst-Compile-Ms": f"{rendered.compile_ms:.1f}",
+            "X-Typst-Warnings-Count": str(len(rendered.warnings)),
+            "X-Render-Cache": "hit" if rendered.cache_hit else "miss",
+        }
+        return Response(content=rendered.content, media_type=rendered.media_type, headers=headers)
+
+    @app.post("/api/papers/{paper_id}/preview")
+    async def api_preview(paper_id: str, request: Request):
+        body = await read_strict_json_body(request)
+        return await _handle_render(paper_id, body, is_preview=True)
+
+    @app.post("/api/papers/{paper_id}/export")
+    async def api_export(paper_id: str, request: Request):
+        body = await read_strict_json_body(request)
+        return await _handle_render(paper_id, body, is_preview=False)
+
+    # Mount static frontend build when present (built in P1-04)
+    dist_dir = Path(__file__).resolve().parent.parent / "web" / "dist"
+    if dist_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="static")
+
+    return app
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("backend.main:app", host="127.0.0.1", port=8790, reload=False)

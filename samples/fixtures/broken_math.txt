@@ -1,0 +1,6 @@
+标题：坏公式测试卷
+大题：计算题 | calculation | 5
+1. 计算 $\frac{1}{2} + \sqrt{4} 的值。
+答案：$\frac{5}{2}$
+2. 化简 $\frac{x+1}{2} + \unknowncmd{x}$。
+答案：$x$

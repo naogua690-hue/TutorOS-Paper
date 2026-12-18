@@ -1,0 +1,60 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "paper_missing_img_01",
+    "title": "缺图硬错测试卷",
+    "subject_id": "math",
+    "print_profile": {
+      "preset": "a4_1",
+      "show_binding_line": false
+    },
+    "revision": 1,
+    "version_digest": "085955c34c4bcf6efa921303f51ea68a34e1e3b8eb2af75ab1596e275f3c0dde",
+    "updated_at": "2026-12-18T15:05:00Z"
+  },
+  "sources": [
+    {
+      "id": "src_1",
+      "entry": "paste",
+      "raw_source": "1. 如图，求正方形面积。"
+    }
+  ],
+  "sections": [
+    {
+      "id": "sec_1",
+      "title": "几何题",
+      "section_type": "geometry",
+      "score_each": 5,
+      "student_direction": "",
+      "groups": [
+        {
+          "id": "grp_1",
+          "passage_body": "",
+          "media": [],
+          "questions": [
+            {
+              "id": "q_1",
+              "qtype": "calculation",
+              "stem": "如图，求正方形面积。",
+              "options": [],
+              "answers": [
+                "16"
+              ],
+              "explanation": "边长为4。",
+              "subparts": [],
+              "rubric": [],
+              "media": [
+                {
+                  "type": "image",
+                  "asset_id": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+                  "alt": "缺失的正方形示意图"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unparsed_blocks": []
+}

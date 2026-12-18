@@ -1,0 +1,17 @@
+.venv/
+node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.tmp/
+dist/
+build/
+*.egg-info/
+*.api.dpapi
+.env
+.env.*
+data/
+*.db
+*.sqlite3
+*.db-wal
+*.db-shm

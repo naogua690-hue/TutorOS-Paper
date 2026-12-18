@@ -1,0 +1,293 @@
+"""Pure adapter projecting PaperDocument 1.0 snapshots into print_document material dicts.
+
+Never mutates or writes back legacy structures. Enforces strict student-edition whitelist projection.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any
+
+from backend.draft_check import effective_question_score
+
+
+_SUBJECT_NAMES = {
+    "english": "英语",
+    "math": "数学",
+    "chinese": "语文",
+    "physics": "物理",
+    "chemistry": "化学",
+    "zj_science": "科学",
+    "zj_social": "社会",
+    "general": "综合",
+}
+
+_MATH_BRANCH_SUBJECTS = {"math", "physics", "chemistry", "zj_science"}
+
+
+def _num(d: Decimal) -> int | float:
+    return int(d) if d == int(d) else float(d)
+
+
+def _table_to_markdown(rows: list[list[str]]) -> str:
+    if not rows:
+        return ""
+    header = rows[0]
+    sep = ["---"] * len(header)
+    lines = [
+        "| " + " | ".join(str(c).replace("|", "\\|") for c in header) + " |",
+        "| " + " | ".join(sep) + " |",
+    ]
+    for r in rows[1:]:
+        lines.append("| " + " | ".join(str(c).replace("|", "\\|") for c in r) + " |")
+    return "\n".join(lines)
+
+
+def _normalize_section_type_for_print(section_type: str) -> str:
+    if section_type == "calculation":
+        return "solution"
+    return section_type
+
+
+def _project_question(
+    q: dict[str, Any],
+    sec: dict[str, Any],
+    grp: dict[str, Any],
+    *,
+    q_no: int,
+    sec_idx: int,
+    subject_id: str,
+    audience: str,
+    is_first_in_group: bool,
+    shared_images: list[dict[str, Any]],
+) -> tuple[dict[str, Any], Decimal]:
+    pts, _ = effective_question_score(q, sec)
+    score_dec = pts if pts is not None else Decimal("0")
+    score_val = _num(score_dec)
+
+    stem = q.get("stem") or ""
+    q_images: list[dict[str, Any]] = []
+    q_tables: list[str] = []
+
+    for m in q.get("media") or []:
+        if m["type"] == "image":
+            q_images.append(
+                {
+                    "type": "image",
+                    "storage": "local_store",
+                    "asset_id": m["asset_id"],
+                    "alt": m.get("alt") or "题图",
+                }
+            )
+        elif m["type"] == "table":
+            q_tables.append(_table_to_markdown(m["rows"]))
+
+    if q_tables:
+        table_md = "\n\n".join(q_tables)
+        stem = f"{stem}\n\n{table_md}" if stem.strip() else table_md
+
+    subparts_out: list[dict[str, Any]] = []
+    sub_answers: list[str] = []
+    for p in q.get("subparts") or []:
+        p_stem = p.get("stem") or ""
+        p_entry: dict[str, Any] = {"text": p_stem}
+        if p.get("points_value") is not None:
+            p_entry["points"] = p["points_value"]
+        subparts_out.append(p_entry)
+        for pm in p.get("media") or []:
+            if pm["type"] == "image":
+                q_images.append(
+                    {
+                        "type": "image",
+                        "storage": "local_store",
+                        "asset_id": pm["asset_id"],
+                        "alt": pm.get("alt") or "分问题图",
+                    }
+                )
+        if audience != "student":
+            p_ans = "；".join(p.get("answers") or [])
+            if p_ans:
+                sub_answers.append(p_ans)
+
+    payload: dict[str, Any] = {
+        "subject_id": subject_id,
+        "points_value": score_val,
+    }
+    if q_images:
+        payload["content"] = q_images
+    if subparts_out:
+        payload["subparts"] = subparts_out
+    if q.get("answer_lines") is not None:
+        lines = int(q["answer_lines"])
+        if lines == 0:
+            payload["answer_area"] = {"kind": "none", "lines": 0}
+        else:
+            area_kind = "working" if subject_id in _MATH_BRANCH_SUBJECTS else "lines"
+            payload["answer_area"] = {"kind": area_kind, "lines": lines}
+
+    options_texts = [o["text"] for o in (q.get("options") or [])]
+
+    projected: dict[str, Any] = {
+        "id": q["id"],
+        "no": q_no,
+        "section": sec_idx,
+        "subject_id": subject_id,
+        "qtype": q.get("qtype") or "short_answer",
+        "stem": stem,
+        "options": options_texts,
+        "points_value": score_val,
+        "payload": payload,
+    }
+
+    # Shared group passage & shared media on first question
+    passage_body = _build_group_passage(grp)
+    if passage_body or shared_images:
+        projected["passage_id"] = grp["id"]
+        projected["passage_body"] = passage_body
+        if is_first_in_group and shared_images:
+            projected["passage_payload"] = {
+                "subject_id": subject_id,
+                "content": shared_images,
+            }
+
+    # STRICT STUDENT WHITELIST: answers, explanation, rubric NEVER enter student projection
+    if audience != "student":
+        answers = list(q.get("answers") or [])
+        if not answers and sub_answers:
+            answers = sub_answers
+        projected["answers"] = answers
+        projected["explanation"] = q.get("explanation") or ""
+        rubric_lines = q.get("rubric") or []
+        if rubric_lines:
+            step_pts = _num(score_dec / Decimal(len(rubric_lines))) if score_dec > 0 else 1
+            payload["rubric"] = {
+                "max_points": score_val if score_val > 0 else len(rubric_lines),
+                "methods": [
+                    {
+                        "name": "评分参考",
+                        "steps": [{"points": step_pts, "criterion": line} for line in rubric_lines],
+                    }
+                ],
+            }
+    else:
+        projected["answers"] = []
+        projected["explanation"] = ""
+
+    return projected, score_dec
+
+
+def _build_group_passage(grp: dict[str, Any]) -> str:
+    parts: list[str] = []
+    word_bank = grp.get("word_bank") or []
+    if word_bank:
+        parts.append("备选词：" + "　".join(word_bank))
+    body = (grp.get("passage_body") or "").strip()
+    if body:
+        parts.append(body)
+    task_options = grp.get("task_options") or []
+    if task_options:
+        parts.append("\n".join(task_options))
+    for m in grp.get("media") or []:
+        if m["type"] == "table":
+            parts.append(_table_to_markdown(m["rows"]))
+    return "\n\n".join(parts).strip()
+
+
+def to_material(doc: dict[str, Any], audience: str = "student") -> dict[str, Any]:
+    """Project a PaperDocument 1.0 snapshot to the temporary material structure expected by print_document."""
+    if audience not in ("student", "teacher", "teacher_quick"):
+        raise ValueError(f"不支持的受众版本：{audience}")
+
+    meta = doc["meta"]
+    subject_id = meta.get("subject_id") or "general"
+    subject_name = _SUBJECT_NAMES.get(subject_id, subject_id)
+    base_card_id = subject_id if subject_id in _SUBJECT_NAMES else "general"
+    use_math_branch = subject_id in _MATH_BRANCH_SUBJECTS
+
+    spec_sections: list[dict[str, Any]] = []
+    paper_sections: list[dict[str, Any]] = []
+    chapters: list[dict[str, Any]] = []
+    math_items: list[dict[str, Any]] = []
+
+    total_score = Decimal("0")
+    q_no = 0
+
+    for sec_idx, sec in enumerate(doc.get("sections", [])):
+        sec_type = _normalize_section_type_for_print(sec.get("section_type") or "general")
+        score_each = sec.get("score_each")
+        if score_each is None:
+            score_each = 0
+        direction = sec.get("student_direction") or ""
+
+        spec_sections.append(
+            {
+                "title": sec.get("title") or f"大题 {sec_idx + 1}",
+                "section_type": sec_type,
+                "score_each": score_each,
+                "student_direction": direction,
+            }
+        )
+        chapters.append(
+            {
+                "title": sec.get("title") or f"大题 {sec_idx + 1}",
+                "blocks": [{"student_direction": direction}],
+            }
+        )
+
+        projected_groups: list[dict[str, Any]] = []
+        for grp in sec.get("groups", []):
+            shared_images = [
+                {
+                    "type": "image",
+                    "storage": "local_store",
+                    "asset_id": m["asset_id"],
+                    "alt": m.get("alt") or "材料题图",
+                }
+                for m in (grp.get("media") or [])
+                if m["type"] == "image"
+            ]
+            passage_body = _build_group_passage(grp)
+            grp_questions: list[dict[str, Any]] = []
+            for idx_in_grp, q in enumerate(grp.get("questions", [])):
+                q_no += 1
+                proj_q, q_score = _project_question(
+                    q,
+                    sec,
+                    grp,
+                    q_no=q_no,
+                    sec_idx=sec_idx,
+                    subject_id=subject_id,
+                    audience=audience,
+                    is_first_in_group=(idx_in_grp == 0),
+                    shared_images=shared_images,
+                )
+                total_score += q_score
+                grp_questions.append(proj_q)
+                if use_math_branch:
+                    math_items.append(proj_q)
+
+            projected_groups.append(
+                {
+                    "passage_id": grp["id"],
+                    "passage_body": passage_body,
+                    "questions": grp_questions,
+                }
+            )
+        paper_sections.append({"groups": projected_groups})
+
+    material: dict[str, Any] = {
+        "title": meta.get("title") or "未命名试卷",
+        "subject_id": subject_id,
+        "total_score": _num(total_score),
+        "resolved_spec": {
+            "subject_id": subject_id,
+            "subject_name": subject_name,
+            "base_card_id": base_card_id,
+            "print_profile": {},
+            "sections": spec_sections,
+        },
+        "paper": {"sections": paper_sections},
+        "chapters": chapters,
+    }
+    if use_math_branch:
+        material["math_items"] = math_items
+    return material

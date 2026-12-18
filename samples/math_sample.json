@@ -1,0 +1,226 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "paper_math_sample_01",
+    "title": "高一数学与物理综合练习卷",
+    "subject_id": "math",
+    "grade": "高一",
+    "minutes": 45,
+    "print_profile": {
+      "preset": "b4_2",
+      "show_binding_line": true
+    },
+    "revision": 1,
+    "version_digest": "d7115e9c26839d9b52f2d6232cacf614fe95c286b594161b06cbde6845c7d5d0",
+    "updated_at": "2026-12-18T15:00:00Z"
+  },
+  "sources": [
+    {
+      "id": "src_math_1",
+      "entry": "paste",
+      "raw_source": "标题：高一数学与物理综合练习卷\n大题：计算题 | calculation | 5\n说明：请写出必要的演算步骤。\n1. 计算：$\\frac{3}{4} + \\sqrt{16} - \\frac{1}{2}$。\n答案：$\\frac{17}{4}$\n解析：先算 $\\sqrt{16}=4$，再通分得 $\\frac{3}{4}+4-\\frac{2}{4}=\\frac{17}{4}$。\n2. 解方程组：$$\\begin{cases} 2x + y = 7 \\\\ x - y = 2 \\end{cases}$$\n答案：$x=3, y=1$\n解析：两式相加得 $3x=9$，解得 $x=3$，代入得 $y=1$。\n\n大题：几何证明与图表分析 | proof | 8\n说明：结合图形与表格信息完成下列各题。\n3. 如图，在 $\\triangle ABC$ 中，$D$ 为 $BC$ 边上一点，已知 $AD \\perp BC$，求证：$\\angle ADB = 90^\\circ$ 且 $AB^2 = AD^2 + BD^2$。\n答案：因为 $AD \\perp BC$，由垂直定义得 $\\angle ADB = 90^\\circ$；在 $\\mathrm{Rt}\\triangle ABD$ 中，由勾股定理得 $AB^2 = AD^2 + BD^2$。\n解析：利用垂直定义与勾股定理即可得证。\n4. 某小组记录了 4 次实验的温度与体积数据（见下表），请判断体积 $V$ 随温度 $T$ 变化的趋势。\n答案：随着温度 $T$ 升高，体积 $V$ 呈线性增大趋势。\n解析：每次温度升高 $10^\\circ\\mathrm{C}$，体积增加 $2\\ \\mathrm{cm}^3$。\n\n大题：多问解答题 | comprehensive | 10\n说明：本题共 2 小问，请在答题区域内作答。\n5. 已知函数 $f(x) = x^2 - 4x + 3$。\n答案：见各小问\n解析：通过配方法求顶点与零点。\n\n大题：物理受力分析压力题 | physics_force | 6\n说明：结合斜面受力示意图作答。\n6. 质量为 $m$ 的木块静止在倾角为 $30^\\circ$ 的粗糙斜面上，受重力 $G$、支持力 $N$ 和静摩擦力 $f$ 作用。求支持力 $N$ 的大小（重力加速度为 $g$）。\n答案：$\\frac{\\sqrt{3}}{2}mg$\n解析：沿垂直斜面方向受力平衡，$N = mg\\cos 30^\\circ = \\frac{\\sqrt{3}}{2}mg$。\n"
+    }
+  ],
+  "sections": [
+    {
+      "id": "sec_math_calc",
+      "title": "计算题",
+      "section_type": "calculation",
+      "score_each": 5,
+      "student_direction": "请写出必要的演算步骤。",
+      "groups": [
+        {
+          "id": "grp_math_calc_1",
+          "passage_body": "",
+          "media": [],
+          "questions": [
+            {
+              "id": "q_math_1",
+              "qtype": "calculation",
+              "stem": "计算：$\\frac{3}{4} + \\sqrt{16} - \\frac{1}{2}$。",
+              "options": [],
+              "answers": [
+                "$\\frac{17}{4}$"
+              ],
+              "explanation": "先算 $\\sqrt{16}=4$，再通分得 $\\frac{3}{4}+4-\\frac{2}{4}=\\frac{17}{4}$。",
+              "subparts": [],
+              "rubric": [],
+              "media": []
+            },
+            {
+              "id": "q_math_2",
+              "qtype": "calculation",
+              "stem": "解方程组：$$\\begin{cases} 2x + y = 7 \\\\ x - y = 2 \\end{cases}$$",
+              "options": [],
+              "answers": [
+                "$x=3, y=1$"
+              ],
+              "explanation": "两式相加得 $3x=9$，解得 $x=3$，代入得 $y=1$。",
+              "subparts": [],
+              "rubric": [],
+              "media": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sec_math_proof",
+      "title": "几何证明与图表分析",
+      "section_type": "proof",
+      "score_each": 8,
+      "student_direction": "结合图形与表格信息完成下列各题。",
+      "groups": [
+        {
+          "id": "grp_math_proof_1",
+          "passage_body": "",
+          "media": [],
+          "questions": [
+            {
+              "id": "q_math_3",
+              "qtype": "proof",
+              "stem": "如图，在 $\\triangle ABC$ 中，$D$ 为 $BC$ 边上一点，已知 $AD \\perp BC$，求证：$\\angle ADB = 90^\\circ$ 且 $AB^2 = AD^2 + BD^2$。",
+              "options": [],
+              "answers": [
+                "因为 $AD \\perp BC$，由垂直定义得 $\\angle ADB = 90^\\circ$；在 $\\mathrm{Rt}\\triangle ABD$ 中，由勾股定理得 $AB^2 = AD^2 + BD^2$。"
+              ],
+              "explanation": "利用垂直定义与勾股定理即可得证。",
+              "subparts": [],
+              "rubric": [],
+              "media": [
+                {
+                  "type": "image",
+                  "asset_id": "799a04cc748d926361a747c2d4b57e92386186e3711050a2e4ca4efcd6f4ed9b",
+                  "alt": "三角形ABC及高AD示意图"
+                }
+              ]
+            },
+            {
+              "id": "q_math_4",
+              "qtype": "table_analysis",
+              "stem": "某小组记录了 4 次实验的温度与体积数据（见下表），请判断体积 $V$ 随温度 $T$ 变化的趋势。",
+              "options": [],
+              "answers": [
+                "随着温度 $T$ 升高，体积 $V$ 呈线性增大趋势。"
+              ],
+              "explanation": "每次温度升高 $10^\\circ\\mathrm{C}$，体积增加 $2\\ \\mathrm{cm}^3$。",
+              "subparts": [],
+              "rubric": [],
+              "media": [
+                {
+                  "type": "table",
+                  "rows": [
+                    [
+                      "实验次数",
+                      "1",
+                      "2",
+                      "3",
+                      "4"
+                    ],
+                    [
+                      "温度 T (°C)",
+                      "20",
+                      "30",
+                      "40",
+                      "50"
+                    ],
+                    [
+                      "体积 V (cm³)",
+                      "12",
+                      "14",
+                      "16",
+                      "18"
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sec_math_comp",
+      "title": "多问解答题",
+      "section_type": "comprehensive",
+      "score_each": 10,
+      "student_direction": "本题共 2 小问，请在答题区域内作答。",
+      "groups": [
+        {
+          "id": "grp_math_comp_1",
+          "passage_body": "",
+          "media": [],
+          "questions": [
+            {
+              "id": "q_math_5",
+              "qtype": "comprehensive",
+              "stem": "已知函数 $f(x) = x^2 - 4x + 3$。",
+              "options": [],
+              "answers": [],
+              "explanation": "通过配方法求顶点与零点。",
+              "subparts": [
+                {
+                  "id": "q_math_5_p1",
+                  "stem": "(1) 求函数 $f(x)$ 的最小值及对应的 $x$ 值；",
+                  "answers": [
+                    "当 $x=2$ 时，最小值为 $-1$。"
+                  ],
+                  "points_value": 5,
+                  "media": []
+                },
+                {
+                  "id": "q_math_5_p2",
+                  "stem": "(2) 求方程 $f(x) = 0$ 的两个实数根。",
+                  "answers": [
+                    "$x_1 = 1, x_2 = 3$"
+                  ],
+                  "points_value": 5,
+                  "media": []
+                }
+              ],
+              "rubric": [],
+              "media": [],
+              "answer_lines": 6
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sec_phys_force",
+      "title": "物理受力分析压力题",
+      "section_type": "physics_force",
+      "score_each": 6,
+      "student_direction": "结合斜面受力示意图作答。",
+      "groups": [
+        {
+          "id": "grp_phys_force_1",
+          "passage_body": "",
+          "media": [],
+          "questions": [
+            {
+              "id": "q_phys_6",
+              "qtype": "calculation",
+              "stem": "质量为 $m$ 的木块静止在倾角为 $30^\\circ$ 的粗糙斜面上，受重力 $G$、支持力 $N$ 和静摩擦力 $f$ 作用。求支持力 $N$ 的大小（重力加速度为 $g$）。",
+              "options": [],
+              "answers": [
+                "$\\frac{\\sqrt{3}}{2}mg$"
+              ],
+              "explanation": "沿垂直斜面方向受力平衡，$N = mg\\cos 30^\\circ = \\frac{\\sqrt{3}}{2}mg$。",
+              "subparts": [],
+              "rubric": [],
+              "media": [
+                {
+                  "type": "image",
+                  "asset_id": "85a9a78af33fa9bc0f609d2433e32ed0c61c8564fafce688362444ff02211304",
+                  "alt": "斜面木块受力示意图"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unparsed_blocks": []
+}
