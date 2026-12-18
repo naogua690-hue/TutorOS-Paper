@@ -40,7 +40,22 @@ export function Editor({
   const [uploadingId, setUploadingId] = useState<string | null>(null);
 
   function jumpToEntity(issue: CheckIssue) {
-    const targetId = issue.question_id || issue.group_id || issue.section_id || issue.entity_id;
+    let targetId = issue.entity_id || issue.group_id;
+    if (targetId && !document.getElementById(`entity-${targetId}`)) {
+      for (const sec of doc.sections) {
+        for (const grp of sec.groups) {
+          for (const q of grp.questions) {
+            if (q.subparts.some((sp) => sp.id === targetId)) {
+              targetId = q.id;
+              break;
+            }
+          }
+        }
+      }
+      if (!document.getElementById(`entity-${targetId}`) && issue.group_id) {
+        targetId = issue.group_id;
+      }
+    }
     if (!targetId) return;
     onHighlight(targetId);
     const el = document.getElementById(`entity-${targetId}`);
@@ -322,10 +337,10 @@ export function Editor({
               <button
                 key={idx}
                 type="button"
-                className={`issue-item ${issue.severity}`}
+                className={`issue-item ${issue.level}`}
                 onClick={() => jumpToEntity(issue)}
               >
-                <strong>{issue.severity === "error" ? "错误" : "提示"}：</strong>
+                <strong>{issue.level === "error" ? "错误" : "提示"}：</strong>
                 <span>{issue.message}</span>
               </button>
             ))}

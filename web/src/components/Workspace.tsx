@@ -236,6 +236,11 @@ export function Workspace() {
       setIssues(res.checks.issues);
       setIsPersisted(true);
       setIsDirty(false);
+      setPdfStale(false);
+      setPdfUrl((prev) => {
+        revokePdfUrl(prev);
+        return null;
+      });
       setConflictCurrent(null);
       setStatusError(null);
     } catch (err) {
@@ -440,7 +445,7 @@ export function Workspace() {
               subjectId={doc.meta.subject_id}
               preset={doc.meta.print_profile.preset}
               showBindingLine={doc.meta.print_profile.show_binding_line}
-              onConfirmImport={(imported) => {
+              onConfirmImport={(imported, importedIssues) => {
                 runWithDirtyGuard(() => {
                   setDoc({
                     ...imported,
@@ -453,6 +458,7 @@ export function Workspace() {
                         : imported.meta.version_digest,
                     },
                   });
+                  setIssues(importedIssues);
                   setIsDirty(true);
                   setPdfStale(true);
                 });
@@ -579,10 +585,24 @@ export function Workspace() {
               <button
                 type="button"
                 className="btn"
-                onClick={() => {
-                  setDoc(conflictCurrent);
+                onClick={async () => {
+                  const latest = conflictCurrent;
+                  setDoc(latest);
+                  setIsPersisted(true);
                   setIsDirty(false);
+                  setPdfStale(false);
+                  setPdfUrl((prev) => {
+                    revokePdfUrl(prev);
+                    return null;
+                  });
                   setConflictCurrent(null);
+                  try {
+                    const refreshed = await getPaper(latest.meta.id);
+                    setDoc(refreshed.document);
+                    setIssues(refreshed.checks.issues);
+                  } catch {
+                    // keep latest if refresh fails
+                  }
                 }}
               >
                 重新载入最新
@@ -611,17 +631,29 @@ export function Workspace() {
                 <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>
                   {preflightModal.preflight.skipped.map((item, idx) => (
                     <li key={idx}>
-                      {item.original_number ? `原第 ${item.original_number} 题` : item.entity_id}：
-                      {item.reason}
+                      [{item.scope}]{" "}
+                      {item.original_numbers.length > 0
+                        ? `原第 ${item.original_numbers.join("、")} 题`
+                        : item.entity_id}
+                      ：{item.reasons.join("；")}
                     </li>
                   ))}
                 </ul>
               </div>
-              {typeof preflightModal.preflight.total_score === "number" && (
-                <div className="muted">
-                  跳过后预计总分：{preflightModal.preflight.total_score} 分
+              {Object.keys(preflightModal.preflight.number_map).length > 0 && (
+                <div style={{ fontSize: 12, marginBottom: 8 }}>
+                  <strong>重编号映射：</strong>
+                  {Object.entries(preflightModal.preflight.number_map)
+                    .map(([orig, next]) => `原${orig}→新${next}`)
+                    .join("，")}
                 </div>
               )}
+              <div className="muted">
+                原总分：{preflightModal.preflight.original_total_score} 分 → 跳过后新总分：
+                {preflightModal.preflight.new_total_score} 分（可印{" "}
+                {preflightModal.preflight.printable_question_count}/
+                {preflightModal.preflight.original_question_count} 题）
+              </div>
             </div>
             <div className="modal-footer">
               <button

@@ -2,10 +2,10 @@ import { useState } from "react";
 import type { PaperDocument, ParseResponse } from "../../../contracts/types";
 import { parseText } from "../api";
 
-const SAMPLE_MATH = `# 2026年春季九年级数学阶段测验
-
-## 一、选择题（每题 4 分）
-请选出每题最符合题意的一项。
+const SAMPLE_MATH = `标题：2026年春季九年级数学阶段测验
+学科：math
+大题：一、选择题 | single_choice | 4
+说明：请选出每题最符合题意的一项。
 
 1. 已知二次函数 $y = x^2 - 4x + 3$，则其顶点坐标为（ ）
 A. $(2, -1)$
@@ -24,13 +24,13 @@ D. $k \\ge 1$
 解析：判别式 $\\Delta = 4 - 4k > 0$，解得 $k < 1$。
 `;
 
-const SAMPLE_ENGLISH = `# 2026年春季八年级英语阅读理解专练
-
-## Part I Reading Comprehension (每题 2 分)
-Read the passage and choose the best answer.
-
-[Passage]
+const SAMPLE_ENGLISH = `标题：2026年春季八年级英语阅读理解专练
+学科：english
+大题：Part I Reading Comprehension | reading | 2
+说明：Read the passage and choose the best answer.
+材料：
 Tom likes reading books in the school library every afternoon. Yesterday he borrowed a science book about space.
+材料结束
 
 1. Where does Tom like reading books?
 A. At home
@@ -47,13 +47,14 @@ C. A science book
 D. A math book
 答案：C
 解析：原文提到 "a science book about space"。
+组结束
 `;
 
 interface PasteImportProps {
   subjectId: string;
   preset: "a4_1" | "b4_2";
   showBindingLine: boolean;
-  onConfirmImport: (draft: PaperDocument) => void;
+  onConfirmImport: (draft: PaperDocument, issues: ParseResponse["checks"]["issues"]) => void;
 }
 
 export function PasteImport({
@@ -181,7 +182,7 @@ export function PasteImport({
               type="button"
               className="btn btn-primary btn-sm"
               onClick={() => {
-                onConfirmImport(parseResult.draft);
+                onConfirmImport(parseResult.draft, parseResult.checks?.issues ?? []);
                 setParseResult(null);
                 setExpanded(false);
               }}
@@ -189,10 +190,10 @@ export function PasteImport({
               确认导入
             </button>
           </div>
-          {parseResult.summary.warnings.length > 0 && (
+          {parseResult.warnings && parseResult.warnings.length > 0 && (
             <ul style={{ margin: "4px 0 0 16px", padding: 0, fontSize: 12, color: "var(--warning)" }}>
-              {parseResult.summary.warnings.map((w, i) => (
-                <li key={i}>{w}</li>
+              {parseResult.warnings.map((w, i) => (
+                <li key={i}>{w.message}</li>
               ))}
             </ul>
           )}

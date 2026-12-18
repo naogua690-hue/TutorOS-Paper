@@ -115,17 +115,16 @@ export interface PaperDocument {
   unparsed_blocks: UnparsedBlock[];
 }
 
-export type CheckSeverity = "error" | "warning";
+export type CheckLevel = "error" | "warning";
 
 export interface CheckIssue {
+  level: CheckLevel;
   code: string;
-  severity: CheckSeverity;
+  entity_id: string;
+  field: string;
   message: string;
-  entity_id?: string;
-  section_id?: string;
+  question_no?: number;
   group_id?: string;
-  question_id?: string;
-  field?: string;
 }
 
 export interface PaperChecks {
@@ -136,17 +135,16 @@ export interface PaperChecks {
 }
 
 export interface ParseSummary {
-  section_count?: number;
-  group_count?: number;
   question_count: number;
   unparsed_count: number;
   missing_answer_count: number;
-  warnings: string[];
+  original_numbers?: number[];
 }
 
 export interface ParseResponse {
   draft: PaperDocument;
   summary: ParseSummary;
+  warnings: CheckIssue[];
   checks: PaperChecks;
 }
 
@@ -183,19 +181,23 @@ export interface ProfileMismatchError {
 }
 
 export interface PreflightSkippedItem {
+  scope: string;
   entity_id: string;
-  entity_type?: string;
-  original_number?: string;
-  reason: string;
+  original_numbers: number[];
+  reasons: string[];
 }
 
 export interface PreflightResult {
   can_export: boolean;
-  total_questions?: number;
-  printable_questions?: number;
-  total_score?: number;
+  original_question_count: number;
+  printable_question_count: number;
   skipped: PreflightSkippedItem[];
-  number_map: Record<string, string>;
+  number_map: Record<string, number>;
+  original_total_score: number;
+  new_total_score: number;
+  unparsed_count: number;
+  errors: CheckIssue[];
+  warnings: CheckIssue[];
 }
 
 export interface ExportConfirmationRequiredError {
