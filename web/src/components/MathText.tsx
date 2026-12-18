@@ -9,9 +9,9 @@ interface MathTextProps {
 export function MathText({ text, className }: MathTextProps) {
   if (!text) return null;
 
-  // Split on $$...$$ (display) or $...$ (inline)
+  // Split on $$...$$ (display) or $...$ (inline) while respecting escaped \$
   const tokens: Array<{ type: "text" | "inline" | "display"; value: string }> = [];
-  const regex = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+  const regex = /\$\$([\s\S]+?)\$\$|(?<!\\)\$([^$\n]+?)(?<!\\)\$/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -34,12 +34,12 @@ export function MathText({ text, className }: MathTextProps) {
     <span className={className} style={{ whiteSpace: "pre-wrap" }}>
       {tokens.map((tok, idx) => {
         if (tok.type === "text") {
-          return <span key={idx}>{tok.value}</span>;
+          return <span key={idx}>{tok.value.replace(/\\\$/g, "$")}</span>;
         }
         try {
           const html = katex.renderToString(tok.value, {
             displayMode: tok.type === "display",
-            throwOnError: false,
+            throwOnError: true,
             strict: false,
           });
           return (
@@ -48,8 +48,14 @@ export function MathText({ text, className }: MathTextProps) {
               dangerouslySetInnerHTML={{ __html: html }}
             />
           );
-        } catch {
-          return <span key={idx}>{tok.type === "display" ? `$$${tok.value}$$` : `$${tok.value}$`}</span>;
+        } catch (err) {
+          const raw = tok.type === "display" ? `$$${tok.value}$$` : `$${tok.value}$`;
+          const msg = err instanceof Error ? err.message : "公式语法有误";
+          return (
+            <span key={idx} className="math-error" title={msg}>
+              {raw}
+            </span>
+          );
         }
       })}
     </span>

@@ -1,7 +1,8 @@
-import type { Audience, ExportFormat } from "../../../contracts/types";
+import type { Audience, ExportFormat, PrintPreset } from "../../../contracts/types";
 
 interface ExportBarProps {
   audience: Audience;
+  preset: PrintPreset;
   revision: number;
   disabled: boolean;
   exporting: ExportFormat | null;
@@ -10,12 +11,19 @@ interface ExportBarProps {
 
 export function ExportBar({
   audience,
+  preset,
   revision,
   disabled,
   exporting,
   onExport,
 }: ExportBarProps) {
-  const audienceLabel = audience === "student" ? "学生卷" : "教师版";
+  const audienceLabel =
+    audience === "student"
+      ? "学生卷"
+      : audience === "teacher_quick"
+        ? "教师简答版"
+        : "教师版";
+  const presetLabel = preset === "b4_2" ? "B4 双栏" : "A4 单栏";
 
   return (
     <footer className="export-bar">
@@ -37,11 +45,15 @@ export function ExportBar({
           {exporting === "pdf" ? "正在导出 PDF..." : "下载当前版 PDF"}
         </button>
         {disabled && (
-          <span className="muted">请先保存当前修改后再下载</span>
+          <span className="muted">保存当前修改后即可导出成品</span>
         )}
       </div>
-      <div className="muted" style={{ fontWeight: 600 }}>
-        {audienceLabel} · r{revision}
+      <div className="export-meta">
+        <span>{audienceLabel}</span>
+        <span>·</span>
+        <span>{presetLabel}</span>
+        <span>·</span>
+        <span>r{revision}</span>
       </div>
     </footer>
   );

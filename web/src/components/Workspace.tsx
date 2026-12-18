@@ -7,6 +7,7 @@ import type {
   PaperListItem,
   PreflightResult,
   PrintProfile,
+  RevisionInfo,
 } from "../../../contracts/types";
 import {
   ApiError,
@@ -14,15 +15,18 @@ import {
   exportPaper,
   getPaper,
   listPapers,
+  listRevisions,
   previewPaperPdf,
+  restoreRevision,
   updatePaper,
 } from "../api";
+import { SUBJECT_OPTIONS } from "../constants";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
 import { PasteImport } from "./PasteImport";
 import { Preview } from "./Preview";
 
-function createEmptyDraft(subjectId = "general"): PaperDocument {
+function createEmptyDraft(subjectId = "math"): PaperDocument {
   const id = `paper_${Date.now().toString(36)}`;
   return {
     schema_version: "1.0",
@@ -50,8 +54,12 @@ export function Workspace() {
 
   const [paperList, setPaperList] = useState<PaperListItem[]>([]);
   const [showDraftMenu, setShowDraftMenu] = useState(false);
+  const [revisions, setRevisions] = useState<RevisionInfo[]>([]);
+  const [showRevisionMenu, setShowRevisionMenu] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Preview state
   const [audience, setAudience] = useState<Audience>("student");
@@ -80,6 +88,50 @@ export function Workspace() {
 
   // Mobile pane switcher
   const [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit");
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMsg) return;
+    const timer = window.setTimeout(() => setToastMsg(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [toastMsg]);
+
+  // Close popovers on outside click or Escape
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setShowDraftMenu(false);
+        setShowRevisionMenu(false);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setShowDraftMenu(false);
+        setShowRevisionMenu(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, []);
+
+  // Warn before leaving page with unsaved changes
+  useEffect(() => {
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      if (isDirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDirty]);
 
   const revokePdfUrl = useCallback((url: string | null) => {
     if (url) URL.revokeObjectURL(url);
@@ -129,7 +181,15 @@ export function Workspace() {
     if (previewMode === "print" && isPersisted && !isDirty) {
       refreshPdfPreview(doc, audience);
     }
-  }, [previewMode, audience, isPersisted, isDirty, doc.meta.revision, doc.meta.version_digest, refreshPdfPreview]);
+  }, [
+    previewMode,
+    audience,
+    isPersisted,
+    isDirty,
+    doc.meta.revision,
+    doc.meta.version_digest,
+    refreshPdfPreview,
+  ]);
 
   function handleDocChange(next: PaperDocument) {
     setDoc(next);
@@ -148,7 +208,8 @@ export function Workspace() {
     });
   }
 
-  async function handleSave(): Promise<boolean> {
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (saving) return false;
     setSaving(true);
     setStatusError(null);
     try {
@@ -165,6 +226,7 @@ export function Workspace() {
       setIsPersisted(true);
       setIsDirty(false);
       setPdfStale(false);
+      showToast(`已保存 r${res.document.meta.revision}`);
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
@@ -177,7 +239,19 @@ export function Workspace() {
     } finally {
       setSaving(false);
     }
-  }
+  }, [doc, isPersisted, saving, showToast]);
+
+  // Ctrl+S / Cmd+S shortcut
+  useEffect(() => {
+    function handleSaveShortcut(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void handleSave();
+      }
+    }
+    window.addEventListener("keydown", handleSaveShortcut);
+    return () => window.removeEventListener("keydown", handleSaveShortcut);
+  }, [handleSave]);
 
   function runWithDirtyGuard(action: () => void) {
     if (isDirty) {
@@ -202,6 +276,7 @@ export function Workspace() {
           return null;
         });
         setStatusError(null);
+        showToast(`已打开「${res.document.meta.title}」`);
       } catch (err) {
         setStatusError(err instanceof Error ? err.message : "打开草稿失败");
       }
@@ -209,6 +284,7 @@ export function Workspace() {
   }
 
   async function handleToggleDraftMenu() {
+    setShowRevisionMenu(false);
     if (!showDraftMenu) {
       try {
         const list = await listPapers();
@@ -218,6 +294,51 @@ export function Workspace() {
       }
     }
     setShowDraftMenu((v) => !v);
+  }
+
+  async function handleToggleRevisionMenu() {
+    setShowDraftMenu(false);
+    if (!isPersisted) return;
+    if (!showRevisionMenu) {
+      try {
+        const list = await listRevisions(doc.meta.id);
+        setRevisions(list);
+      } catch {
+        setRevisions([]);
+      }
+    }
+    setShowRevisionMenu((v) => !v);
+  }
+
+  async function handleRestoreRevision(rev: RevisionInfo) {
+    setShowRevisionMenu(false);
+    runWithDirtyGuard(async () => {
+      try {
+        const res = await restoreRevision(doc.meta.id, {
+          target_revision: rev.revision,
+          target_digest: rev.version_digest,
+          expected_revision: doc.meta.revision,
+          expected_digest: doc.meta.version_digest,
+        });
+        setDoc(res.document);
+        setIssues(res.checks.issues);
+        setIsPersisted(true);
+        setIsDirty(false);
+        setPdfStale(false);
+        setPdfUrl((prev) => {
+          revokePdfUrl(prev);
+          return null;
+        });
+        showToast(`已恢复到 r${rev.revision}（当前 r${res.document.meta.revision}）`);
+      } catch (err) {
+        if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
+          setConflictCurrent(err.current);
+          setShowConflictDiff(false);
+        } else {
+          setStatusError(err instanceof Error ? err.message : "恢复版本失败");
+        }
+      }
+    });
   }
 
   async function handleSaveAsCopy() {
@@ -243,6 +364,7 @@ export function Workspace() {
       });
       setConflictCurrent(null);
       setStatusError(null);
+      showToast("已另存为新副本");
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : "另存副本失败");
     }
@@ -270,6 +392,7 @@ export function Workspace() {
       a.remove();
       URL.revokeObjectURL(url);
       setPreflightModal(null);
+      showToast(`已导出 ${format === "word" ? "Word" : "PDF"}：${filename}`);
     } catch (err) {
       if (err instanceof ApiError && err.error_code === "export_confirmation_required" && err.preflight) {
         setPreflightModal({
@@ -290,36 +413,25 @@ export function Workspace() {
     0
   );
 
+  const hasKnownSubject = SUBJECT_OPTIONS.some((s) => s.value === doc.meta.subject_id);
+
   return (
     <div className="app-shell">
       {/* 顶栏 */}
       <header className="topbar">
-        <span className="brand">TutorOS Paper</span>
+        <span className="brand">
+          <span className="brand-mark" aria-hidden="true">P</span>
+          TutorOS Paper
+        </span>
 
-        <div className="topbar-group" style={{ position: "relative" }}>
+        <div className="topbar-group" ref={menuContainerRef} style={{ position: "relative" }}>
           <button type="button" className="btn btn-sm" onClick={handleToggleDraftMenu}>
             打开草稿 ▾
           </button>
           {showDraftMenu && (
-            <div
-              style={{
-                position: "absolute",
-                top: "100%",
-                left: 0,
-                marginTop: 4,
-                background: "var(--surface)",
-                border: "1px solid var(--border-strong)",
-                borderRadius: 8,
-                boxShadow: "0 8px 24px rgba(16,24,40,0.12)",
-                minWidth: 240,
-                maxHeight: 280,
-                overflowY: "auto",
-                zIndex: 50,
-                padding: 4,
-              }}
-            >
+            <div className="popover-menu">
               {paperList.length === 0 ? (
-                <div className="muted" style={{ padding: 8 }}>
+                <div className="muted" style={{ padding: 10 }}>
                   暂无已保存草稿
                 </div>
               ) : (
@@ -327,21 +439,48 @@ export function Workspace() {
                   <button
                     key={p.id}
                     type="button"
-                    className="btn"
-                    style={{
-                      width: "100%",
-                      justifyContent: "space-between",
-                      border: "none",
-                      marginBottom: 2,
-                    }}
+                    className={`popover-item ${p.id === doc.meta.id && isPersisted ? "active" : ""}`}
                     onClick={() => handleOpenPaper(p.id)}
                   >
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {p.title || p.id}
-                    </span>
+                    <span className="popover-item-title">{p.title || p.id}</span>
                     <span className="muted">r{p.revision}</span>
                   </button>
                 ))
+              )}
+            </div>
+          )}
+
+          {isPersisted && (
+            <div style={{ position: "relative" }}>
+              <button type="button" className="btn btn-sm" onClick={handleToggleRevisionMenu}>
+                历史 ▾
+              </button>
+              {showRevisionMenu && (
+                <div className="popover-menu">
+                  {revisions.length === 0 ? (
+                    <div className="muted" style={{ padding: 10 }}>
+                      暂无历史版本
+                    </div>
+                  ) : (
+                    revisions.map((rev) => (
+                      <button
+                        key={rev.revision}
+                        type="button"
+                        className={`popover-item ${rev.revision === doc.meta.revision ? "active" : ""}`}
+                        disabled={rev.revision === doc.meta.revision}
+                        onClick={() => handleRestoreRevision(rev)}
+                      >
+                        <span>
+                          版本 r{rev.revision}
+                          {rev.revision === doc.meta.revision ? "（当前）" : ""}
+                        </span>
+                        <span className="muted">
+                          {rev.updated_at ? rev.updated_at.slice(11, 16) : ""}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -378,12 +517,14 @@ export function Workspace() {
             })
           }
         >
-          <option value="math">数学</option>
-          <option value="english">英语</option>
-          <option value="chinese">语文</option>
-          <option value="science">科学</option>
-          <option value="social">文综</option>
-          <option value="general">通用</option>
+          {!hasKnownSubject && (
+            <option value={doc.meta.subject_id}>{doc.meta.subject_id}</option>
+          )}
+          {SUBJECT_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
         </select>
 
         <input
@@ -401,20 +542,24 @@ export function Workspace() {
 
         <div className="topbar-spacer" />
 
-        {statusError && <span className="badge badge-error">{statusError}</span>}
+        <div className="topbar-group">
+          {statusError && <span className="badge badge-error">{statusError}</span>}
+          {toastMsg && !statusError && <span className="badge badge-saved">{toastMsg}</span>}
 
-        <span className={`badge ${isDirty || !isPersisted ? "badge-dirty" : "badge-saved"}`}>
-          {isDirty || !isPersisted ? "未保存" : `已保存 r${doc.meta.revision}`}
-        </span>
+          <span className={`badge ${isDirty || !isPersisted ? "badge-dirty" : "badge-saved"}`}>
+            {isDirty || !isPersisted ? "未保存" : `已保存 r${doc.meta.revision}`}
+          </span>
 
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={saving}
-          onClick={handleSave}
-        >
-          {saving ? "保存中..." : "保存"}
-        </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={saving}
+            title="快捷键 Ctrl+S"
+            onClick={() => void handleSave()}
+          >
+            {saving ? "保存中..." : "保存"}
+          </button>
+        </div>
       </header>
 
       {/* 窄屏切换 */}
@@ -445,6 +590,14 @@ export function Workspace() {
               subjectId={doc.meta.subject_id}
               preset={doc.meta.print_profile.preset}
               showBindingLine={doc.meta.print_profile.show_binding_line}
+              onSelectSubject={(subj) => {
+                if (doc.sections.length === 0 && !isPersisted) {
+                  setDoc((prev) => ({
+                    ...prev,
+                    meta: { ...prev.meta, subject_id: subj },
+                  }));
+                }
+              }}
               onConfirmImport={(imported, importedIssues) => {
                 runWithDirtyGuard(() => {
                   setDoc({
@@ -461,6 +614,7 @@ export function Workspace() {
                   setIssues(importedIssues);
                   setIsDirty(true);
                   setPdfStale(true);
+                  showToast("已导入到工作区，请检查后保存");
                 });
               }}
             />
@@ -486,6 +640,8 @@ export function Workspace() {
             mode={previewMode}
             onModeChange={setPreviewMode}
             onProfileChange={handleProfileChange}
+            onSaveAndRefreshPdf={() => void handleSave()}
+            saving={saving}
             pdfUrl={pdfUrl}
             pdfLoading={pdfLoading}
             pdfError={pdfError}
@@ -497,6 +653,7 @@ export function Workspace() {
       {/* 底栏 */}
       <ExportBar
         audience={audience}
+        preset={doc.meta.print_profile.preset}
         revision={doc.meta.revision}
         disabled={!isPersisted || isDirty || pdfStale}
         exporting={exporting}
@@ -560,14 +717,7 @@ export function Workspace() {
                 ，你的本地编辑已保留，请选择处理方式：
               </p>
               {showConflictDiff && (
-                <div
-                  style={{
-                    background: "var(--surface-muted)",
-                    padding: 10,
-                    borderRadius: 6,
-                    fontSize: 12,
-                  }}
-                >
+                <div className="conflict-diff-box">
                   <div>本地卷名：{doc.meta.title}（r{doc.meta.revision}）</div>
                   <div>最新卷名：{conflictCurrent.meta.title}（r{conflictCurrent.meta.revision}）</div>
                   <div>最新更新时间：{conflictCurrent.meta.updated_at}</div>
