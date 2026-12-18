@@ -21,29 +21,11 @@ import {
   updatePaper,
 } from "../api";
 import { SUBJECT_OPTIONS } from "../constants";
+import { createEmptyDraft } from "../../../packages/paper-core/src/document";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
 import { PasteImport } from "./PasteImport";
 import { Preview } from "./Preview";
-
-function createEmptyDraft(subjectId = "math"): PaperDocument {
-  const id = `paper_${Date.now().toString(36)}`;
-  return {
-    schema_version: "1.0",
-    meta: {
-      id,
-      title: "未命名试卷",
-      subject_id: subjectId,
-      print_profile: { preset: "a4_1", show_binding_line: false },
-      revision: 1,
-      version_digest: "0".repeat(64),
-      updated_at: new Date().toISOString(),
-    },
-    sources: [],
-    sections: [],
-    unparsed_blocks: [],
-  };
-}
 
 export function Workspace() {
   const [doc, setDoc] = useState<PaperDocument>(() => createEmptyDraft("math"));
@@ -226,7 +208,7 @@ export function Workspace() {
       setIsPersisted(true);
       setIsDirty(false);
       setPdfStale(false);
-      showToast(`已保存 r${res.document.meta.revision}`);
+      setToastMsg(null);
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
@@ -544,7 +526,9 @@ export function Workspace() {
 
         <div className="topbar-group">
           {statusError && <span className="badge badge-error">{statusError}</span>}
-          {toastMsg && !statusError && <span className="badge badge-saved">{toastMsg}</span>}
+          {toastMsg && !statusError && toastMsg !== `已保存 r${doc.meta.revision}` && (
+            <span className="badge badge-info">{toastMsg}</span>
+          )}
 
           <span className={`badge ${isDirty || !isPersisted ? "badge-dirty" : "badge-saved"}`}>
             {isDirty || !isPersisted ? "未保存" : `已保存 r${doc.meta.revision}`}

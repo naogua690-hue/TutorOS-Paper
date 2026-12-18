@@ -3,7 +3,7 @@ import type { PaperDocument, ParseResponse } from "../../../contracts/types";
 import { parseText } from "../api";
 
 const SAMPLE_MATH = `标题：2026年春季九年级数学阶段测验
-大题：一、选择题 | choice | 4
+大题：选择题 | choice | 4
 说明：本大题共2小题，每小题4分，请选出最符合题意的一项。
 
 1. 已知二次函数 $y = x^2 - 4x + 3$，则其顶点坐标为（ ）
@@ -22,7 +22,7 @@ D. $k \\ge 1$
 答案：A
 解析：判别式 $\\Delta = (-2)^2 - 4k = 4 - 4k > 0$，解得 $k < 1$。
 
-大题：二、解答题 | solution | 10
+大题：解答题 | solution | 10
 说明：请写出必要的演算过程或推理步骤。
 
 3. 解方程：$\\frac{x - 1}{2} - \\frac{2x + 1}{3} = 1$。

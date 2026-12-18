@@ -250,15 +250,25 @@ def _space(doc, count: int, *, working: bool = False, follow: bool = False) -> N
         )
 
 
-def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict) -> None:
+def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict, q_count: int = 0) -> None:
     if kind == "reading":
         doc.add_paragraph(chr(65 + index), "TOSArticle")
     if kind in ("cloze", "grammar", "word_bank", "translation"):
+        blank_pat = re.compile(r"(?:[（(](\d+)[)）]\s*_{2,}|_{2,}(\d+)_{2,}|\[\[(\d+)\]\])")
+        matched_nums = [int(m[1] or m[2] or m[3]) for m in blank_pat.finditer(body)]
+        already_global = bool(
+            matched_nums
+            and first > 1
+            and min(matched_nums) >= first
+            and (q_count <= 0 or max(matched_nums) < first + q_count)
+        )
+
         def replace(m):
-            n = first + int(m[1] or m[2] or m[3]) - 1
+            raw_n = int(m[1] or m[2] or m[3])
+            n = raw_n if already_global else first + raw_n - 1
             return f"___{n}___" if kind == "cloze" else f"({n}) __________"
 
-        body = re.sub(r"(?:[（(](\d+)[)）]\s*_{2,}|_{2,}(\d+)_{2,}|\[\[(\d+)\]\])", replace, body)
+        body = blank_pat.sub(replace, body)
     lines = [s.strip() for s in body.splitlines() if s.strip()]
     count = 0
     for pos, line in enumerate(lines):
@@ -526,7 +536,8 @@ def render_word_bytes(
         heading.paragraph_format.keep_with_next = True
         if student and section_break(kind, rows[0], profile, section_no > 1):
             heading.paragraph_format.page_break_before = True
-        heading.add_run(f"{number}、{section['title']}").bold = False
+        clean_title = re.sub(r"^[一二三四五六七八九十百]+[、.．]\s*", "", section["title"]).strip() or section["title"]
+        heading.add_run(f"{number}、{clean_title}").bold = False
         points = heading.add_run(f"（{score_note}共 {sum(scores):g} 分）")
         points.bold, points.font.size = False, Pt(profile["direction_pt"])
         points._r.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), "宋体")
@@ -538,7 +549,7 @@ def render_word_bytes(
             passage = group.get("passage_body")
             shared = passage_payload(questions[0]) if student else {}
             if student and passage:
-                _passage(doc, passage, section["title"], kind, index, no + 1, profile)
+                _passage(doc, passage, section["title"], kind, index, no + 1, profile, q_count=len(questions))
             if student and shared:
                 for block in shared.get("content", []):
                     if block.get("type") == "image":

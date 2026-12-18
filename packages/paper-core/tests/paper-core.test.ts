@@ -1,0 +1,189 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  addOption,
+  addQuestion,
+  addSection,
+  addSubpart,
+  assignUnparsedBlockToGroup,
+  buildAiQuestionPrompt,
+  canRedo,
+  canUndo,
+  computeNumbering,
+  createEmptyDraft,
+  createHistory,
+  deleteQuestion,
+  formatSectionHeading,
+  moveQuestion,
+  moveSection,
+  projectDocumentForAudience,
+  pushHistory,
+  redoHistory,
+  resolvePassageBlanks,
+  stripLeadingSectionNumeral,
+  undoHistory,
+  updateQuestion,
+} from "../src/index.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SRC_DIR = path.resolve(__dirname, "../src");
+const SAMPLES_DIR = path.resolve(__dirname, "../../../samples");
+
+test("paper-core src has zero DOM, Node, or platform-specific imports", () => {
+  const forbidden = /\b(window\.|document\.(?!ts\b)|localStorage|navigator\.|process\.|node:|require\(|from\s+["']react|@capacitor|android)/;
+  for (const file of fs.readdirSync(SRC_DIR)) {
+    if (!file.endsWith(".ts")) continue;
+    const text = fs.readFileSync(path.join(SRC_DIR, file), "utf-8");
+    const nonComment = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+    assert.doesNotMatch(nonComment, forbidden, `Forbidden platform reference in ${file}`);
+  }
+});
+
+test("stripLeadingSectionNumeral and formatSectionHeading prevent duplicate numerals", () => {
+  assert.equal(stripLeadingSectionNumeral("一、选择题"), "选择题");
+  assert.equal(stripLeadingSectionNumeral("二. 解答题"), "解答题");
+  assert.equal(stripLeadingSectionNumeral("Reading Comprehension"), "Reading Comprehension");
+  assert.equal(formatSectionHeading(0, "一、选择题"), "一、选择题");
+  assert.equal(formatSectionHeading(1, "解答题"), "二、解答题");
+});
+
+test("resolvePassageBlanks handles both 1-based and already-global blanks", () => {
+  const globalBody = "First, write (5)____ carefully. Second, (6)____ your notes.";
+  assert.equal(
+    resolvePassageBlanks(globalBody, "word_bank", 5, 2),
+    "First, write (5) __________ carefully. Second, (6) __________ your notes."
+  );
+
+  const oneBasedBody = "First, write (1)____ carefully. Second, (2)____ your notes.";
+  assert.equal(
+    resolvePassageBlanks(oneBasedBody, "word_bank", 5, 2),
+    "First, write (5) __________ carefully. Second, (6) __________ your notes."
+  );
+
+  const clozeBody = "He went ___1___ school and met ___2___ friends.";
+  assert.equal(
+    resolvePassageBlanks(clozeBody, "cloze", 11, 2),
+    "He went ___11___ school and met ___12___ friends."
+  );
+});
+
+test("immutable edit commands, numbering, and undo/redo history work end-to-end", () => {
+  let doc = createEmptyDraft("math", "单元测试卷");
+  let hist = createHistory(doc);
+
+  doc = addSection(doc, { title: "选择题", section_type: "choice", score_each: 4 });
+  hist = pushHistory(hist, doc);
+
+  const sec1 = doc.sections[0];
+  const grp1 = sec1.groups[0];
+  const q1 = grp1.questions[0];
+
+  doc = updateQuestion(doc, sec1.id, grp1.id, q1.id, {
+    stem: "1 + 1 = ?",
+    answers: ["A"],
+    explanation: "基础加法",
+  });
+  doc = addQuestion(doc, sec1.id, grp1.id, {
+    stem: "2 + 2 = ?",
+    answers: ["B"],
+    points_value: 6,
+  });
+  doc = addOption(doc, sec1.id, grp1.id, q1.id, "额外选项E");
+  doc = addSubpart(doc, sec1.id, grp1.id, q1.id, { stem: "补充说明", answers: ["略"] });
+  hist = pushHistory(hist, doc);
+
+  const summary = computeNumbering(doc);
+  assert.equal(summary.questionCount, 2);
+  assert.equal(summary.totalScore, 10);
+  assert.equal(summary.sections[0].displayHeading, "一、选择题");
+  assert.equal(doc.sections[0].groups[0].questions[0].options.length, 5);
+
+  const q2Id = doc.sections[0].groups[0].questions[1].id;
+  doc = moveQuestion(doc, sec1.id, grp1.id, q2Id, -1);
+  assert.equal(doc.sections[0].groups[0].questions[0].id, q2Id);
+
+  doc = addSection(doc, { title: "解答题", section_type: "solution", score_each: 10 });
+  doc = moveSection(doc, doc.sections[1].id, -1);
+  assert.equal(doc.sections[0].title, "解答题");
+
+  doc = deleteQuestion(doc, sec1.id, grp1.id, q2Id);
+  assert.equal(computeNumbering(doc).questionCount, 2);
+
+  assert.equal(canUndo(hist), true);
+  assert.equal(canRedo(hist), false);
+  const undone = undoHistory(hist);
+  assert.equal(computeNumbering(undone.present).questionCount, 1);
+  assert.equal(canRedo(undone), true);
+  const redone = redoHistory(undone);
+  assert.equal(computeNumbering(redone.present).questionCount, 2);
+});
+
+test("projectDocumentForAudience strictly prevents student leakage on real samples", () => {
+  for (const sampleName of ["english_sample.json", "math_sample.json"]) {
+    const doc = JSON.parse(fs.readFileSync(path.join(SAMPLES_DIR, sampleName), "utf-8"));
+    const student = projectDocumentForAudience(doc, "student");
+    const teacher = projectDocumentForAudience(doc, "teacher");
+    const quick = projectDocumentForAudience(doc, "teacher_quick");
+
+    const studentJson = JSON.stringify(student);
+    assert.ok(!studentJson.includes('"answers"'), `${sampleName}: student leaked answers`);
+    assert.ok(!studentJson.includes('"explanation"'), `${sampleName}: student leaked explanation`);
+    assert.ok(!studentJson.includes('"rubric"'), `${sampleName}: student leaked rubric`);
+
+    assert.equal(student.question_count, teacher.question_count);
+    assert.equal(student.total_score, teacher.total_score);
+
+    const teacherJson = JSON.stringify(teacher);
+    assert.ok(teacherJson.includes('"answers"'));
+    assert.ok(teacherJson.includes('"explanation"'));
+
+    const quickJson = JSON.stringify(quick);
+    assert.ok(quickJson.includes('"answers"'));
+    assert.ok(!quickJson.includes('"explanation"'));
+  }
+
+  // Verify english_sample word_bank blanks are (5) and (6), NOT (9) and (10)
+  const eng = JSON.parse(fs.readFileSync(path.join(SAMPLES_DIR, "english_sample.json"), "utf-8"));
+  const studentEng = projectDocumentForAudience(eng, "student");
+  const wbSec = studentEng.sections.find((s) => s.section_type === "word_bank");
+  assert.ok(wbSec);
+  const body = wbSec.groups[0].passage_body;
+  assert.match(body, /\(5\) __________/);
+  assert.match(body, /\(6\) __________/);
+  assert.doesNotMatch(body, /\(9\)/);
+});
+
+test("assignUnparsedBlockToGroup moves block cleanly and buildAiQuestionPrompt produces valid template", () => {
+  let doc = createEmptyDraft("english", "AI 回填测试");
+  doc = addSection(doc, { title: "阅读理解", section_type: "reading", score_each: 2 });
+  doc = {
+    ...doc,
+    unparsed_blocks: [
+      {
+        span: { source_id: "src_1", start: 0, end: 12 },
+        raw: "待归类题干文本",
+        after_id: null,
+        reason: "missing_number",
+      },
+    ],
+  };
+  doc = assignUnparsedBlockToGroup(doc, 0, doc.sections[0].id, doc.sections[0].groups[0].id);
+  assert.equal(doc.unparsed_blocks.length, 0);
+  assert.equal(doc.sections[0].groups[0].questions.length, 2);
+
+  const prompt = buildAiQuestionPrompt({
+    subjectId: "math",
+    grade: "九年级",
+    topic: "二次函数",
+    sectionType: "choice",
+    questionCount: 4,
+    difficulty: "中等",
+  });
+  assert.match(prompt, /标题：九年级数学二次函数练习卷/);
+  assert.match(prompt, /大题：选择题 \| choice \| 3/);
+  assert.match(prompt, /共输出 4 题/);
+});

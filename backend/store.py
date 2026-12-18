@@ -155,17 +155,24 @@ class PaperStore:
             self._atomic_write_bytes(target, verified)
         return asset_id
 
+    @staticmethod
+    def _bundled_sample_asset(asset_id: str) -> Path:
+        return Path(__file__).resolve().parent.parent / "samples" / "assets" / f"{asset_id}.png"
+
     def has_asset(self, asset_id: str) -> bool:
         if not isinstance(asset_id, str) or not _SHA256_RE.fullmatch(asset_id):
             return False
-        return (self.assets_dir / asset_id).is_file()
+        return (self.assets_dir / asset_id).is_file() or self._bundled_sample_asset(asset_id).is_file()
 
     def get_asset(self, asset_id: str) -> bytes:
         self._assert_sha256(asset_id)
         target = self.assets_dir / asset_id
-        if not target.is_file():
-            raise NotFoundError(f"图形资产不存在：{asset_id}")
-        return verify_image_bytes(target.read_bytes())
+        if target.is_file():
+            return verify_image_bytes(target.read_bytes())
+        bundled = self._bundled_sample_asset(asset_id)
+        if bundled.is_file():
+            return verify_image_bytes(bundled.read_bytes())
+        raise NotFoundError(f"图形资产不存在：{asset_id}")
 
     # --- PaperDocument snapshots & HEAD ---
 

@@ -80,6 +80,10 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
         return resolve
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return Response(status_code=204)
+
     @app.get("/api/health")
     def health():
         return {"ok": True, "service": "tutoros-paper", "phase": "p1"}

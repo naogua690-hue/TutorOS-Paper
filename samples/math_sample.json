@@ -11,7 +11,7 @@
       "show_binding_line": true
     },
     "revision": 1,
-    "version_digest": "d7115e9c26839d9b52f2d6232cacf614fe95c286b594161b06cbde6845c7d5d0",
+    "version_digest": "c5f29a65ac91cf41a662074b02cb10f3943a1ebd575b82a24489c1752ecd2a5e",
     "updated_at": "2026-12-18T15:00:00Z"
   },
   "sources": [
@@ -90,7 +90,7 @@
               "media": [
                 {
                   "type": "image",
-                  "asset_id": "799a04cc748d926361a747c2d4b57e92386186e3711050a2e4ca4efcd6f4ed9b",
+                  "asset_id": "c357e1d5294ceac90e6cbcc3f39813146f9d3b137486e9dc76225005aaf35abd",
                   "alt": "三角形ABC及高AD示意图"
                 }
               ]
@@ -212,7 +212,7 @@
               "media": [
                 {
                   "type": "image",
-                  "asset_id": "85a9a78af33fa9bc0f609d2433e32ed0c61c8564fafce688362444ff02211304",
+                  "asset_id": "45c42af77b98a40c6d538803cb139e2fccdb83c1d451e680aa569729e41ec7b2",
                   "alt": "斜面木块受力示意图"
                 }
               ]

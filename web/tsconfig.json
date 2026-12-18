@@ -16,5 +16,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "../contracts/types.ts"]
+  "include": ["src", "../contracts/types.ts", "../packages/paper-core/src"]
 }
