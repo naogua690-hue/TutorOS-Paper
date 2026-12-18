@@ -11,6 +11,7 @@ import {
   addSubpart,
   assignUnparsedBlockToGroup,
   buildAiQuestionPrompt,
+  buildPaperBundle,
   canRedo,
   canUndo,
   computeNumbering,
@@ -18,8 +19,12 @@ import {
   createHistory,
   deleteQuestion,
   formatSectionHeading,
+  generateMobileDocx,
+  latexToOmmlBody,
   moveQuestion,
   moveSection,
+  parsePaperBundle,
+  parseZip,
   projectDocumentForAudience,
   pushHistory,
   redoHistory,
@@ -186,4 +191,78 @@ test("assignUnparsedBlockToGroup moves block cleanly and buildAiQuestionPrompt p
   assert.match(prompt, /标题：九年级数学二次函数练习卷/);
   assert.match(prompt, /大题：选择题 \| choice \| 3/);
   assert.match(prompt, /共输出 4 题/);
+});
+
+test("generateMobileDocx produces valid OOXML with OMML, table, PNG image, and zero student leakage", async () => {
+  let doc = createEmptyDraft("math", "OOXML 导出单测卷");
+  doc = addSection(doc, { title: "解答题", section_type: "calculation", score_each: 10 });
+  const sec = doc.sections[0];
+  const grp = sec.groups[0];
+  const q = grp.questions[0];
+  const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  const assetId = "a".repeat(64);
+
+  doc = updateQuestion(doc, sec.id, grp.id, q.id, {
+    stem: "计算 $\\frac{x+1}{2} + \\sqrt{y}$ 的值",
+    answers: ["SECRET_ANS_MAIN"],
+    explanation: "SECRET_EXPLANATION_TEXT",
+    media: [
+      { type: "table", rows: [["x", "1"], ["y", "4"]] },
+      { type: "image", asset_id: assetId, alt: "示意图", width_mm: 80 },
+    ],
+  });
+  doc = addSubpart(doc, sec.id, grp.id, q.id, {
+    stem: "求 $x^2$ 的值",
+    answers: ["SECRET_SUBPART_ANS"],
+  });
+
+  const omml = latexToOmmlBody("\\frac{a}{b} + \\sqrt{c}");
+  assert.match(omml, /<m:f>/);
+  assert.match(omml, /<m:rad>/);
+
+  const studentSnap = projectDocumentForAudience(doc, "student");
+  const studentDocx = generateMobileDocx(studentSnap, { [assetId]: fakePng });
+  const entries = await parseZip(studentDocx);
+  assert.ok(entries["[Content_Types].xml"]);
+  assert.ok(entries["word/document.xml"]);
+  assert.ok(entries["word/media/image1.png"]);
+
+  const docXml = new TextDecoder().decode(entries["word/document.xml"]);
+  assert.match(docXml, /<m:oMath>/);
+  assert.match(docXml, /<m:f>/);
+  assert.match(docXml, /<m:rad>/);
+  assert.match(docXml, /<w:tbl>/);
+  assert.match(docXml, /<w:drawing>/);
+  assert.doesNotMatch(docXml, /SECRET_ANS_MAIN/);
+  assert.doesNotMatch(docXml, /SECRET_SUBPART_ANS/);
+  assert.doesNotMatch(docXml, /SECRET_EXPLANATION_TEXT/);
+});
+
+test("buildPaperBundle and parsePaperBundle roundtrip with assets and reject corrupted bundles", async () => {
+  let doc = createEmptyDraft("math", "离线包往返测试");
+  doc = addSection(doc, { title: "选择题", section_type: "choice", score_each: 5 });
+  const sec = doc.sections[0];
+  const grp = sec.groups[0];
+  const q = grp.questions[0];
+  const assetId = "b".repeat(64);
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+
+  doc = updateQuestion(doc, sec.id, grp.id, q.id, {
+    stem: "看图选答案",
+    media: [{ type: "image", asset_id: assetId, alt: "图1", width_mm: 60 }],
+  });
+
+  const bundleBytes = buildPaperBundle(doc, { [assetId]: { bytes: pngBytes, ext: "png" } });
+  const parsed = await parsePaperBundle(bundleBytes);
+  assert.equal(parsed.manifest.format, "tutoros-paper-bundle");
+  assert.equal(parsed.manifest.version, 1);
+  assert.equal(parsed.manifest.paper_id, doc.meta.id);
+  assert.deepEqual(parsed.manifest.asset_ids, [assetId]);
+  assert.equal(parsed.document.meta.title, "离线包往返测试");
+  assert.deepEqual(parsed.assets[assetId].bytes, pngBytes);
+
+  await assert.rejects(
+    () => parsePaperBundle(new Uint8Array([1, 2, 3, 4])),
+    /无效的 ZIP 文件/
+  );
 });

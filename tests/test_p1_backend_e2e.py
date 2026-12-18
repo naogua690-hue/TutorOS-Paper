@@ -224,3 +224,60 @@ def test_backend_to_material_and_word_pdf_exports(tmp_path: Path):
         },
     )
     assert resp_stale.status_code == 409
+
+
+def test_paper_zip_bundle_roundtrip_and_validation(tmp_path: Path):
+    import io
+    import zipfile
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+
+    app = create_app(data_dir=tmp_path)
+    client = TestClient(app)
+
+    from PIL import Image
+
+    png_buf = io.BytesIO()
+    Image.new("RGB", (2, 2), color=(255, 0, 0)).save(png_buf, format="PNG")
+    png_bytes = png_buf.getvalue()
+    up_resp = client.post("/api/assets", files={"file": ("fig.png", png_bytes, "image/png")})
+    assert up_resp.status_code == 200
+    asset_id = up_resp.json()["asset_id"]
+
+    doc = json.loads((SAMPLES_DIR / "math_sample.json").read_text(encoding="utf-8"))
+    doc["meta"]["title"] = "离线包测试卷"
+    doc["sections"][0]["groups"][0]["questions"][0]["media"] = [
+        {"type": "image", "asset_id": asset_id, "alt": "几何图"}
+    ]
+    create_resp = client.post("/api/papers", json=doc)
+    assert create_resp.status_code == 201, create_resp.text
+    paper_id = create_resp.json()["document"]["meta"]["id"]
+
+    bundle_resp = client.get(f"/api/papers/{paper_id}/bundle")
+    assert bundle_resp.status_code == 200
+    assert bundle_resp.headers["content-type"].startswith("application/zip")
+
+    with zipfile.ZipFile(io.BytesIO(bundle_resp.content), "r") as zf:
+        names = set(zf.namelist())
+        assert "manifest.json" in names
+        assert "paper.json" in names
+        assert f"assets/{asset_id}.png" in names
+
+    # Import into a fresh isolated store
+    app2 = create_app(data_dir=tmp_path / "store2")
+    client2 = TestClient(app2)
+    imp_resp = client2.post(
+        "/api/papers/import-bundle",
+        files={"file": ("test.paper.zip", bundle_resp.content, "application/zip")},
+    )
+    assert imp_resp.status_code == 201
+    imported_doc = imp_resp.json()["document"]
+    assert imported_doc["meta"]["title"] == "离线包测试卷"
+    assert client2.get(f"/api/assets/{asset_id}").status_code == 200
+
+    # Invalid ZIP returns 422
+    bad_resp = client2.post(
+        "/api/papers/import-bundle",
+        files={"file": ("bad.paper.zip", b"not-a-zip", "application/zip")},
+    )
+    assert bad_resp.status_code == 422

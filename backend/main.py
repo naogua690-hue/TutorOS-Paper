@@ -1,7 +1,11 @@
 """TutorOS Paper P1 standalone FastAPI server (127.0.0.1 only, offline, zero legacy DB/repo deps)."""
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -14,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.diagrams import render_diagram
 from backend.draft_check import check_paper, plan_export
 from backend.render_pdf import render_locked_document
-from backend.schema import SchemaValidationError, parse_strict_json
+from backend.schema import SchemaValidationError, parse_strict_json, validate_paper_document
 from backend.store import ConflictError, NotFoundError, PaperStore
 from backend.text_parser import parse_paste_text
 
@@ -221,6 +225,112 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
         elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
             media_type = "image/webp"
         return Response(content=raw, media_type=media_type, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    def _collect_asset_ids(doc: dict[str, Any]) -> list[str]:
+        seen: list[str] = []
+        for sec in doc.get("sections", []):
+            for grp in sec.get("groups", []):
+                for m in grp.get("media", []):
+                    if m.get("type") == "image" and m.get("asset_id") and m["asset_id"] not in seen:
+                        seen.append(m["asset_id"])
+                for q in grp.get("questions", []):
+                    for m in q.get("media", []):
+                        if m.get("type") == "image" and m.get("asset_id") and m["asset_id"] not in seen:
+                            seen.append(m["asset_id"])
+        return seen
+
+    @app.get("/api/papers/{paper_id}/bundle")
+    def api_export_paper_bundle(paper_id: str):
+        try:
+            doc = store.get_paper(paper_id)
+        except NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        asset_ids = _collect_asset_ids(doc)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for asset_id in asset_ids:
+                try:
+                    raw = store.get_asset(asset_id)
+                except (NotFoundError, SchemaValidationError) as exc:
+                    raise HTTPException(status_code=422, detail=f"缺少或无效的引用资产 {asset_id}：{exc}") from exc
+                ext = "png"
+                if raw[:3] == b"\xff\xd8\xff":
+                    ext = "jpg"
+                elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+                    ext = "webp"
+                zf.writestr(f"assets/{asset_id}.{ext}", raw)
+
+            manifest = {
+                "format": "tutoros-paper-bundle",
+                "version": 1,
+                "paper_id": doc["meta"].get("paper_id") or doc["meta"].get("id") or paper_id,
+                "title": doc["meta"]["title"],
+                "subject_id": doc["meta"]["subject_id"],
+                "revision": doc["meta"]["revision"],
+                "version_digest": doc["meta"].get("version_digest", ""),
+                "asset_ids": asset_ids,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+            zf.writestr("paper.json", json.dumps(doc, ensure_ascii=False, indent=2))
+
+        title = str(doc.get("meta", {}).get("title") or paper_id).strip() or paper_id
+        safe_title = "".join(ch if ch not in '\\/:*?"<>|' else "_" for ch in title)
+        filename = f"{safe_title}.paper.zip"
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+        )
+
+    @app.post("/api/papers/import-bundle", status_code=201)
+    async def api_import_paper_bundle(file: UploadFile = File(...)):
+        raw = await file.read()
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(raw), "r")
+        except zipfile.BadZipFile as exc:
+            raise HTTPException(status_code=422, detail="无效的 .paper.zip 文件。") from exc
+
+        with zf:
+            names = set(zf.namelist())
+            if "manifest.json" not in names or "paper.json" not in names:
+                raise HTTPException(status_code=422, detail="无效的 .paper.zip：缺少 manifest.json 或 paper.json。")
+            try:
+                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                paper_doc = json.loads(zf.read("paper.json").decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise HTTPException(status_code=422, detail="无效的 .paper.zip：JSON 解析失败。") from exc
+
+            if not isinstance(manifest, dict) or manifest.get("format") != "tutoros-paper-bundle" or manifest.get("version") != 1:
+                raise HTTPException(status_code=422, detail="不支持的 .paper.zip 清单格式或版本。")
+
+            try:
+                validate_paper_document(paper_doc)
+            except SchemaValidationError as exc:
+                raise HTTPException(status_code=422, detail=f"paper.json 校验失败：{exc}") from exc
+
+            asset_entries = {
+                name.split("/", 1)[1].rsplit(".", 1)[0]: name
+                for name in names
+                if name.startswith("assets/") and "." in name.split("/", 1)[1]
+            }
+            for asset_id in _collect_asset_ids(paper_doc):
+                entry_name = asset_entries.get(asset_id)
+                if not entry_name:
+                    raise HTTPException(status_code=422, detail=f"缺少引用的图片资产：{asset_id}")
+                asset_bytes = zf.read(entry_name)
+                actual_sha = hashlib.sha256(asset_bytes).hexdigest()
+                if actual_sha != asset_id:
+                    raise HTTPException(status_code=422, detail=f"图片资产 SHA-256 校验不匹配：{asset_id}")
+                try:
+                    store.save_asset(asset_bytes)
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        saved = store.create_paper(paper_doc)
+        checks = check_paper(saved, has_asset=store.has_asset)
+        return {"document": saved, "checks": checks}
 
     @app.post("/api/diagrams/render")
     async def api_render_diagram(request: Request):

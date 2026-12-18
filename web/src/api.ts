@@ -1,5 +1,6 @@
 import type {
   Audience,
+  CheckIssue,
   ExportConfirmationRequiredError,
   ExportFormat,
   PaperDocument,
@@ -246,4 +247,29 @@ export async function exportPaper(
   const filename = match ? decodeURIComponent(match[1]) : `paper.${params.format === "word" ? "docx" : "pdf"}`;
   const blob = await res.blob();
   return { blob, filename };
+}
+
+export async function exportPaperBundle(paperId: string): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(`/api/papers/${encodeURIComponent(paperId)}/bundle`);
+  if (!res.ok) {
+    return parseErrorResponse(res);
+  }
+  const cd = res.headers.get("Content-Disposition") || "";
+  const match = cd.match(/filename\*=UTF-8''([^;]+)/i);
+  const filename = match ? decodeURIComponent(match[1]) : `${paperId}.paper.zip`;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function importPaperBundle(file: File): Promise<{ document: PaperDocument; checks: CheckIssue[] }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch("/api/papers/import-bundle", {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    return parseErrorResponse(res);
+  }
+  return (await res.json()) as { document: PaperDocument; checks: CheckIssue[] };
 }

@@ -13,7 +13,9 @@ import {
   ApiError,
   createPaper,
   exportPaper,
+  exportPaperBundle,
   getPaper,
+  importPaperBundle,
   listPapers,
   listRevisions,
   previewPaperPdf,
@@ -24,6 +26,8 @@ import { SUBJECT_OPTIONS } from "../constants";
 import { canRedo, canUndo, createHistory, pushHistory, redoHistory, undoHistory } from "../../../packages/paper-core/src/history";
 import { computeNumbering } from "../../../packages/paper-core/src/numbering";
 import { addSection, createEmptyDraft, updateMeta } from "../../../packages/paper-core/src/document";
+import { projectDocumentForAudience } from "../../../packages/paper-core/src/filter";
+import { generateMobileDocx } from "../../../packages/paper-core/src/ooxml";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
 import { PasteImport } from "./PasteImport";
@@ -435,6 +439,85 @@ export function Workspace() {
   const totalQuestions = numbering.questionCount;
   const hasKnownSubject = SUBJECT_OPTIONS.some((s) => s.value === doc.meta.subject_id);
 
+  const bundleInputRef = useRef<HTMLInputElement | null>(null);
+  const [showMobileEntry, setShowMobileEntry] = useState(true);
+
+  const handleExportBundle = async () => {
+    if (!isPersisted || isDirty) {
+      setToastMsg("请先保存当前试卷再导出 .paper.zip");
+      return;
+    }
+    try {
+      const res = await exportPaperBundle(doc.meta.id);
+      const url = URL.createObjectURL(res.blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      setToastMsg("已导出 .paper.zip 离线包");
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : "导出 .paper.zip 失败");
+    }
+  };
+
+  const handleImportBundle = async (file: File) => {
+    try {
+      const res = await importPaperBundle(file);
+      loadDocument(res.document, res.checks);
+      setIsPersisted(true);
+      setShowMobileEntry(false);
+      setToastMsg("已导入 .paper.zip 草稿");
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : "导入 .paper.zip 失败");
+    }
+  };
+
+  const handleOfflineMobileDocx = async () => {
+    try {
+      const assets: Record<string, Uint8Array> = {};
+      const ids = new Set<string>();
+      for (const sec of doc.sections) {
+        for (const grp of sec.groups) {
+          for (const m of grp.media ?? []) {
+            if (m.type === "image" && m.asset_id) ids.add(m.asset_id);
+          }
+          for (const q of grp.questions) {
+            for (const m of q.media ?? []) {
+              if (m.type === "image" && m.asset_id) ids.add(m.asset_id);
+            }
+          }
+        }
+      }
+      await Promise.all(
+        Array.from(ids).map(async (id) => {
+          try {
+            const resp = await fetch(`/api/assets/${encodeURIComponent(id)}`);
+            if (resp.ok) {
+              assets[id] = new Uint8Array(await resp.arrayBuffer());
+            }
+          } catch {
+            // Pure offline mode: ignore network errors when asset is not cached
+          }
+        })
+      );
+      const snapshot = projectDocumentForAudience(doc as any, audience);
+      const docxBytes = generateMobileDocx(snapshot, assets);
+      const blob = new Blob([docxBytes.buffer as ArrayBuffer], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${doc.meta.title || "paper"}-${audience}.docx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setToastMsg("已本地离线生成 Word (.docx)");
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : "离线生成 Word 失败");
+    }
+  };
+
   return (
     <div className="app-shell" ref={el => { if (el) el.inert = saving; }}>
       {/* 顶栏 */}
@@ -521,6 +604,36 @@ export function Workspace() {
           >
             新建试卷
           </button>
+
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!isPersisted}
+            title="导出 .paper.zip 离线包"
+            onClick={() => void handleExportBundle()}
+          >
+            导出 .paper.zip
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-sm"
+            title="导入 .paper.zip 离线包"
+            onClick={() => bundleInputRef.current?.click()}
+          >
+            导入 .paper.zip
+          </button>
+          <input
+            ref={bundleInputRef}
+            type="file"
+            accept=".zip,.paper.zip"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void handleImportBundle(file);
+            }}
+          />
         </div>
 
         <select
@@ -576,22 +689,92 @@ export function Workspace() {
         onClick={() => { setStatusError(null); setToastMsg(null); }}>{statusError || toastMsg} ×</button>}
 
       <div className="mobile-tabs">
-        <button className={`btn btn-sm ${mobilePane === "outline" ? "btn-primary" : ""}`} onClick={() => setMobilePane("outline")}>大纲</button>
         <button
           type="button"
-          className={`btn btn-sm ${mobilePane === "edit" ? "btn-primary" : ""}`}
-          onClick={() => setMobilePane("edit")}
+          className={`btn btn-sm ${showMobileEntry ? "btn-primary" : ""}`}
+          onClick={async () => {
+            setShowMobileEntry((v) => !v);
+            try {
+              setPaperList(await listPapers());
+            } catch {
+              // ignore offline
+            }
+          }}
+        >
+          入口
+        </button>
+        <button className={`btn btn-sm ${mobilePane === "outline" && !showMobileEntry ? "btn-primary" : ""}`} onClick={() => { setShowMobileEntry(false); setMobilePane("outline"); }}>大纲</button>
+        <button
+          type="button"
+          className={`btn btn-sm ${mobilePane === "edit" && !showMobileEntry ? "btn-primary" : ""}`}
+          onClick={() => { setShowMobileEntry(false); setMobilePane("edit"); }}
         >
           编辑 ({totalQuestions} 题)
         </button>
         <button
           type="button"
-          className={`btn btn-sm ${mobilePane === "preview" ? "btn-primary" : ""}`}
-          onClick={() => setMobilePane("preview")}
+          className={`btn btn-sm ${mobilePane === "preview" && !showMobileEntry ? "btn-primary" : ""}`}
+          onClick={() => { setShowMobileEntry(false); setMobilePane("preview"); }}
         >
           预览
         </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => void handleOfflineMobileDocx()}
+        >
+          离线 Word
+        </button>
       </div>
+
+      {showMobileEntry && (
+        <section className="mobile-entry-card" aria-label="移动端双入口">
+          <div className="mobile-entry-actions">
+            <button
+              type="button"
+              className="btn btn-primary mobile-entry-btn"
+              onClick={() => {
+                setShowMobileEntry(false);
+                setMobilePane("edit");
+              }}
+            >
+              新建 / 粘贴出题
+            </button>
+            <button
+              type="button"
+              className="btn mobile-entry-btn"
+              onClick={async () => {
+                try {
+                  setPaperList(await listPapers());
+                } catch {
+                  // ignore offline
+                }
+              }}
+            >
+              打开已有草稿 ({paperList.length})
+            </button>
+          </div>
+          {paperList.length > 0 && (
+            <div className="mobile-draft-list">
+              {paperList.slice(0, 6).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="mobile-draft-item"
+                  onClick={() => {
+                    void handleOpenPaper(p.id);
+                    setShowMobileEntry(false);
+                    setMobilePane("edit");
+                  }}
+                >
+                  <span>{p.title || "未命名试卷"}</span>
+                  <span className="muted">r{p.revision}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 主工作区 */}
       <main className={`workspace-main ${outlineOpen ? "" : "hide-outline"} ${previewOpen ? "" : "hide-preview"}`}>

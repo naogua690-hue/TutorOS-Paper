@@ -5,3 +5,6 @@ export * from "./filter.ts";
 export * from "./document.ts";
 export * from "./history.ts";
 export * from "./prompt.ts";
+export * from "./zip.ts";
+export * from "./ooxml.ts";
+export * from "./bundle.ts";
