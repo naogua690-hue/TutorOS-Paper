@@ -1,3 +1,4 @@
+import { PromptDialog } from "./PromptDialog";
 import { useState } from "react";
 import type { PaperDocument, ParseResponse } from "../../../contracts/types";
 import { parseText } from "../api";
@@ -59,7 +60,7 @@ interface PasteImportProps {
   subjectId: string;
   preset: "a4_1" | "b4_2";
   showBindingLine: boolean;
-  onSelectSubject?: (subjectId: string) => void;
+  grade?: string;
   onConfirmImport: (draft: PaperDocument, issues: ParseResponse["checks"]["issues"]) => void;
 }
 
@@ -67,7 +68,7 @@ export function PasteImport({
   subjectId,
   preset,
   showBindingLine,
-  onSelectSubject,
+  grade,
   onConfirmImport,
 }: PasteImportProps) {
   const [expanded, setExpanded] = useState(false);
@@ -83,6 +84,7 @@ export function PasteImport({
       return;
     }
     setLoading(true);
+    setParseResult(null);
     setError(null);
     try {
       const res = await parseText({
@@ -106,7 +108,6 @@ export function PasteImport({
     setRawText(sample);
     setParseResult(null);
     setError(null);
-    onSelectSubject?.(kind);
     void runParse(sample, kind);
   }
 
@@ -115,9 +116,13 @@ export function PasteImport({
       <div className="card-header">
         <div className="card-header-title">
           <span className="card-title">粘贴导入</span>
-          <span className="muted">支持离线识别大题、材料、公式与答案</span>
+
         </div>
         <div className="topbar-group">
+          <PromptDialog subjectId={subjectId} grade={grade} onPaste={() => {
+            setExpanded(true);
+            requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".import-body textarea")?.focus());
+          }} />
           <button
             type="button"
             className="btn btn-sm"
@@ -128,6 +133,7 @@ export function PasteImport({
           <button
             type="button"
             className="btn btn-sm btn-subtle"
+            disabled={loading}
             onClick={() => handleLoadSample(subjectId === "english" ? "english" : "math")}
           >
             加载示例
@@ -142,7 +148,8 @@ export function PasteImport({
             rows={7}
             placeholder={`粘贴试卷文本，例如：\n标题：阶段测验\n大题：一、选择题 | choice | 4\n材料：共享阅读短文... 材料结束\n1. 题干（支持 $x^2+1$ 公式）\nA. 选项一\n答案：A\n解析：解析内容`}
             value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
+            disabled={loading}
+            onChange={(e) => { setRawText(e.target.value); setParseResult(null); }}
           />
           <div className="field-row" style={{ marginTop: 8, marginBottom: 0, justifyContent: "space-between" }}>
             <div className="topbar-group">

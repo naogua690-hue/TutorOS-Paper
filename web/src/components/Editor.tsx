@@ -1,4 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import * as edit from "../../../packages/paper-core/src/document";
+import { computeNumbering, resolveQuestionScore, resolvePassageBlanks } from "../../../packages/paper-core/src/numbering";
+import { MathText } from "./MathText";
+import { renderMedia } from "./Preview";
 import type {
   CheckIssue,
   MediaItem,
@@ -14,16 +18,14 @@ import { DIAGRAM_PRESETS, SECTION_TYPE_OPTIONS } from "../constants";
 
 const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
-function uid(prefix: string): string {
-  return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
-}
-
 interface EditorProps {
   doc: PaperDocument;
   issues: CheckIssue[];
   highlightedId: string | null;
-  onHighlight: (id: string | null) => void;
-  onChange: (next: PaperDocument) => void;
+  onHighlight: (id: string) => void;
+  onAddSection: () => void;
+  numbering: ReturnType<typeof computeNumbering>;
+  onChange: (next: PaperDocument, checks?: CheckIssue[]) => void;
 }
 
 function MediaEditorList({
@@ -161,6 +163,8 @@ export function Editor({
   issues,
   highlightedId,
   onHighlight,
+  numbering,
+  onAddSection,
   onChange,
 }: EditorProps) {
   const [showSources, setShowSources] = useState(false);
@@ -170,7 +174,56 @@ export function Editor({
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [expandedGroupExtras, setExpandedGroupExtras] = useState<Record<string, boolean>>({});
 
+
+  const [active, setActive] = useState<string | null>(null);
+  const pointerDown = useRef(false);
+  const [material, setMaterial] = useState<string | null>(null);
+  const [targets, setTargets] = useState<Record<number, string>>({});
+  const latest = useRef({ doc, onChange });
+  latest.current = { doc, onChange };
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    if (!document.getElementById(`entity-${active}`)) {
+      setActive(null);
+      return;
+    }
+    function closeOutside(event: Event) {
+      if (!event.composedPath().some(node => node instanceof HTMLElement && node.classList.contains("question-block"))) {
+        setActive(current => current === active ? null : current);
+      }
+    }
+    // Wait for click to avoid moving another question out from under the pointer.
+    function startPointer() { pointerDown.current = true; }
+    function endPointer() { pointerDown.current = false; }
+    document.addEventListener("pointerdown", startPointer, true);
+    document.addEventListener("pointerup", endPointer, true);
+    document.addEventListener("pointercancel", endPointer, true);
+    document.addEventListener("click", closeOutside, true);
+    return () => {
+      endPointer();
+      document.removeEventListener("pointerdown", startPointer, true);
+      document.removeEventListener("pointerup", endPointer, true);
+      document.removeEventListener("pointercancel", endPointer, true);
+      document.removeEventListener("click", closeOutside, true);
+    };
+  }, [active, doc.sections]);
+
+  const destinations = doc.sections.flatMap((sec, i) => sec.groups.map((grp, j) => ({
+    sec, grp, label: `${numbering.sections[i].displayHeading} · 题组 ${j + 1}`,
+  })));
+
   function jumpToEntity(issue: CheckIssue) {
+    if (issue.code === "unparsed_block") {
+      const idx = issues.filter(item => item.code === "unparsed_block").indexOf(issue);
+      onHighlight(`unparsed-${idx}`);
+      return;
+    }
     let targetId = issue.entity_id || issue.group_id;
     if (targetId && !document.getElementById(`entity-${targetId}`)) {
       for (const sec of doc.sections) {
@@ -189,134 +242,30 @@ export function Editor({
     }
     if (!targetId) return;
     onHighlight(targetId);
-    const el = document.getElementById(`entity-${targetId}`);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
   }
 
-  function updateSection(sIdx: number, updater: (s: PaperSection) => PaperSection) {
-    const sections = doc.sections.map((s, i) => (i === sIdx ? updater(s) : s));
-    onChange({ ...doc, sections });
+  function updateSection(i: number, change: (s: PaperSection) => PaperSection) {
+    const sec = doc.sections[i];
+    onChange(edit.updateSection(doc, sec.id, change(sec)));
   }
 
-  function updateGroup(
-    sIdx: number,
-    gIdx: number,
-    updater: (g: QuestionGroup) => QuestionGroup
-  ) {
-    updateSection(sIdx, (s) => ({
-      ...s,
-      groups: s.groups.map((g, j) => (j === gIdx ? updater(g) : g)),
-    }));
+  // Uploads may complete after another edit or reorder. Resolve by stable ID.
+  function updateGroup(i: number, j: number, change: (g: QuestionGroup) => QuestionGroup) {
+    const sec = doc.sections[i];
+    const id = sec.groups[j].id;
+    const current = latest.current;
+    const group = current.doc.sections.find(s => s.id === sec.id)?.groups.find(g => g.id === id);
+    if (mounted.current && group) current.onChange(edit.updateGroup(current.doc, sec.id, id, change(group)));
   }
 
-  function updateQuestion(
-    sIdx: number,
-    gIdx: number,
-    qIdx: number,
-    updater: (q: Question) => Question
-  ) {
-    updateGroup(sIdx, gIdx, (g) => ({
-      ...g,
-      questions: g.questions.map((q, k) => (k === qIdx ? updater(q) : q)),
-    }));
-  }
-
-  function moveQuestion(sIdx: number, gIdx: number, qIdx: number, dir: -1 | 1) {
-    updateGroup(sIdx, gIdx, (g) => {
-      const next = [...g.questions];
-      const target = qIdx + dir;
-      if (target < 0 || target >= next.length) return g;
-      [next[qIdx], next[target]] = [next[target], next[qIdx]];
-      return { ...g, questions: next };
-    });
-  }
-
-  function addSection() {
-    const newSec: PaperSection = {
-      id: uid("sec"),
-      title: `第 ${doc.sections.length + 1} 大题`,
-      section_type: "choice",
-      student_direction: "",
-      groups: [
-        {
-          id: uid("grp"),
-          passage_body: "",
-          media: [],
-          questions: [
-            {
-              id: uid("q"),
-              qtype: "single_choice",
-              stem: "",
-              options: [
-                { key: "A", text: "" },
-                { key: "B", text: "" },
-                { key: "C", text: "" },
-                { key: "D", text: "" },
-              ],
-              answers: [],
-              explanation: "",
-              subparts: [],
-              rubric: [],
-              media: [],
-            },
-          ],
-        },
-      ],
-    };
-    onChange({ ...doc, sections: [...doc.sections, newSec] });
-  }
-
-  function addGroup(sIdx: number) {
-    const newGrp: QuestionGroup = {
-      id: uid("grp"),
-      passage_body: "",
-      media: [],
-      questions: [
-        {
-          id: uid("q"),
-          qtype: "short_answer",
-          stem: "",
-          options: [],
-          answers: [],
-          explanation: "",
-          subparts: [],
-          rubric: [],
-          media: [],
-        },
-      ],
-    };
-    updateSection(sIdx, (s) => ({
-      ...s,
-      groups: [...s.groups, newGrp],
-    }));
-  }
-
-  function addQuestion(sIdx: number, gIdx: number, sectionType: string) {
-    const isChoice = sectionType === "choice" || sectionType === "reading" || sectionType === "cloze";
-    const newQ: Question = {
-      id: uid("q"),
-      qtype: isChoice ? "single_choice" : "short_answer",
-      stem: "",
-      options: isChoice
-        ? [
-            { key: "A", text: "" },
-            { key: "B", text: "" },
-            { key: "C", text: "" },
-            { key: "D", text: "" },
-          ]
-        : [],
-      answers: [],
-      explanation: "",
-      subparts: [],
-      rubric: [],
-      media: [],
-    };
-    updateGroup(sIdx, gIdx, (g) => ({
-      ...g,
-      questions: [...g.questions, newQ],
-    }));
+  function updateQuestion(i: number, j: number, k: number, change: (q: Question) => Question) {
+    const sec = doc.sections[i];
+    const grp = sec.groups[j];
+    const id = grp.questions[k].id;
+    const current = latest.current;
+    const question = current.doc.sections.find(s => s.id === sec.id)?.groups
+      .find(g => g.id === grp.id)?.questions.find(q => q.id === id);
+    if (mounted.current && question) current.onChange(edit.updateQuestion(current.doc, sec.id, grp.id, id, change(question)));
   }
 
   async function handleImageUpload(
@@ -361,69 +310,12 @@ export function Editor({
     }
   }
 
-  function assignUnparsed(
-    uIdx: number,
-    target: "ignore" | "stem" | "passage" | "answer"
-  ) {
-    const blk = doc.unparsed_blocks[uIdx];
-    const nextUnparsed = doc.unparsed_blocks.filter((_, i) => i !== uIdx);
-    if (target === "ignore" || doc.sections.length === 0) {
-      onChange({ ...doc, unparsed_blocks: nextUnparsed });
-      return;
-    }
-    const lastS = doc.sections.length - 1;
-    const lastG = doc.sections[lastS].groups.length - 1;
-    if (lastG < 0) {
-      onChange({ ...doc, unparsed_blocks: nextUnparsed });
-      return;
-    }
-    const lastQ = doc.sections[lastS].groups[lastG].questions.length - 1;
-    const nextSections = doc.sections.map((s, si) => {
-      if (si !== lastS) return s;
-      return {
-        ...s,
-        groups: s.groups.map((g, gi) => {
-          if (gi !== lastG) return g;
-          if (target === "passage") {
-            return {
-              ...g,
-              passage_body: g.passage_body ? `${g.passage_body}\n${blk.raw}` : blk.raw,
-            };
-          }
-          if (lastQ < 0) return g;
-          return {
-            ...g,
-            questions: g.questions.map((q, qi) => {
-              if (qi !== lastQ) return q;
-              if (target === "stem") {
-                return { ...q, stem: q.stem ? `${q.stem}\n${blk.raw}` : blk.raw };
-              }
-              return { ...q, answers: [...q.answers, blk.raw] };
-            }),
-          };
-        }),
-      };
-    });
-    onChange({ ...doc, sections: nextSections, unparsed_blocks: nextUnparsed });
-  }
-
-  let globalQNum = 0;
-
   return (
     <div>
       {/* 卷头可选字段 */}
-      <div className="card">
-        <div className="card-header">
-          <span className="card-title">卷头信息</span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setShowSources((v) => !v)}
-          >
-            {showSources ? "收起原文" : `查阅原文 (${doc.sources.length})`}
-          </button>
-        </div>
-        <div className="field-row" style={{ marginBottom: 0 }}>
+      <div className="document-head" id={`entity-${doc.meta.id}`}>
+        <h1>{doc.meta.title || "未命名试卷"}</h1>
+        <div className="field-row">
           <label className="inline-field">
             <span>年级</span>
             <input
@@ -431,15 +323,7 @@ export function Editor({
               style={{ width: 116 }}
               value={doc.meta.grade ?? ""}
               placeholder="如 九年级"
-              onChange={(e) =>
-                onChange({
-                  ...doc,
-                  meta: {
-                    ...doc.meta,
-                    grade: e.target.value || undefined,
-                  },
-                })
-              }
+              onChange={e => onChange(edit.updateMeta(doc, { grade: e.target.value || undefined }))}
             />
           </label>
           <label className="inline-field">
@@ -453,16 +337,17 @@ export function Editor({
               placeholder="90"
               onChange={(e) => {
                 const v = parseInt(e.target.value, 10);
-                onChange({
-                  ...doc,
-                  meta: {
-                    ...doc.meta,
-                    minutes: Number.isFinite(v) && v >= 1 ? v : undefined,
-                  },
-                });
+                onChange(edit.updateMeta(doc, { minutes: v >= 1 ? v : undefined }));
               }}
             />
           </label>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setShowSources((v) => !v)}
+          >
+            {showSources ? "收起原文" : `查阅原文 (${doc.sources.length})`}
+          </button>
         </div>
 
         {showSources && (
@@ -511,49 +396,53 @@ export function Editor({
               待归位片段 ({doc.unparsed_blocks.length})
             </span>
           </div>
-          {doc.unparsed_blocks.map((blk, uIdx) => (
-            <div key={uIdx} className="unparsed-card">
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                原因：{blk.reason}
-              </div>
-              <pre style={{ margin: "0 0 8px 0", whiteSpace: "pre-wrap" }}>
-                {blk.raw}
-              </pre>
-              <div className="field-row" style={{ marginBottom: 0 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => assignUnparsed(uIdx, "stem")}
-                >
-                  归入题干
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => assignUnparsed(uIdx, "passage")}
-                >
-                  归入共享材料
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => assignUnparsed(uIdx, "answer")}
-                >
-                  归入答案
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost-danger"
-                  onClick={() => assignUnparsed(uIdx, "ignore")}
-                >
-                  忽略
-                </button>
-              </div>
+
+        {doc.unparsed_blocks.map((blk, uIdx) => {
+          const target = destinations.find(t => t.grp.id === targets[uIdx]) ?? destinations[0];
+          const last = target?.grp.questions[target.grp.questions.length - 1];
+          function commitBlock(next: PaperDocument) {
+            const resolved = issues.filter(issue => issue.code === "unparsed_block")[uIdx];
+            onChange(next, issues.filter(issue => issue !== resolved));
+            setTargets({});
+          }
+          function assign(kind: "new" | "stem" | "passage" | "answer") {
+            if (!target) return;
+            const { sec, grp } = target;
+            const rest = edit.dismissUnparsedBlock(doc, uIdx);
+            if (kind === "new") commitBlock(edit.assignUnparsedBlockToGroup(doc, uIdx, sec.id, grp.id));
+            else if (kind === "passage") commitBlock(edit.updateGroup(rest, sec.id, grp.id, {
+              passage_body: [grp.passage_body, blk.raw].filter(Boolean).join("\n"),
+            }));
+            else if (last) commitBlock(edit.updateQuestion(rest, sec.id, grp.id, last.id, kind === "stem"
+              ? { stem: [last.stem, blk.raw].filter(Boolean).join("\n") }
+              : { answers: [...last.answers, blk.raw] }));
+            onHighlight(grp.id);
+          }
+          return <div key={uIdx} id={`entity-unparsed-${uIdx}`}
+            className={`unparsed-card ${highlightedId === `unparsed-${uIdx}` ? "highlighted" : ""}`}>
+            <div>{blk.reason}</div>
+            <pre className="raw-source-pre">{blk.raw}</pre>
+            <div className="field-row">
+              <select className="select" aria-label="目标大题与题组" value={target?.grp.id ?? ""}
+                onChange={e => setTargets({ ...targets, [uIdx]: e.target.value })}>
+                {!target && <option value="">请先添加大题</option>}
+                {destinations.map(t => <option key={t.grp.id} value={t.grp.id}>{t.label}</option>)}
+              </select>
+              <button className="btn btn-sm" disabled={!target} onClick={() => assign("new")}>归为新题</button>
+              <button className="btn btn-sm" disabled={!target} onClick={() => assign("passage")}>归入共享材料</button>
+              <button className="btn btn-sm" disabled={!last} title="追加到组内末题" onClick={() => assign("stem")}>归入题干</button>
+              <button className="btn btn-sm" disabled={!last} title="追加到组内末题" onClick={() => assign("answer")}>归入答案</button>
+              <button className="btn btn-sm" onClick={() => commitBlock(edit.dismissUnparsedBlock(doc, uIdx))}>忽略</button>
             </div>
-          ))}
+          </div>;
+        })}
         </div>
       )}
 
+      {!doc.sections.length && <div className="start-paper">
+        <h2>从第一道大题开始</h2>
+        <p>已有试题？在上方粘贴导入，或加载示例查看排版。</p>
+      </div>}
       {/* 大题与逐题编辑 */}
       {doc.sections.map((sec, sIdx) => {
         const hasKnownType = SECTION_TYPE_OPTIONS.some((o) => o.value === sec.section_type);
@@ -561,9 +450,11 @@ export function Editor({
           <div
             key={sec.id}
             id={`entity-${sec.id}`}
-            className="section-block"
+            className={`section-block ${highlightedId === sec.id ? "highlighted" : ""}`}
           >
-            <div className="field-row">
+            <div className="field-row section-title">
+              {!/^[一二三四五六七八九十百]+[、.．]/.test(sec.title.trim()) &&
+                <strong>{numbering.sections[sIdx].displayNumeral}、</strong>}
               <input
                 className="input"
                 style={{ flex: "1 1 160px", fontWeight: 600 }}
@@ -595,6 +486,7 @@ export function Editor({
                 type="number"
                 min={0}
                 style={{ width: 84 }}
+                aria-label="每题分值"
                 value={sec.score_each ?? ""}
                 placeholder="每题分"
                 onChange={(e) => {
@@ -608,12 +500,7 @@ export function Editor({
               <button
                 type="button"
                 className="btn btn-sm btn-ghost-danger"
-                onClick={() =>
-                  onChange({
-                    ...doc,
-                    sections: doc.sections.filter((_, i) => i !== sIdx),
-                  })
-                }
+                onClick={() => onChange(edit.deleteSection(doc, sec.id))}
               >
                 删大题
               </button>
@@ -640,7 +527,19 @@ export function Editor({
                 (grp.task_options && grp.task_options.length > 0);
 
               return (
-                <div key={grp.id} id={`entity-${grp.id}`} className="group-block">
+                <div key={grp.id} id={`entity-${grp.id}`} className={`group-block ${highlightedId === grp.id ? "highlighted" : ""}`}>
+                  <button className="material-toggle" aria-expanded={material === grp.id}
+                    onClick={() => setMaterial(material === grp.id ? null : grp.id)}>
+                    {material === grp.id ? "收起材料" : grp.passage_body || grp.media.length || showExtras ? "编辑共享材料" : "+ 共享材料"}
+                    {sec.groups.length > 1 && ` · 题组 ${gIdx + 1}`}
+                  </button>
+                  {material !== grp.id ? <div className="passage">
+                    <MathText text={resolvePassageBlanks(grp.passage_body, sec.section_type,
+                      numbering.questionNoById[grp.questions[0]?.id] ?? 1, grp.questions.length)} />
+                    {grp.word_bank?.length ? <div>{grp.word_bank.join(" · ")}</div> : null}
+                    {grp.task_options?.map((option, idx) => <div key={idx}><MathText text={option} /></div>)}
+                    {renderMedia(grp.media)}
+                  </div> : <>
                   <div className="field-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
                     <label className="field-label" style={{ marginBottom: 0 }}>
                       共享材料 / 阅读短文 {sec.groups.length > 1 ? `（题组 ${gIdx + 1}）` : ""}
@@ -705,12 +604,7 @@ export function Editor({
                         <button
                           type="button"
                           className="btn btn-sm btn-ghost-danger"
-                          onClick={() =>
-                            updateSection(sIdx, (s) => ({
-                              ...s,
-                              groups: s.groups.filter((_, j) => j !== gIdx),
-                            }))
-                          }
+                          onClick={() => onChange(edit.deleteGroup(doc, sec.id, grp.id))}
                         >
                           删题组
                         </button>
@@ -734,20 +628,18 @@ export function Editor({
                   {showExtras && (
                     <div className="group-extras">
                       <div style={{ marginBottom: 6 }}>
-                        <label className="field-label">选词词库（逗号或空格分隔）</label>
+                        <label className="field-label">选词词库（逗号分隔）</label>
                         <input
                           className="input"
                           style={{ width: "100%" }}
-                          value={(grp.word_bank ?? []).join(", ")}
+                          value={(grp.word_bank ?? []).join(",")}
                           placeholder="如：happy, carefully, explore, discover"
                           onChange={(e) => {
                             const words = e.target.value
-                              .split(/[,，\n]+/)
-                              .map((w) => w.trim())
-                              .filter(Boolean);
+                              .split(/[,，\n]+/);
                             updateGroup(sIdx, gIdx, (g) => ({
                               ...g,
-                              word_bank: words.length > 0 ? words : undefined,
+                              word_bank: e.target.value.trim() ? words : undefined,
                             }));
                           }}
                         />
@@ -761,12 +653,10 @@ export function Editor({
                           placeholder="A. 选项说明..."
                           onChange={(e) => {
                             const opts = e.target.value
-                              .split("\n")
-                              .map((line) => line.trim())
-                              .filter(Boolean);
+                              .split("\n");
                             updateGroup(sIdx, gIdx, (g) => ({
                               ...g,
-                              task_options: opts.length > 0 ? opts : undefined,
+                              task_options: e.target.value.trim() ? opts : undefined,
                             }));
                           }}
                         />
@@ -781,18 +671,52 @@ export function Editor({
                     }
                   />
 
+                  </>}
                   {grp.questions.map((q, qIdx) => {
-                    globalQNum += 1;
-                    const displayNum = globalQNum;
+                    const displayNum = numbering.questionNoById[q.id];
+                    const move = (delta: -1 | 1) => {
+                      onChange(edit.moveQuestion(doc, sec.id, grp.id, q.id, delta));
+                      onHighlight(q.id);
+                    };
+                    const mark = highlightedId === q.id ? "highlighted" : "";
+                    if (active !== q.id) {
+                      const open = () => {
+                        setActive(q.id);
+                        onHighlight(q.id);
+                      };
+                      return <div key={q.id} id={`entity-${q.id}`} role="button" tabIndex={0}
+                        aria-label={`编辑第 ${displayNum} 题`} className={`question-read ${mark}`}
+                        onClick={open} onKeyDown={e => {
+                          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+                        }}>
+                        <strong>{displayNum}.</strong>
+                        <div>
+                          <MathText text={q.stem || "点击编辑题干"} />
+                          {renderMedia(q.media)}
+                          <div className="read-options">
+                            {q.options.map(o => <div key={o.key}>{o.key}. <MathText text={o.text} /></div>)}
+                          </div>
+                          {q.subparts.map((part, n) => <div key={part.id}>（{n + 1}）<MathText text={part.stem} />
+                            {part.points_value != null && `（${part.points_value} 分）`}{renderMedia(part.media)}</div>)}
+                        </div>
+                        <span className="muted">{resolveQuestionScore(q, sec)} 分</span>
+                      </div>;
+                    }
                     return (
                       <div
                         key={q.id}
                         id={`entity-${q.id}`}
                         className={`question-block ${highlightedId === q.id ? "highlighted" : ""}`}
+                        onKeyDown={e => { if (e.key === "Escape" && !e.nativeEvent.isComposing) setActive(null); }}
+                        onBlur={e => {
+                          if (!pointerDown.current && !e.currentTarget.contains(e.relatedTarget)) setActive(null);
+                        }}
                       >
                         <div className="field-row" style={{ justifyContent: "space-between" }}>
                           <span className="q-num-pill">第 {displayNum} 题</span>
                           <div className="topbar-group">
+                          <button className="btn btn-sm btn-subtle" onClick={() => setActive(null)}>收起</button>
+                          <span className="muted">分值</span>
                             <input
                               className="input"
                               type="number"
@@ -812,7 +736,7 @@ export function Editor({
                               type="button"
                               className="btn btn-sm"
                               disabled={qIdx === 0}
-                              onClick={() => moveQuestion(sIdx, gIdx, qIdx, -1)}
+                              onClick={() => move(-1)}
                             >
                               上移
                             </button>
@@ -820,19 +744,14 @@ export function Editor({
                               type="button"
                               className="btn btn-sm"
                               disabled={qIdx === grp.questions.length - 1}
-                              onClick={() => moveQuestion(sIdx, gIdx, qIdx, 1)}
+                              onClick={() => move(1)}
                             >
                               下移
                             </button>
                             <button
                               type="button"
                               className="btn btn-sm btn-ghost-danger"
-                              onClick={() =>
-                                updateGroup(sIdx, gIdx, (g) => ({
-                                  ...g,
-                                  questions: g.questions.filter((_, k) => k !== qIdx),
-                                }))
-                              }
+                              onClick={() => onChange(edit.deleteQuestion(doc, sec.id, grp.id, q.id))}
                             >
                               删除
                             </button>
@@ -841,6 +760,7 @@ export function Editor({
 
                         <label className="field-label">题干（支持 $...$ 行内公式与 $$...$$ 独立公式）</label>
                         <textarea
+                          aria-label="题干"
                           className="textarea"
                           rows={2}
                           value={q.stem}
@@ -949,10 +869,7 @@ export function Editor({
                                   value={sp.answers.join("；")}
                                   placeholder="小题答案（多空用分号分隔）"
                                   onChange={(e) => {
-                                    const arr = e.target.value
-                                      .split(/[；;]/)
-                                      .map((s) => s.trim())
-                                      .filter(Boolean);
+                                    const arr = e.target.value ? e.target.value.split(/[；;]/) : [];
                                     updateQuestion(sIdx, gIdx, qIdx, (cur) => ({
                                       ...cur,
                                       subparts: cur.subparts.map((item, idx) =>
@@ -987,15 +904,7 @@ export function Editor({
                           <button
                             type="button"
                             className="btn btn-sm"
-                            onClick={() =>
-                              updateQuestion(sIdx, gIdx, qIdx, (cur) => ({
-                                ...cur,
-                                subparts: [
-                                  ...cur.subparts,
-                                  { id: uid("sp"), stem: "", answers: [], media: [] },
-                                ],
-                              }))
-                            }
+                            onClick={() => onChange(edit.addSubpart(doc, sec.id, grp.id, q.id))}
                           >
                             + 添加小题
                           </button>
@@ -1011,10 +920,7 @@ export function Editor({
                               placeholder="如 A 或 x = 2"
                               onChange={(e) => {
                                 const raw = e.target.value;
-                                const arr = raw
-                                  .split(/[；;]/)
-                                  .map((s) => s.trim())
-                                  .filter(Boolean);
+                                const arr = raw ? raw.split(/[；;]/) : [];
                                 updateQuestion(sIdx, gIdx, qIdx, (cur) => ({
                                   ...cur,
                                   answers: arr,
@@ -1029,6 +935,7 @@ export function Editor({
                               type="number"
                               min={0}
                               style={{ width: "100%" }}
+                              aria-label="作答行数"
                               value={q.answer_lines ?? ""}
                               onChange={(e) => {
                                 const v = parseInt(e.target.value, 10);
@@ -1177,7 +1084,13 @@ export function Editor({
                     type="button"
                     className="btn btn-sm"
                     style={{ marginTop: 8 }}
-                    onClick={() => addQuestion(sIdx, gIdx, sec.section_type)}
+                    onClick={() => {
+                      const next = edit.addQuestion(doc, sec.id, grp.id);
+                      const id = next.sections[sIdx].groups[gIdx].questions[grp.questions.length].id;
+                      onChange(next);
+                      setActive(id);
+                      onHighlight(id);
+                    }}
                   >
                     + 新增题目
                   </button>
@@ -1189,7 +1102,13 @@ export function Editor({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => addGroup(sIdx)}
+                onClick={() => {
+                  const next = edit.addGroup(doc, sec.id);
+                  const id = next.sections[sIdx].groups[sec.groups.length].id;
+                  onChange(next);
+                  setMaterial(id);
+                  onHighlight(id);
+                }}
               >
                 + 新增题组（新共享材料）
               </button>
@@ -1198,8 +1117,8 @@ export function Editor({
         );
       })}
 
-      <button type="button" className="btn btn-add-section" onClick={addSection}>
-        + 新增大题
+      <button type="button" className="btn btn-add-section" onClick={onAddSection}>
+        + 添加大题
       </button>
     </div>
   );

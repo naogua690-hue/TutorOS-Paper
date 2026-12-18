@@ -21,17 +21,45 @@ import {
   updatePaper,
 } from "../api";
 import { SUBJECT_OPTIONS } from "../constants";
-import { createEmptyDraft } from "../../../packages/paper-core/src/document";
+import { canRedo, canUndo, createHistory, pushHistory, redoHistory, undoHistory } from "../../../packages/paper-core/src/history";
+import { computeNumbering } from "../../../packages/paper-core/src/numbering";
+import { addSection, createEmptyDraft, updateMeta } from "../../../packages/paper-core/src/document";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
 import { PasteImport } from "./PasteImport";
 import { Preview } from "./Preview";
 
 export function Workspace() {
-  const [doc, setDoc] = useState<PaperDocument>(() => createEmptyDraft("math"));
+  const [history, setHistory] = useState(() =>
+    createHistory({ doc: createEmptyDraft("math"), issues: [] as CheckIssue[] })
+  );
+  const [clean, setClean] = useState(history.present.doc);
   const [isPersisted, setIsPersisted] = useState(false);
-  const [isDirty, setIsDirty] = useState(false);
-  const [issues, setIssues] = useState<CheckIssue[]>([]);
+  const { doc: snapshot, issues } = history.present;
+  const isDirty = clean !== snapshot;
+  // Undo restores content only. Writes must always target the last server revision.
+  const identity = (meta: PaperDocument["meta"]) => ({
+    id: meta.id, revision: meta.revision, version_digest: meta.version_digest, updated_at: meta.updated_at,
+  });
+  const doc = isDirty ? updateMeta(snapshot, identity(clean.meta)) : snapshot;
+  const numbering = computeNumbering(doc);
+  const [documentEpoch, setDocumentEpoch] = useState(0);
+  const [outlineOpen, setOutlineOpen] = useState(true);
+  const [previewOpen, setPreviewOpen] = useState(true);
+  const [exportRequest, setExportRequest] = useState<ExportFormat | null>(null);
+  function loadDocument(next: PaperDocument, checks: CheckIssue[] = []) {
+    setDocumentEpoch(value => value + 1);
+    setHistory(createHistory({ doc: next, issues: checks }));
+    setClean(next);
+    setHighlightedId(null);
+    setPendingAction(null);
+    setExportRequest(null);
+    setMobilePane("edit");
+    setStatusError(null);
+    previewAbortRef.current?.abort();
+    setPdfError(null);
+    document.querySelector(".document-scroll")?.scrollTo(0, 0);
+  }
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
   const [paperList, setPaperList] = useState<PaperListItem[]>([]);
@@ -49,7 +77,6 @@ export function Workspace() {
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
-  const [pdfStale, setPdfStale] = useState(false);
   const previewSeqRef = useRef(0);
   const previewAbortRef = useRef<AbortController | null>(null);
 
@@ -62,14 +89,14 @@ export function Workspace() {
   } | null>(null);
 
   // Dirty guard modal
-  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  const [pendingAction, setPendingAction] = useState<((saved?: PaperDocument) => void) | null>(null);
 
   // 409 Conflict modal
   const [conflictCurrent, setConflictCurrent] = useState<PaperDocument | null>(null);
   const [showConflictDiff, setShowConflictDiff] = useState(false);
 
   // Mobile pane switcher
-  const [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit");
+  const [mobilePane, setMobilePane] = useState<"outline" | "edit" | "preview">("edit");
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -146,7 +173,6 @@ export function Workspace() {
           revokePdfUrl(prev);
           return nextUrl;
         });
-        setPdfStale(false);
       } catch (err) {
         if (controller.signal.aborted || seq !== previewSeqRef.current) return;
         setPdfError(err instanceof Error ? err.message : "打印预览生成失败");
@@ -173,25 +199,29 @@ export function Workspace() {
     refreshPdfPreview,
   ]);
 
-  function handleDocChange(next: PaperDocument) {
-    setDoc(next);
-    setIsDirty(true);
-    setPdfStale(true);
+  function handleDocChange(next: PaperDocument, checks = issues) {
+    setHistory(prev => pushHistory(prev, { doc: next, issues: checks }));
     setStatusError(null);
   }
 
-  function handleProfileChange(profile: PrintProfile) {
-    handleDocChange({
-      ...doc,
-      meta: {
-        ...doc.meta,
-        print_profile: profile,
-      },
-    });
+  function jump(id: string) {
+    setMobilePane("edit");
+    setHighlightedId(id);
+    requestAnimationFrame(() => document.getElementById(`entity-${id}`)?.scrollIntoView({ block: "start" }));
   }
 
-  const handleSave = useCallback(async (): Promise<boolean> => {
-    if (saving) return false;
+  function appendSection() {
+    const next = addSection(doc, { title: "选择题" });
+    handleDocChange(next);
+    jump(next.sections[next.sections.length - 1].id);
+  }
+
+  function handleProfileChange(profile: PrintProfile) {
+    handleDocChange(updateMeta(doc, { print_profile: profile }));
+  }
+
+  const handleSave = useCallback(async (): Promise<PaperDocument | null> => {
+    if (saving) return null;
     setSaving(true);
     setStatusError(null);
     try {
@@ -203,39 +233,51 @@ export function Workspace() {
             doc.meta.version_digest
           )
         : await createPaper(doc);
-      setDoc(res.document);
-      setIssues(res.checks.issues);
+      // A pending image may have finished while the save was in flight.
+      setHistory(prev => {
+        const saved = { doc: res.document, issues: res.checks.issues };
+        return prev.present.doc === snapshot
+          ? { ...prev, present: saved }
+          : { ...prev, past: prev.past.map(item => item.doc === snapshot ? saved : item) };
+      });
+      setClean(res.document);
       setIsPersisted(true);
-      setIsDirty(false);
-      setPdfStale(false);
       setToastMsg(null);
-      return true;
+      return res.document;
     } catch (err) {
       if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
+        setPendingAction(null);
+        setExportRequest(null);
         setConflictCurrent(err.current);
         setShowConflictDiff(false);
       } else {
         setStatusError(err instanceof Error ? err.message : "保存失败");
       }
-      return false;
+      return null;
     } finally {
       setSaving(false);
     }
-  }, [doc, isPersisted, saving, showToast]);
+  }, [doc, snapshot, isPersisted, saving]);
 
   // Ctrl+S / Cmd+S shortcut
   useEffect(() => {
     function handleSaveShortcut(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        void handleSave();
-      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
+      const key = e.key.toLowerCase();
+      if (key === "s") e.preventDefault();
+      if (saving || document.querySelector(".modal-backdrop, dialog[open]")) return;
+      if (key === "s") return void handleSave();
+      if (key !== "z" && key !== "y") return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
+          e.target.closest("textarea, input:not([type=checkbox]):not([type=file])"))) return;
+      e.preventDefault();
+      setHistory(prev => key === "y" || e.shiftKey ? redoHistory(prev) : undoHistory(prev));
     }
     window.addEventListener("keydown", handleSaveShortcut);
     return () => window.removeEventListener("keydown", handleSaveShortcut);
-  }, [handleSave]);
+  }, [handleSave, saving]);
 
-  function runWithDirtyGuard(action: () => void) {
+  function runWithDirtyGuard(action: (saved?: PaperDocument) => void) {
     if (isDirty) {
       setPendingAction(() => action);
     } else {
@@ -248,11 +290,8 @@ export function Workspace() {
     runWithDirtyGuard(async () => {
       try {
         const res = await getPaper(paperId);
-        setDoc(res.document);
-        setIssues(res.checks.issues);
+        loadDocument(res.document, res.checks.issues);
         setIsPersisted(true);
-        setIsDirty(false);
-        setPdfStale(false);
         setPdfUrl((prev) => {
           revokePdfUrl(prev);
           return null;
@@ -294,19 +333,16 @@ export function Workspace() {
 
   async function handleRestoreRevision(rev: RevisionInfo) {
     setShowRevisionMenu(false);
-    runWithDirtyGuard(async () => {
+    runWithDirtyGuard(async (saved = doc) => {
       try {
-        const res = await restoreRevision(doc.meta.id, {
+        const res = await restoreRevision(saved.meta.id, {
           target_revision: rev.revision,
           target_digest: rev.version_digest,
-          expected_revision: doc.meta.revision,
-          expected_digest: doc.meta.version_digest,
+          expected_revision: saved.meta.revision,
+          expected_digest: saved.meta.version_digest,
         });
-        setDoc(res.document);
-        setIssues(res.checks.issues);
+        loadDocument(res.document, res.checks.issues);
         setIsPersisted(true);
-        setIsDirty(false);
-        setPdfStale(false);
         setPdfUrl((prev) => {
           revokePdfUrl(prev);
           return null;
@@ -314,6 +350,8 @@ export function Workspace() {
         showToast(`已恢复到 r${rev.revision}（当前 r${res.document.meta.revision}）`);
       } catch (err) {
         if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
+          setPendingAction(null);
+          setExportRequest(null);
           setConflictCurrent(err.current);
           setShowConflictDiff(false);
         } else {
@@ -335,11 +373,8 @@ export function Workspace() {
     };
     try {
       const res = await createPaper(copyDoc);
-      setDoc(res.document);
-      setIssues(res.checks.issues);
+      loadDocument(res.document, res.checks.issues);
       setIsPersisted(true);
-      setIsDirty(false);
-      setPdfStale(false);
       setPdfUrl((prev) => {
         revokePdfUrl(prev);
         return null;
@@ -352,16 +387,19 @@ export function Workspace() {
     }
   }
 
-  async function handleExport(format: ExportFormat, skipInvalid = false) {
-    if (!isPersisted || isDirty) return;
+  async function handleExport(format: ExportFormat, skipInvalid = false, target = doc) {
+    if (target === doc && (!isPersisted || isDirty)) {
+      setExportRequest(format);
+      return;
+    }
     setExporting(format);
     setStatusError(null);
     try {
-      const { blob, filename } = await exportPaper(doc.meta.id, {
-        revision: doc.meta.revision,
-        version_digest: doc.meta.version_digest,
+      const { blob, filename } = await exportPaper(target.meta.id, {
+        revision: target.meta.revision,
+        version_digest: target.meta.version_digest,
         audience,
-        print_profile: doc.meta.print_profile,
+        print_profile: target.meta.print_profile,
         format,
         skip_invalid: skipInvalid,
       });
@@ -382,6 +420,10 @@ export function Workspace() {
           preflight: err.preflight,
           message: err.message,
         });
+      } else if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
+        setPreflightModal(null);
+        setConflictCurrent(err.current);
+        setShowConflictDiff(false);
       } else {
         setStatusError(err instanceof Error ? err.message : "导出失败");
       }
@@ -390,15 +432,11 @@ export function Workspace() {
     }
   }
 
-  const totalQuestions = doc.sections.reduce(
-    (sum, s) => sum + s.groups.reduce((gs, g) => gs + g.questions.length, 0),
-    0
-  );
-
+  const totalQuestions = numbering.questionCount;
   const hasKnownSubject = SUBJECT_OPTIONS.some((s) => s.value === doc.meta.subject_id);
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" ref={el => { if (el) el.inert = saving; }}>
       {/* 顶栏 */}
       <header className="topbar">
         <span className="brand">
@@ -435,7 +473,7 @@ export function Workspace() {
           {isPersisted && (
             <div style={{ position: "relative" }}>
               <button type="button" className="btn btn-sm" onClick={handleToggleRevisionMenu}>
-                历史 ▾
+                历史版本 ▾
               </button>
               {showRevisionMenu && (
                 <div className="popover-menu">
@@ -472,11 +510,8 @@ export function Workspace() {
             className="btn btn-sm"
             onClick={() =>
               runWithDirtyGuard(() => {
-                setDoc(createEmptyDraft(doc.meta.subject_id));
+                loadDocument(createEmptyDraft(doc.meta.subject_id));
                 setIsPersisted(false);
-                setIsDirty(false);
-                setIssues([]);
-                setPdfStale(false);
                 setPdfUrl((prev) => {
                   revokePdfUrl(prev);
                   return null;
@@ -484,7 +519,7 @@ export function Workspace() {
               })
             }
           >
-            新建
+            新建试卷
           </button>
         </div>
 
@@ -493,10 +528,7 @@ export function Workspace() {
           aria-label="学科"
           value={doc.meta.subject_id}
           onChange={(e) =>
-            handleDocChange({
-              ...doc,
-              meta: { ...doc.meta, subject_id: e.target.value },
-            })
+            handleDocChange(updateMeta(doc, { subject_id: e.target.value }))
           }
         >
           {!hasKnownSubject && (
@@ -515,21 +547,15 @@ export function Workspace() {
           value={doc.meta.title}
           placeholder="输入试卷名称"
           onChange={(e) =>
-            handleDocChange({
-              ...doc,
-              meta: { ...doc.meta, title: e.target.value },
-            })
+            handleDocChange(updateMeta(doc, { title: e.target.value }))
           }
         />
 
-        <div className="topbar-spacer" />
-
-        <div className="topbar-group">
-          {statusError && <span className="badge badge-error">{statusError}</span>}
-          {toastMsg && !statusError && toastMsg !== `已保存 r${doc.meta.revision}` && (
-            <span className="badge badge-info">{toastMsg}</span>
-          )}
-
+        <div className="topbar-group history-tools">
+          <button className="btn btn-sm" title="撤销 Ctrl+Z" disabled={!canUndo(history)} onClick={() => setHistory(prev => undoHistory(prev))}>↶ 撤销</button>
+          <button className="btn btn-sm" title="重做 Ctrl+Y / Ctrl+Shift+Z" disabled={!canRedo(history)} onClick={() => setHistory(prev => redoHistory(prev))}>↷ 重做</button>
+        </div>
+        <div className="topbar-group save-tools">
           <span className={`badge ${isDirty || !isPersisted ? "badge-dirty" : "badge-saved"}`}>
             {isDirty || !isPersisted ? "未保存" : `已保存 r${doc.meta.revision}`}
           </span>
@@ -546,8 +572,11 @@ export function Workspace() {
         </div>
       </header>
 
-      {/* 窄屏切换 */}
+      {(statusError || toastMsg) && <button className={`notice badge ${statusError ? "badge-error" : "badge-info"}`}
+        onClick={() => { setStatusError(null); setToastMsg(null); }}>{statusError || toastMsg} ×</button>}
+
       <div className="mobile-tabs">
+        <button className={`btn btn-sm ${mobilePane === "outline" ? "btn-primary" : ""}`} onClick={() => setMobilePane("outline")}>大纲</button>
         <button
           type="button"
           className={`btn btn-sm ${mobilePane === "edit" ? "btn-primary" : ""}`}
@@ -565,60 +594,71 @@ export function Workspace() {
       </div>
 
       {/* 主工作区 */}
-      <main className="workspace-main">
+      <main className={`workspace-main ${outlineOpen ? "" : "hide-outline"} ${previewOpen ? "" : "hide-preview"}`}>
+        <aside className={`pane outline ${mobilePane !== "outline" ? "pane-hidden-mobile" : ""}`}>
+          <button className="rail-toggle" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(!outlineOpen)}>
+            {outlineOpen ? "‹ 收起大纲" : "› 展开大纲"}
+          </button>
+          <nav className="pane-scroll" aria-label="试卷大纲">
+            {!numbering.sections.length && <p className="muted">添加大题后，可按题号跳转。</p>}
+            {numbering.sections.map(sec => (
+              <div key={sec.sectionId} className="outline-section">
+                <button onClick={() => jump(sec.sectionId)}>{sec.displayHeading}</button>
+                <div className="muted">{sec.questionCount} 题 · {sec.totalScore} 分</div>
+                <div className="jump-points">
+                  {numbering.questions.filter(q => q.sectionId === sec.sectionId).map(q =>
+                    <button key={q.questionId} aria-label={`跳到第 ${q.globalNo} 题`} aria-current={highlightedId === q.questionId}
+                      onClick={() => jump(q.questionId)}>{q.globalNo}</button>)}
+                </div>
+              </div>
+            ))}
+          </nav>
+          <footer>
+            <button className="btn btn-subtle" onClick={appendSection}>+ 添加大题</button>
+            <strong>共 {totalQuestions} 题 · {numbering.totalScore} 分</strong>
+          </footer>
+        </aside>
         <section
           className={`pane pane-left ${mobilePane !== "edit" ? "pane-hidden-mobile" : ""}`}
         >
-          <div className="pane-scroll">
+          <div className="pane-scroll document-scroll"><div className="document-flow">
             <PasteImport
               subjectId={doc.meta.subject_id}
               preset={doc.meta.print_profile.preset}
               showBindingLine={doc.meta.print_profile.show_binding_line}
-              onSelectSubject={(subj) => {
-                if (doc.sections.length === 0 && !isPersisted) {
-                  setDoc((prev) => ({
-                    ...prev,
-                    meta: { ...prev.meta, subject_id: subj },
-                  }));
-                }
-              }}
+              grade={doc.meta.grade}
               onConfirmImport={(imported, importedIssues) => {
-                runWithDirtyGuard(() => {
-                  setDoc({
-                    ...imported,
-                    meta: {
-                      ...imported.meta,
-                      id: isPersisted ? doc.meta.id : imported.meta.id,
-                      revision: isPersisted ? doc.meta.revision : 1,
-                      version_digest: isPersisted
-                        ? doc.meta.version_digest
-                        : imported.meta.version_digest,
-                    },
-                  });
-                  setIssues(importedIssues);
-                  setIsDirty(true);
-                  setPdfStale(true);
+                runWithDirtyGuard((saved = doc) => {
+                  setDocumentEpoch(value => value + 1);
+                  handleDocChange(updateMeta(imported, identity(saved.meta)), importedIssues);
+                  setMobilePane("edit");
+                  setHighlightedId(null);
                   showToast("已导入到工作区，请检查后保存");
                 });
               }}
             />
 
-            <Editor
+            <Editor key={documentEpoch}
               doc={doc}
               issues={issues}
               highlightedId={highlightedId}
-              onHighlight={setHighlightedId}
+              onHighlight={jump}
+              numbering={numbering}
+              onAddSection={appendSection}
               onChange={handleDocChange}
             />
-          </div>
+          </div></div>
         </section>
 
         <section
           className={`pane pane-right ${mobilePane !== "preview" ? "pane-hidden-mobile" : ""}`}
         >
+          <button className="rail-toggle" aria-expanded={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
+            {previewOpen ? "收起预览 ›" : "展开预览 ‹"}
+          </button>
           <Preview
             doc={doc}
-            isDirty={isDirty}
+            isDirty={isDirty || !isPersisted}
             audience={audience}
             onAudienceChange={setAudience}
             mode={previewMode}
@@ -629,20 +669,29 @@ export function Workspace() {
             pdfUrl={pdfUrl}
             pdfLoading={pdfLoading}
             pdfError={pdfError}
-            pdfStale={pdfStale}
           />
+          <ExportBar audience={audience} preset={doc.meta.print_profile.preset}
+            revision={doc.meta.revision} disabled={saving} exporting={exporting}
+            onExport={fmt => handleExport(fmt)} />
         </section>
       </main>
 
-      {/* 底栏 */}
-      <ExportBar
-        audience={audience}
-        preset={doc.meta.print_profile.preset}
-        revision={doc.meta.revision}
-        disabled={!isPersisted || isDirty || pdfStale}
-        exporting={exporting}
-        onExport={(fmt) => handleExport(fmt, false)}
-      />
+      {exportRequest && (
+        <div className="modal-backdrop"><div className="modal">
+          <div className="modal-header">保存后导出</div>
+          <div className="modal-body">当前试卷尚未保存，保存后将下载所选版本。</div>
+          <div className="modal-footer">
+            <button className="btn" disabled={saving} onClick={() => setExportRequest(null)}>取消</button>
+            <button className="btn btn-primary" disabled={saving} onClick={async () => {
+              const saved = await handleSave();
+              if (saved) {
+                setExportRequest(null);
+                await handleExport(exportRequest, false, saved);
+              }
+            }}>保存并导出</button>
+          </div>
+        </div></div>
+      )}
 
       {/* 未保存确认弹窗 */}
       {pendingAction && (
@@ -679,7 +728,7 @@ export function Workspace() {
                   if (ok) {
                     const act = pendingAction;
                     setPendingAction(null);
-                    act();
+                    act(ok);
                   }
                 }}
               >
@@ -721,10 +770,8 @@ export function Workspace() {
                 className="btn"
                 onClick={async () => {
                   const latest = conflictCurrent;
-                  setDoc(latest);
+                  loadDocument(latest);
                   setIsPersisted(true);
-                  setIsDirty(false);
-                  setPdfStale(false);
                   setPdfUrl((prev) => {
                     revokePdfUrl(prev);
                     return null;
@@ -732,8 +779,7 @@ export function Workspace() {
                   setConflictCurrent(null);
                   try {
                     const refreshed = await getPaper(latest.meta.id);
-                    setDoc(refreshed.document);
-                    setIssues(refreshed.checks.issues);
+                    loadDocument(refreshed.document, refreshed.checks.issues);
                   } catch {
                     // keep latest if refresh fails
                   }

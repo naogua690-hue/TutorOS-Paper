@@ -1,3 +1,4 @@
+import { computeNumbering, resolveQuestionScore, resolvePassageBlanks } from "../../../packages/paper-core/src/numbering";
 import type {
   Audience,
   MediaItem,
@@ -21,10 +22,9 @@ interface PreviewProps {
   pdfUrl: string | null;
   pdfLoading: boolean;
   pdfError: string | null;
-  pdfStale: boolean;
 }
 
-function renderMedia(media: MediaItem[]) {
+export function renderMedia(media: MediaItem[]) {
   if (!media || media.length === 0) return null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, margin: "8px 0" }}>
@@ -65,23 +65,6 @@ function renderMedia(media: MediaItem[]) {
   );
 }
 
-function computePaperStats(doc: PaperDocument): { count: number; totalScore: number } {
-  let count = 0;
-  let totalScore = 0;
-  for (const sec of doc.sections) {
-    for (const grp of sec.groups) {
-      for (const q of grp.questions) {
-        count += 1;
-        const pts = q.points_value ?? sec.score_each ?? 0;
-        if (typeof pts === "number" && Number.isFinite(pts)) {
-          totalScore += pts;
-        }
-      }
-    }
-  }
-  return { count, totalScore };
-}
-
 export function Preview({
   doc,
   isDirty,
@@ -95,12 +78,11 @@ export function Preview({
   pdfUrl,
   pdfLoading,
   pdfError,
-  pdfStale,
 }: PreviewProps) {
   const isTeacher = audience === "teacher" || audience === "teacher_quick";
   const isFullTeacher = audience === "teacher";
   const isTwoCol = doc.meta.print_profile.preset === "b4_2";
-  const { count, totalScore } = computePaperStats(doc);
+  const { questionCount: count, totalScore, sections } = computeNumbering(doc);
   let qCounter = 0;
 
   const audienceBadgeText =
@@ -183,7 +165,7 @@ export function Preview({
           密封线
         </label>
 
-        {isDirty && <span className="badge badge-dirty">未保存预览</span>}
+
       </div>
 
       <div className="pane-scroll preview-canvas">
@@ -215,7 +197,7 @@ export function Preview({
               <div className="empty-paper-hint">
                 <div className="empty-paper-title">试卷画布已就绪</div>
                 <p className="muted">
-                  在左侧点击「加载示例」快速体验，或粘贴已有题目文本 / 点击「+ 新增大题」开始编排。
+                  导入或添加题目后，可在这里核对排版。
                 </p>
               </div>
             ) : (
@@ -223,7 +205,7 @@ export function Preview({
                 {doc.sections.map((sec, sIdx) => (
                   <div key={sec.id} className="preview-section">
                     <div className="preview-section-title">
-                      {sec.title || `第 ${sIdx + 1} 大题`}
+                      {sections[sIdx].displayHeading}
                       {typeof sec.score_each === "number" && sec.score_each > 0
                         ? `（每小题 ${sec.score_each} 分）`
                         : ""}
@@ -238,7 +220,7 @@ export function Preview({
                       <div key={grp.id} className="preview-group">
                         {grp.passage_body && (
                           <div className="preview-passage">
-                            <MathText text={grp.passage_body} />
+                            <MathText text={resolvePassageBlanks(grp.passage_body, sec.section_type, qCounter + 1, grp.questions.length)} />
                           </div>
                         )}
                         {grp.word_bank && grp.word_bank.length > 0 && (
@@ -267,7 +249,7 @@ export function Preview({
 
                         {grp.questions.map((q) => {
                           qCounter += 1;
-                          const pts = q.points_value ?? sec.score_each;
+                          const pts = resolveQuestionScore(q, sec);
                           return (
                             <div key={q.id} className="preview-question">
                               <div className="preview-stem">
@@ -351,7 +333,7 @@ export function Preview({
           </div>
         ) : (
           <div style={{ height: "100%", display: "flex", flexDirection: "column", gap: 10 }}>
-            {(isDirty || pdfStale) && (
+            {isDirty && (
               <div className="stale-banner">
                 <span>当前有未保存修改或版式变更，打印预览已标旧。</span>
                 <button
