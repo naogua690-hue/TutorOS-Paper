@@ -436,9 +436,9 @@ class _Writer:
             stem_count = sum(1 for b in flat if isinstance(b, s.ParagraphBlock) and b.print_role == "Stem")
             has_long = any(isinstance(b, s.ParagraphBlock) and b.print_role in ("Passage", "Prose", "Line", "Working") for b in flat)
             has_essay = any(isinstance(b, s.TableBlock) and b.essay_rows for b in flat)
-            self.short_drill = (not self.teacher) and (1 <= stem_count <= 8) and (not has_long) and (not has_essay)
-            leading = ".85em" if self.short_drill else ".6em"
-            spacing = "6pt" if self.short_drill else "4pt"
+            self.short_drill = (not p.compact) and (not self.teacher) and (1 <= stem_count <= 8) and (not has_long) and (not has_essay)
+            leading = ".45em" if p.compact else (".85em" if self.short_drill else ".6em")
+            spacing = "2.5pt" if p.compact else ("6pt" if self.short_drill else "4pt")
             body = [f"#show: {layout}", f"#set text(top-edge: \"ascender\", bottom-edge: \"descender\")\n#set par(leading: {leading}, spacing: {spacing})"]
         details = [h.subtitle, h.subject, h.grade]
         if h.duration_minutes is not None:

@@ -6,6 +6,8 @@ interface ExportBarProps {
   revision: number;
   disabled: boolean;
   exporting: ExportFormat | null;
+  compact?: boolean;
+  onCompactChange?: (next: boolean) => void;
   onExport: (format: ExportFormat) => void;
 }
 
@@ -15,6 +17,8 @@ export function ExportBar({
   revision,
   disabled,
   exporting,
+  compact = false,
+  onCompactChange,
   onExport,
 }: ExportBarProps) {
   const audienceLabel =
@@ -44,6 +48,21 @@ export function ExportBar({
         >
           {exporting === "pdf" ? "正在导出 PDF..." : "导出 PDF"}
         </button>
+        {onCompactChange && (
+          <label
+            className="muted"
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", userSelect: "none" }}
+            title="收紧页边距和行距，方便把略微跨页的练习压成一页打印"
+          >
+            <input
+              type="checkbox"
+              checked={compact}
+              disabled={disabled || exporting !== null}
+              onChange={(e) => onCompactChange(e.target.checked)}
+            />
+            <span>紧凑省纸</span>
+          </label>
+        )}
         {disabled && (
           <span className="muted">保存当前修改后即可导出成品</span>
         )}

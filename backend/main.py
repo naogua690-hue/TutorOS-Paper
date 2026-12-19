@@ -442,6 +442,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
         print_profile = body.get("print_profile")
         fmt = "pdf" if is_preview else body.get("format")
         skip_invalid = bool(body.get("skip_invalid", False))
+        compact = bool(body.get("compact", False))
 
         if (
             type(revision) is not int
@@ -517,6 +518,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
                 fmt=fmt,
                 preset=req_preset,
                 show_binding_line=req_binding,
+                compact=compact,
                 image_resolver=make_image_resolver(),
                 skip_signature=skip_sig,
             )

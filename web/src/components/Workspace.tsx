@@ -94,6 +94,7 @@ export function Workspace() {
     setPdfUrl(prev=>{revokePdfUrl(prev);return null})
   }
   const [exportRequest, setExportRequest] = useState<ExportFormat | null>(null);
+  const [compactLayout, setCompactLayout] = useState(false);
   function loadDocument(next: PaperDocument, checks: CheckIssue[] = []) {
     setScreen("edit")
     setShowKeys(false)
@@ -218,7 +219,7 @@ export function Workspace() {
   }, []);
 
   const refreshPdfPreview = useCallback(
-    async (targetDoc: PaperDocument, targetAudience: Audience) => {
+    async (targetDoc: PaperDocument, targetAudience: Audience, targetCompact: boolean) => {
       if (!isPersisted) return;
       previewAbortRef.current?.abort();
       const controller = new AbortController();
@@ -235,6 +236,7 @@ export function Workspace() {
             version_digest: targetDoc.meta.version_digest,
             audience: targetAudience,
             print_profile: targetDoc.meta.print_profile,
+            compact: targetCompact,
           },
           controller.signal
         );
@@ -258,11 +260,12 @@ export function Workspace() {
 
   useEffect(() => {
     if (editing && previewOpen && previewMode === "print" && isPersisted && !isDirty) {
-      refreshPdfPreview(doc, audience);
+      refreshPdfPreview(doc, audience, compactLayout);
     }
   }, [
     editing, previewOpen, previewMode,
     audience,
+    compactLayout,
     isPersisted,
     isDirty,
     doc.meta.revision,
@@ -523,6 +526,7 @@ export function Workspace() {
         print_profile: target.meta.print_profile,
         format,
         skip_invalid: skipInvalid,
+        compact: compactLayout,
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -1293,6 +1297,8 @@ export function Workspace() {
           />
           <ExportBar audience={audience} preset={doc.meta.print_profile.preset}
             revision={doc.meta.revision} disabled={saving} exporting={exporting}
+            compact={compactLayout}
+            onCompactChange={runtimeMode === "offline" ? undefined : setCompactLayout}
             onExport={fmt => {
               if(runtimeMode==="offline")return fmt==="word"?void handleOfflineMobileDocx():handleOfflinePrintPdf()
               void handleExport(fmt)

@@ -533,12 +533,13 @@ def render_word_bytes(
     image_resolver: ImageResolver | None = None,
     name: str = "",
     date: str = "",
+    compact: bool = False,
 ) -> bytes:
     """Render a projected material dict into editable Word (.docx) bytes."""
     if audience not in ("student", "teacher", "teacher_quick"):
         raise ValueError("这个 Word 版本不受支持。")
     spec = material["resolved_spec"]
-    profile = {**print_profile(spec["base_card_id"]), **(spec.get("print_profile") or {})}
+    profile = {**print_profile(spec["base_card_id"], compact=compact), **(spec.get("print_profile") or {})}
     student = audience == "student"
     all_sections = list(_sections(material))
     total_q = sum(len(g["questions"]) for _, bundles, _ in all_sections for g in bundles)
@@ -547,7 +548,7 @@ def render_word_bytes(
         for s, bundles, _ in all_sections
         for g in bundles
     )
-    if student and 1 <= total_q <= 8 and not has_long:
+    if student and not compact and 1 <= total_q <= 8 and not has_long:
         profile["line_pt"] = max(profile["line_pt"], 24)
         profile["stem_space_pt"] = 10
     doc = setup_document([], "", None, exam_layout=True, unified=True)

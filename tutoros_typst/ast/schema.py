@@ -239,3 +239,4 @@ class RenderProfile(Model):
     show_binding_line: bool | None = None
     show_answers_in_blanks: bool = False
     margin_note_width_mm: float = Field(default=48.0, ge=30, le=75)
+    compact: bool = False

@@ -206,6 +206,7 @@ export async function previewPaperPdf(
     version_digest: string;
     audience: Audience;
     print_profile: PrintProfile;
+    compact?: boolean;
   },
   signal?: AbortSignal
 ): Promise<Blob> {
@@ -230,6 +231,7 @@ export async function exportPaper(
     print_profile: PrintProfile;
     format: ExportFormat;
     skip_invalid?: boolean;
+    compact?: boolean;
   },
   signal?: AbortSignal
 ): Promise<{ blob: Blob; filename: string }> {

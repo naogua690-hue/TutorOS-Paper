@@ -62,7 +62,13 @@ class RenderCache:
 _CACHE = RenderCache(max_entries=32)
 
 
-def build_render_profile(audience: str, preset: str, show_binding_line: bool) -> RenderProfile:
+def build_render_profile(
+    audience: str,
+    preset: str,
+    show_binding_line: bool,
+    *,
+    compact: bool = False,
+) -> RenderProfile:
     mode = "student_exam" if audience == "student" else "teacher_solution"
     if preset == "b4_2":
         return RenderProfile(
@@ -71,6 +77,7 @@ def build_render_profile(audience: str, preset: str, show_binding_line: bool) ->
             columns=2,
             flipped=True,
             show_binding_line=bool(show_binding_line),
+            compact=bool(compact),
         )
     if preset == "a4_1":
         return RenderProfile(
@@ -79,6 +86,7 @@ def build_render_profile(audience: str, preset: str, show_binding_line: bool) ->
             columns=1,
             flipped=False,
             show_binding_line=bool(show_binding_line),
+            compact=bool(compact),
         )
     raise ValueError(f"不支持的打印版式：{preset}")
 
@@ -90,6 +98,7 @@ def render_locked_document(
     fmt: str,
     preset: str,
     show_binding_line: bool,
+    compact: bool = False,
     image_resolver: ImageResolver | None = None,
     skip_signature: str = "",
 ) -> RenderOutput:
@@ -108,6 +117,7 @@ def render_locked_document(
         fmt,
         preset,
         bool(show_binding_line),
+        bool(compact),
         skip_signature,
         RENDERER_VERSION,
         _FONT_VERSION,
@@ -117,7 +127,7 @@ def render_locked_document(
         return cached
 
     material = to_material(doc, audience=audience)
-    docx_bytes = render_word_bytes(material, audience, image_resolver=image_resolver)
+    docx_bytes = render_word_bytes(material, audience, image_resolver=image_resolver, compact=bool(compact))
     subject_name = material["resolved_spec"].get("subject_name") or "综合"
     title = material["title"]
 
@@ -135,13 +145,13 @@ def render_locked_document(
         return out
 
     # P1 locked PDF bridge: Word bytes -> read_edition(...).ast -> TypstPDFRenderer
-    settings = build_render_profile(audience, preset, show_binding_line)
+    settings = build_render_profile(audience, preset, show_binding_line, compact=bool(compact))
     with TemporaryDirectory(prefix="tutoros-paper-pdf-") as directory:
         assets_dir = Path(directory)
         edition = read_edition(docx_bytes, assets_dir, title)
         ast = edition.ast
         if ast.header.integrated_header and "font_size_pt" not in settings.model_fields_set:
-            settings = settings.model_copy(update={"font_size_pt": 12.0})
+            settings = settings.model_copy(update={"font_size_pt": 10.5 if compact else 12.0})
         renderer = TypstPDFRenderer(asset_root=assets_dir)
         try:
             result = renderer.render(ast, settings)
