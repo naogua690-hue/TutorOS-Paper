@@ -1,4 +1,5 @@
 """Only this local Windows dialog or loopback同源配置接口 ever receives a teacher-entered key."""
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -9,16 +10,26 @@ from fastapi import HTTPException
 from backend.store import default_data_dir
 
 ROOT = Path(__file__).resolve().parents[1]
-TUTOR = ROOT.parent / "TutorOS"
+
+
+def tutor_root() -> Path:
+    env = os.environ.get("TUTOROS_HOME", "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    return ROOT.parent / "TutorOS"
+
+
+TUTOR = tutor_root()
 _lock = Lock()
 _PROVIDER_ORDER = ("DeepSeek", "Qwen", "Kimi", "OpenAI", "Gemini", "Ark", "Custom")
 
 
 def modules():
-    if not (TUTOR / "tutoros" / "llm.py").is_file():
+    tutor = tutor_root()
+    if not (tutor / "tutoros" / "llm.py").is_file():
         raise RuntimeError("missing tutoros")
-    if str(TUTOR) not in sys.path:
-        sys.path.append(str(TUTOR))
+    if str(tutor) not in sys.path:
+        sys.path.append(str(tutor))
     from tutoros import local_api, llm
     return local_api, llm
 
@@ -32,7 +43,7 @@ def settings():
     own = api.read_credentials(_paper_db_path())
     if own:
         return own, "Paper"
-    return llm.load_settings(TUTOR), "TutorOS"
+    return llm.load_settings(tutor_root()), "TutorOS"
 
 
 def providers_catalog() -> list[dict]:
@@ -179,7 +190,7 @@ def reset_to_tutoros() -> dict:
 
 
 def configure():
-    if sys.platform != "win32" or not (TUTOR / "tutoros" / "llm.py").is_file():
+    if sys.platform != "win32" or not (tutor_root() / "tutoros" / "llm.py").is_file():
         raise HTTPException(503, "请在已安装 TutorOS 的 Windows 电脑上连接。")
     if not _lock.acquire(False):
         raise HTTPException(409, "请先完成已打开的设置窗口。")

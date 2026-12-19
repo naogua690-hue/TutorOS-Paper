@@ -204,6 +204,24 @@ def answer_area(q, kind, profile):
         extra = 2 if re.search("分析|论述|证明|推导|说明理由|解释原因", actions) else 0
         return ("working" if working else "lines"), max(profile["solution_lines"], len(parts) * 2,
             min(30, ceil(score * 0.8) + extra), (payload.get("work_lines") or 0) if working else 0)
+    if kind == "general":
+        options = q.get("options") or []
+        if not options and not is_true_false_question(q, kind):
+            parts = payload.get("subparts") or []
+            score = q.get("points_value") or sum(p.get("points") or 0 for p in parts)
+            actions = stem + "".join(p.get("text", "") for p in parts)
+            has_blank = bool(re.search(r"_{2,}|＿{2,}", stem))
+            is_open_prompt = bool(
+                parts
+                or re.search(
+                    r"简述|说明|分析|列举|比较|谈谈|写出|回答|概括|原因|理由|影响|意义|作用|启示|措施|建议|观点|如何|为什么|怎么|材料|探究|论述|[？?]",
+                    actions,
+                )
+            )
+            if not has_blank and (score >= 3 or is_open_prompt):
+                by_score = ceil(score * 0.8) if score > 0 else 3
+                rows = max(3, min(6, max(by_score, len(parts) * 2))) if parts else max(3, min(5, by_score))
+                return "lines", rows
     if kind in ("choice", "fill", "reading", "true_false"):
         task = stem + "".join(p.get("text", "") for p in payload.get("subparts") or [])
         if re.search(r"(?:说明|简述|写出|解释|给出)(?:其|你的|判断的|计算|解题|推理|解答|主要|相关|的)*(?:原因|理由|过程|依据|步骤)", task):

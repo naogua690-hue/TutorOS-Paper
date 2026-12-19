@@ -11,7 +11,7 @@ import pypdfium2 as pdfium
 from backend import paper_ai, setup_ai
 from backend.draft_check import check_paper
 from backend.main import create_app
-from backend.print_rules import is_binary_tf_options, normalize_true_false_stem
+from backend.print_rules import answer_area, is_binary_tf_options, normalize_true_false_stem, print_profile
 from backend.region_specs import RegionSpecStore, extract_spec_summary
 from backend.render_pdf import render_locked_document
 from backend.render_word import _is_passage_inline_blank_only, render_word_bytes
@@ -198,7 +198,8 @@ def test_custom_ai_settings_and_no_secret_leak(tmp_path, monkeypatch):
     monkeypatch.setenv("TUTOROS_PAPER_DATA_DIR", str(tmp_path))
     tutor_candidate = Path.home() / "Documents" / "ChatGPT" / "TutorOS"
     if tutor_candidate.is_dir():
-        monkeypatch.setattr(setup_ai, "TUTOR", tutor_candidate)
+        monkeypatch.setenv("TUTOROS_HOME", str(tutor_candidate))
+        assert setup_ai.tutor_root() == tutor_candidate.resolve()
     fake_store: dict = {}
     api_mod, llm_mod = setup_ai.modules()
 
@@ -338,3 +339,58 @@ def test_region_specs_crud_matching_and_extract(tmp_path):
     assert c.delete(f"/api/region-specs/{cid}").status_code == 200
     assert c.delete(f"/api/region-specs/{cid}").status_code == 404
     assert extract_spec_summary(raw_text="一、听力\n二、阅读理解\n三、书面表达\n")
+
+    # Grade-specific card with omitted query grade returns gentle unmatched_grade_count hint.
+    store.upsert_spec({
+        "name": "示例社会八年级卡",
+        "region": "示例区",
+        "subject_id": "zj_social",
+        "grade": "八年级",
+        "spec_text": "1. 选择题\n2. 材料分析题",
+    })
+    miss = c.get("/api/region-specs", params={"region": "示例区", "subject_id": "zj_social"})
+    assert miss.status_code == 200
+    assert miss.json()["matched"] is None
+    assert miss.json()["unmatched_grade_count"] == 1
+    hit = c.get("/api/region-specs", params={"region": "示例区", "subject_id": "zj_social", "grade": "八年级"})
+    assert hit.status_code == 200
+    assert hit.json()["matched"] is not None
+    assert hit.json()["unmatched_grade_count"] == 0
+
+
+def test_general_open_subjective_questions_get_answer_lines():
+    profile = print_profile("zj_social")
+    area_5, lines_5 = answer_area(
+        {"stem": "根据材料，简述这一事件的历史意义。", "points_value": 5},
+        "general",
+        profile,
+    )
+    assert area_5 == "lines" and 3 <= lines_5 <= 5
+
+    area_3, lines_3 = answer_area(
+        {"stem": "说明其主要原因。", "points_value": 3},
+        "general",
+        profile,
+    )
+    assert area_3 == "lines" and 3 <= lines_3 <= 5
+
+    # Objective / fill / choice / true_false MUST remain unaffected.
+    assert answer_area({"stem": "1+1=?", "options": ["1", "2"], "points_value": 5}, "general", profile) == ("none", 0)
+    assert answer_area({"stem": "首都名称是____。", "points_value": 3}, "general", profile) == ("none", 0)
+    assert answer_area({"stem": "地球绕太阳转。", "points_value": 5}, "true_false", profile) == ("none", 0)
+    assert answer_area({"stem": "请选择正确项。", "options": ["A", "B"], "points_value": 5}, "choice", profile) == ("none", 0)
+
+    # End-to-end Word rendering emits TOSLine paragraphs for general 5-point open questions.
+    raw = (
+        "标题：综合材料小练\n"
+        "大题：材料综合题 | general | 5\n"
+        "1. 结合材料分析该变化带来的两方面影响。\n"
+        "答案：一方面促进发展，另一方面提出新挑战。\n"
+        "解析：辩证分析。\n"
+    )
+    doc = parse_paste_text(raw, subject_id="zj_social")["draft"]
+    mat = to_material(doc, audience="student")
+    docx_bytes = render_word_bytes(mat, "student")
+    word_doc = Document(io.BytesIO(docx_bytes))
+    line_paras = [p for p in word_doc.paragraphs if getattr(p.style, "style_id", "") == "TOSLine"]
+    assert len(line_paras) >= 3

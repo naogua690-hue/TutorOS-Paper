@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 export interface AiProviderPreset {
   id: string
@@ -75,6 +75,7 @@ interface AiStatusData {
 }
 
 export function useConnection(offline: boolean) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
   const [model, setModel] = useState("")
   const [source, setSource] = useState("")
   const [hasOwnKey, setHasOwnKey] = useState(false)
@@ -151,15 +152,14 @@ export function useConnection(offline: boolean) {
   }, [check])
 
   useEffect(() => {
-    if (!open) return
-    void loadPresets()
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        setOpen(false)
-      }
+    const dlg = dialogRef.current
+    if (!dlg) return
+    if (open) {
+      void loadPresets()
+      if (!dlg.open) dlg.showModal()
+    } else if (dlg.open) {
+      dlg.close()
     }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
   }, [open, loadPresets])
 
   const activePreset = presets.find((p) => p.id === provider) || presets[presets.length - 1]
@@ -246,93 +246,97 @@ export function useConnection(offline: boolean) {
   const panel = (
     <div className="connection">
       {message}{" "}
-      <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); setError(""); setNotice("") }}>
+      <button type="button" className="connectionTrigger" aria-expanded={open} onClick={() => { setOpen(!open); setError(""); setNotice("") }}>
         {model ? "AI 设置" : "连接本机 AI"}
       </button>
-      {open && (
-        <div className="connectNote" role="dialog" aria-label="AI 接口与模型设置">
-          <div className="connectHead">
-            <strong>连接出题 AI（支持切换模型与兼容接口）</strong>
-            <button
-              type="button"
-              className="connectClose"
-              aria-label="关闭 AI 设置"
-              title="关闭（Esc）"
-              onClick={() => setOpen(false)}
-            >
-              ×
-            </button>
-          </div>
-          <p className="connectHint">
-            新配置经本机加密保存，仅供当前账户的 Paper 使用，不会改动 TutorOS。保存不扣费，直接出题按用量计费。
-          </p>
-          <div className="connectFields">
-            <label>
-              服务商预设
-              <select value={provider} onChange={(e) => selectProvider(e.target.value)} disabled={saving || offline}>
-                {presets.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              接口地址
-              <input
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://api.deepseek.com"
-                disabled={saving || offline}
-              />
-            </label>
-            <label>
-              模型名称
-              <input
-                list="paper-ai-models"
-                value={modelInput}
-                onChange={(e) => setModelInput(e.target.value)}
-                placeholder="如 deepseek-v4-flash"
-                disabled={saving || offline}
-              />
-              <datalist id="paper-ai-models">
-                {(activePreset?.models || []).map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
-              </datalist>
-            </label>
-            <label>
-              API Key
-              <input
-                type="password"
-                value={apiKey}
-                autoComplete="off"
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={
-                  model
-                    ? `留空沿用当前密钥（${source || "已配置"} ${maskedKey || ""}）`
-                    : "粘贴你的 API Key"
-                }
-                disabled={saving || offline}
-              />
-            </label>
-          </div>
-          <div className="connectActions">
-            <button type="button" className="stamp connectSave" disabled={saving || offline} onClick={() => void saveConfig()}>
-              {saving ? "保存中…" : "保存设置"}
-            </button>
-            <button type="button" disabled={waiting || offline} onClick={() => void setup()}>
-              {waiting ? "请在 Windows 窗口完成设置…" : "本机窗口设置"}
-            </button>
-            {hasOwnKey && (
-              <button type="button" disabled={saving || offline} onClick={() => void resetToTutoros()}>
-                恢复沿用 TutorOS
-              </button>
-            )}
-            <button type="button" onClick={() => void check()}>重新检测</button>
-          </div>
-          {notice && <p role="status" className="connectOk">{notice}</p>}
-          {error && <p role="alert" className="connectErr">{error}</p>}
+      <dialog
+        ref={dialogRef}
+        className="methodDesk connectDialog"
+        aria-label="AI 接口与模型设置"
+        onClose={() => setOpen(false)}
+        onClick={(e) => { if (e.target === e.currentTarget) setOpen(false) }}
+      >
+        <header>
+          <strong>连接出题 AI</strong>
+          <button
+            type="button"
+            className="dialogClose"
+            aria-label="关闭 AI 设置"
+            title="关闭（Esc）"
+            onClick={() => setOpen(false)}
+          >
+            ×
+          </button>
+        </header>
+        <p className="connectHint">
+          支持切换服务商与自定义兼容接口。配置经本机加密保存，仅供当前账户的 Paper 使用，不会改动 TutorOS。保存不扣费，直接出题按用量计费。
+        </p>
+        <div className="connectFields">
+          <label>
+            服务商预设
+            <select value={provider} onChange={(e) => selectProvider(e.target.value)} disabled={saving || offline}>
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            接口地址
+            <input
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://api.deepseek.com"
+              disabled={saving || offline}
+            />
+          </label>
+          <label>
+            模型名称
+            <input
+              list="paper-ai-models"
+              value={modelInput}
+              onChange={(e) => setModelInput(e.target.value)}
+              placeholder="如 deepseek-v4-flash"
+              disabled={saving || offline}
+            />
+            <datalist id="paper-ai-models">
+              {(activePreset?.models || []).map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </datalist>
+          </label>
+          <label>
+            API Key
+            <input
+              type="password"
+              value={apiKey}
+              autoComplete="off"
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder={
+                model
+                  ? `留空沿用当前密钥（${source || "已配置"} ${maskedKey || ""}）`
+                  : "粘贴你的 API Key"
+              }
+              disabled={saving || offline}
+            />
+          </label>
         </div>
-      )}
+        <div className="connectActions">
+          <button type="button" className="stamp connectSave" disabled={saving || offline} onClick={() => void saveConfig()}>
+            {saving ? "保存中…" : "保存设置"}
+          </button>
+          <button type="button" disabled={waiting || offline} onClick={() => void setup()}>
+            {waiting ? "请在 Windows 窗口完成设置…" : "本机窗口设置"}
+          </button>
+          {hasOwnKey && (
+            <button type="button" disabled={saving || offline} onClick={() => void resetToTutoros()}>
+              恢复沿用 TutorOS
+            </button>
+          )}
+          <button type="button" onClick={() => void check()}>重新检测</button>
+        </div>
+        {notice && <p role="status" className="connectOk">{notice}</p>}
+        {error && <p role="alert" className="connectErr">{error}</p>}
+      </dialog>
     </div>
   )
   return { model, source, panel }

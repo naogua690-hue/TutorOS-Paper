@@ -283,49 +283,63 @@
 
 .startLinks,.connection,.modeHint{text-align:center;font-size:14px;color:#615b49;line-height:1.6}
 .startLinks{margin:0 0 14px}
-.startLinks button,.connection button,.connection a{color:#175749;text-decoration:underline;text-decoration-color:#a79765;text-underline-offset:5px;padding:5px 10px}
-.connection{margin:16px auto 0;overflow-wrap:anywhere}
-.connectNote{max-width:600px;text-align:left;margin:12px auto;background:#fffbed;border:1px solid #e4d3a9;border-left:4px solid #d6a451;border-radius:6px;padding:14px 18px;box-shadow:0 6px 20px #5134001a;position:relative}
-.connectNote p{margin:6px 0}
-.connectHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
-.connectClose{border:0;background:transparent;color:#6c5c39;font-size:22px;line-height:1;width:30px;height:30px;border-radius:6px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0!important}
-.connectClose:hover{background:#36565314!important;color:#143d43!important}
-.connectHint{font-size:13px;color:#6a6049}
-.connectFields{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin:10px 0}
-.connectFields label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#5a4d32}
-.connectFields input,.connectFields select{border:1px solid #d9cbb0;border-radius:5px;padding:7px 9px;background:#fffdf7;font-size:14px;color:#213e35;min-width:0}
+.startLinks button,.connectionTrigger,.connection a{color:#175749;text-decoration:underline;text-decoration-color:#a79765;text-underline-offset:5px;padding:5px 10px}
+.connection{margin:12px auto 0;overflow-wrap:anywhere}
+.connectDialog{width:min(580px,94vw);padding:20px 24px}
+.connectDialog .connectHint{margin:6px 0 12px;font-size:13px;color:#6a6049;line-height:1.55}
+.connectDialog header,.regionDialog header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.desk button.dialogClose:not(.btn),.methodDesk header button.dialogClose:not(.btn),.connection button.dialogClose{border:0!important;box-shadow:none!important;outline:none;background:transparent!important;text-decoration:none!important;color:#6c5c39!important;font-size:22px;line-height:1;width:32px;height:32px;min-width:32px;border-radius:999px!important;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0!important;flex-shrink:0}
+.desk button.dialogClose:not(.btn):hover,.methodDesk header button.dialogClose:not(.btn):hover,.connection button.dialogClose:hover{background:#3656531a!important;color:#143d43!important;text-decoration:none!important}
+.desk button.dialogClose:focus-visible,.methodDesk header button.dialogClose:focus-visible,.connection button.dialogClose:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.connectFields{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:8px 0}
+.connectFields label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#5a4d32;margin-top:0}
+.connectFields input,.connectFields select{border:1px solid #d9cbb0;border-radius:5px;padding:7px 9px;background:#fffdf7;font-size:14px;color:#213e35;min-width:0;width:100%;margin-top:0}
 .connectFields input:focus,.connectFields select:focus{outline:1px solid var(--primary);border-color:var(--primary)}
 .connectActions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.connectDialog .connectActions button:not(.stamp):not(.btn),.regionDialog .connectActions button:not(.stamp):not(.btn){border:1px solid #d4c6a3;background:#fffdf7;color:#26463d;padding:7px 12px;border-radius:6px;text-decoration:none;font-size:13px}
 .connectSave{padding:8px 16px!important;font-size:14px!important;text-decoration:none!important}
-.connectOk{font-size:13px;color:#1b634e}
-.connectErr{font-size:13px;color:#9b2c1d}
-.regionStatusRow{display:flex;justify-content:flex-start;margin:6px 0 0}
-.desk .regionTag:not(.btn){font-size:12px;padding:3px 10px;border-radius:999px;background:#e5efeb;color:#174f40;border:1px solid #bdd3ca}
+.connectOk{font-size:13px;color:#1b634e;margin:8px 0 0}
+.connectErr{font-size:13px;color:#9b2c1d;margin:8px 0 0}
+.regionStatusRow{display:flex;justify-content:flex-start;margin:4px 0 0}
+.desk .regionTag:not(.btn){font-size:12px;padding:2px 10px;border-radius:999px;background:#e5efeb;color:#174f40;border:1px solid #bdd3ca}
+.desk .regionHintTag:not(.btn){font-size:12px;padding:2px 10px;border-radius:999px;background:#f8ecd0;color:#6e4b19;border:1px solid #dfc58a}
 .desk .regionLink:not(.btn){font-size:12px;padding:2px 6px;color:#6d5f41;text-decoration:underline;text-decoration-color:#bba982;text-underline-offset:3px}
-.padChipsWrap{margin:10px 0 0;text-align:left;border-top:1px dashed #7a6b4933;padding-top:8px}
+.padChipsWrap{margin:8px 0 0;text-align:left;border-top:1px dashed #7a6b4933;padding-top:6px}
 .padChipsHead{display:flex;justify-content:flex-start}
-.desk .chipToggle:not(.btn){font-size:12px;color:#6e6143;padding:2px 6px;border-radius:4px}
-.padChips{display:grid;gap:6px;margin-top:6px}
-.chipRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.chipLabel{font-size:12px;color:#7a6a47;min-width:34px}
-.desk .quickChip:not(.btn){font-size:13px;padding:3px 10px;border-radius:999px;border:1px solid #cfbe93;background:#fffbf0;color:#463e2d;line-height:1.4}
+.desk .chipToggle:not(.btn){font-size:12px;color:#6e6143;padding:1px 6px;border-radius:4px}
+.padChips{display:grid;gap:5px;margin-top:5px}
+.chipRow{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:start;gap:6px}
+.chipLabel{font-size:12px;color:#7a6a47;line-height:24px}
+.chipItems{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.desk .quickChip:not(.btn){font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid #cfbe93;background:#fffbf0;color:#463e2d;line-height:1.45}
 .desk .quickChip[aria-pressed=true]:not(.btn){background:#164a3d;border-color:#164a3d;color:#fffdf5}
-.regionDialog{width:min(660px,94vw)}
-.regionQuickBar{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
-.regionSubBox{background:#f7ecca;border-radius:6px;padding:8px 10px;margin:8px 0;font-size:13px}
+.regionDialog{width:min(680px,94vw);padding:18px 22px;max-height:88dvh}
+.regionLead{margin:4px 0 8px!important;font-size:13px!important;line-height:1.45!important}
+.regionQuickBar{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+.regionSubBox{background:#f7ecca;border-radius:6px;padding:6px 10px;margin:6px 0;font-size:13px}
 .regionSubBox summary{cursor:pointer;font-weight:600;color:#3d3421}
-.regionSubBox textarea{margin:8px 0}
-.regionForm label{margin-top:10px;font-size:13px}
-.regionGrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
-.regionGrid select{display:block;width:100%;margin-top:6px;padding:8px 10px;border:1px solid #ded4b7;background:#fffdf5;border-radius:5px;font-size:14px}
-.regionList{margin-top:14px;border-top:1px solid #dfd3b0;padding-top:10px;display:grid;gap:6px}
-.regionItem{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.regionItem small{display:block;color:#6c5f43;font-weight:400;margin-top:2px}
+.regionSubBox textarea{margin:6px 0}
+.regionForm label{margin-top:7px;font-size:13px}
+.regionForm input,.regionForm textarea,.regionForm select{margin-top:4px;padding:6px 9px;font-size:14px}
+.regionGrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.regionGrid select{display:block;width:100%;border:1px solid #ded4b7;background:#fffdf5;border-radius:5px}
+.regionMetaRow label{margin-top:6px}
+.regionList{margin-top:10px;border-top:1px solid #dfd3b0;padding-top:8px;display:grid;gap:5px}
+.regionItem{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px}
+.regionItem small{display:block;color:#6c5f43;font-weight:400;margin-top:1px;font-size:12px}
 .regionItemActions{display:flex;gap:6px;flex-shrink:0}
-@media(max-width:620px){.connectFields,.regionGrid{grid-template-columns:1fr}.padChips{gap:8px}}
-.modeHint{margin:10px auto 0}
-.stationery .connection+.sceneRow{margin-top:12px}
-@media(min-width:701px){.stationery .desk{padding-top:clamp(12px,3vh,35px)}.stationery .intro{margin-bottom:12px}}
+.modeHint{margin:8px auto 0}
+.stationery .connection+.sceneRow{margin-top:10px}
+@media(min-width:701px){
+  .stationery .desk{margin-top:clamp(14px,3.2vh,38px);margin-bottom:32px;padding-top:0}
+  .stationery .intro{margin:4px 0 12px}
+  .stationery .startLinks{margin:0 0 8px}
+  .stationery .pad{padding:15px 24px 14px 32px}
+  .stationery .pad textarea{height:112px;margin-top:12px}
+  .stationery .tools{margin-top:12px}
+  .stationery .shortcuts{margin-top:10px}
+}
+@media(max-width:620px){.connectFields,.regionGrid{grid-template-columns:1fr}.padChips{gap:7px}.chipRow{grid-template-columns:34px minmax(0,1fr)}}
 
 .designHint{font-size:13px;text-align:center;margin:18px 0 0;color:#64563d}
 .desk .tools button.planAction{color:#174e3f;font-weight:600;border-bottom:2px solid #c59a51}

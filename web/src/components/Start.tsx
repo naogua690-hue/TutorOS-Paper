@@ -90,6 +90,7 @@ export function Start(p:Props){
   const [region,setRegion]=useState(()=>remembered("region"))
   const [edition,setEdition]=useState(()=>remembered("edition."+kind))
   const [matchedSpec,setMatchedSpec]=useState<RegionSpecItem|null>(null)
+  const [unmatchedGradeCount,setUnmatchedGradeCount]=useState(0)
   const [specDialogOpen,setSpecDialogOpen]=useState(false)
   const [specTick,setSpecTick]=useState(0)
   const lastKind=useRef(kind)
@@ -102,15 +103,19 @@ export function Start(p:Props){
   useEffect(()=>remember("region",region),[region])
   const selectedGrade=choices[0]
   useEffect(()=>{
-    if(p.offline||!region.trim()||kind==="general"){setMatchedSpec(null);return}
+    if(p.offline||!region.trim()||kind==="general"){setMatchedSpec(null);setUnmatchedGradeCount(0);return}
     let cancelled=false
     const params=new URLSearchParams({region:region.trim(),subject_id:kind})
     if(selectedGrade)params.set("grade",selectedGrade)
     const timer=window.setTimeout(()=>{
       fetch(`/api/region-specs?${params.toString()}`,{cache:"no-store"})
         .then(r=>r.ok?r.json():null)
-        .then(data=>{if(!cancelled)setMatchedSpec(data?.matched??null)})
-        .catch(()=>{if(!cancelled)setMatchedSpec(null)})
+        .then(data=>{
+          if(cancelled)return
+          setMatchedSpec(data?.matched??null)
+          setUnmatchedGradeCount(Number(data?.unmatched_grade_count||0))
+        })
+        .catch(()=>{if(!cancelled){setMatchedSpec(null);setUnmatchedGradeCount(0)}})
     },180)
     return ()=>{cancelled=true;window.clearTimeout(timer)}
   },[p.offline,region,kind,selectedGrade,specTick])
@@ -203,10 +208,12 @@ export function Start(p:Props){
       {pages.picker}
       <div className="pad" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!busy)pages.add(e.dataTransfer.files)}}>
         <div className="contextRow"><label>学科{select}</label>{focus}</div>
-        {(matchedSpec||region.trim())&&<div className="regionStatusRow">
+        {(matchedSpec||unmatchedGradeCount>0||region.trim())&&<div className="regionStatusRow">
           {matchedSpec
             ?<button type="button" className="regionTag" onClick={()=>setSpecDialogOpen(true)}>已套用：{matchedSpec.name}</button>
-            :<button type="button" className="regionLink" onClick={()=>setSpecDialogOpen(true)}>＋ 查当地考纲 / 存地区模板</button>}
+            :unmatchedGradeCount>0
+              ?<button type="button" className="regionHintTag" onClick={()=>setSpecDialogOpen(true)}>已有 {unmatchedGradeCount} 张{region.trim()}{kind!=="general"?getSubjectLabel(kind):""}规格卡，选择年级后自动套用</button>
+              :<button type="button" className="regionLink" onClick={()=>setSpecDialogOpen(true)}>＋ 查当地考纲 / 存地区模板</button>}
         </div>}
         <textarea ref={area} aria-label="出题要求" value={text} onChange={e=>setText(e.target.value)}
           placeholder={scene?scenes[scene]:"比如，初二英语，现在完成时和一般过去时总是分不清，来份 15 分钟的小练习。"} />
@@ -219,8 +226,10 @@ export function Start(p:Props){
           {chipsOpen&&<div className="padChips">
             {chipGroups.map((g,i)=><div key={g.label} className="chipRow" role="group" aria-label={g.label}>
               <span className="chipLabel">{g.label}</span>
-              {g.values.map(v=><button type="button" key={v} className="quickChip" aria-pressed={choices[i]===v}
-                onClick={()=>setChoices(choices.map((c,j)=>i===j?(c===v?"":v):c))}>{v}</button>)}
+              <div className="chipItems">
+                {g.values.map(v=><button type="button" key={v} className="quickChip" aria-pressed={choices[i]===v}
+                  onClick={()=>setChoices(prev=>prev.map((c,j)=>i===j?(c===v?"":v):c))}>{v}</button>)}
+              </div>
             </div>)}
           </div>}
         </div>

@@ -194,12 +194,18 @@ export function RegionSpecDialog({
   }
 
   return (
-    <dialog ref={dialogRef} className="methodDesk regionDialog" aria-label="地区规格卡" onClose={onClose}>
+    <dialog
+      ref={dialogRef}
+      className="methodDesk regionDialog"
+      aria-label="地区规格卡"
+      onClose={onClose}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
       <header>
         <strong>地区规格卡</strong>
-        <button type="button" className="connectClose" aria-label="关闭地区规格卡" onClick={onClose}>×</button>
+        <button type="button" className="dialogClose" aria-label="关闭地区规格卡" title="关闭（Esc）" onClick={onClose}>×</button>
       </header>
-      <p>保存在本机复用，不预置任何省市考纲。命中同地区和学科时，出题会自动参考这 5～8 行卷面习惯。</p>
+      <p className="regionLead">本机复用，不预置任何省市考纲。命中同地区和学科时，出题自动参考以下 5～8 行卷面习惯。</p>
 
       <div className="regionQuickBar">
         <button type="button" className="btn btn-sm" onClick={() => void copyQueryPrompt()}>
@@ -215,7 +221,7 @@ export function RegionSpecDialog({
       <details className="regionSubBox">
         <summary>从真题文字提炼</summary>
         <textarea
-          rows={3}
+          rows={2}
           value={sampleRaw}
           onChange={(e) => setSampleRaw(e.target.value)}
           placeholder="粘贴当地真题或试卷大题结构，点下方提炼…"
@@ -244,17 +250,19 @@ export function RegionSpecDialog({
             <input value={grade} onChange={(e) => setGrade(e.target.value)} placeholder="如 八年级" />
           </label>
         </div>
-        <label>
-          卡片名称
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="如 温州八年级英语常规卷" />
-        </label>
+        <div className="regionMetaRow">
+          <label>
+            卡片名称
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="如 温州八年级英语常规卷" />
+          </label>
+        </div>
         <label>
           卷面规格（5～8 行纯文本）
           <textarea
-            rows={5}
+            rows={4}
             value={specText}
             onChange={(e) => setSpecText(e.target.value)}
-            placeholder={"示例：\n1. 单项选择/完形：...\n2. 阅读理解：...\n3. 语法填空：...\n4. 写作：..."}
+            placeholder={"示例：\n1. 选择/完形：...\n2. 阅读理解：...\n3. 语法填空：...\n4. 写作：..."}
           />
         </label>
         <div className="connectActions">
@@ -267,7 +275,7 @@ export function RegionSpecDialog({
             {editingId ? "更新规格卡" : "保存规格卡"}
           </button>
           {editingId && (
-            <button type="button" onClick={() => { setEditingId(null); setName(""); setSpecText("") }}>
+            <button type="button" className="btn btn-sm" onClick={() => { setEditingId(null); setName(""); setSpecText("") }}>
               新建另一张
             </button>
           )}

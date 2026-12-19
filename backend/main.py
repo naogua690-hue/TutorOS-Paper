@@ -172,7 +172,15 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             if region and subject_id
             else None
         )
-        return JSONResponse({"specs": specs, "matched": matched}, headers={"Cache-Control": "no-store"})
+        candidate_count = (
+            len(region_specs.list_specs(region=region, subject_id=subject_id))
+            if region and subject_id and not matched and not (grade or "").strip()
+            else 0
+        )
+        return JSONResponse(
+            {"specs": specs, "matched": matched, "unmatched_grade_count": candidate_count},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/api/region-specs")
     async def api_create_region_spec(request: Request):
