@@ -16,20 +16,13 @@ def instructions(name):
 
 
 def design_system(mode):
-    # Load selected teaching techniques only. Ignore upstream tool/output contracts.
-    support = mode == "基础补弱"
-    source = "differentiated-instruction" if support else "quiz-generator"
-    step = 6 if support else 4
-    raw = (ROOT / "vendor" / source / "SKILL.md").read_text("utf8")
-    excerpt = raw.split(f"### Step {step}:", 1)[1].split("\n##", 1)[0].strip()
-    if support:
-        excerpt = excerpt.split("A support with no fade")[0]
-    return instructions("paper-designer") + "\n以下方法仅在对应任务出现时参考，不要求采用选择题或固定题型。\n" + excerpt + """
-只返回 JSON。所有文字用简明中文，写给任课教师，避免口号。不要输出思维过程。
-{"count":null,"points":null,"mode":"从随堂小测、专项训练、错题变式、基础补弱、考前复习、综合试卷中选一个","goal":"一句话描述学生要独立做什么","evidence":"老师看作答的哪一步能区分两种可能原因","steps":["本次具体怎么练，点明变化的条件","最后如何检验"],"question":"必须确认时只问一句，否则空字符串","choices":["最多三个简短可点选的答复，不能编造事实"]}
+    """Lightweight single-call planning prompt without vendor template bloat."""
+    return instructions("paper-designer") + f"""
+当前练习模式：{mode or "按教师要求"}。
+只返回 JSON。所有文字用简明中文，写给任课教师，避免空洞术语和口号。不要输出思维过程。
+{{"count":null,"points":null,"mode":"从随堂小测、专项训练、错题变式、基础补弱、考前复习、综合试卷中选一个","goal":"一句话说清本次练什么知识点和能力","evidence":"一句话说清学生写对哪一步算掌握","steps":["具体题型与练习安排","最后的独立检验方式"],"question":"必须确认时只问一句，否则空字符串","choices":["最多三个简短可点选的答复，不能编造事实"]}}
 count、points 只提取老师明确指定的全卷小题数、总分，用正整数，未指定填 null。给老师看的设计共约150字。只安排任务，不写具体试题、数值、答案、范文或分步解法。按题量分配学生实际要完成的动作，不把多道题合并成一题，不另加热身。每步一句话。
-教师已给可执行目标就不要问偏好。需事实时只问一个问题，如“第六章的标题是什么？”，choices 为空，不提供猜测的教材、章节或未经核实的材料。只有可以自主选择的练法才提供选项。信息不足且无法按要求出题时才追问。
-若关键信息缺失，保留通用可调整的安排，不在目标或步骤中预设老师会如何回答。"""
+教师已给可执行目标就不要问偏好。需事实时只问一个问题，如“第六章的标题是什么？”，choices 为空，不提供猜测的教材、章节或未经核实的材料。只有可以自主选择的练法才提供选项。信息不足且无法按要求出题时才追问。"""
 
 
 def parse_reply(raw, author=False):

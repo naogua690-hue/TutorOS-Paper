@@ -45,6 +45,7 @@ class _Writer:
     def __init__(self, profile):
         self.profile = profile
         self.printed = False
+        self.short_drill = False
         self.measures = s.PrintMeasures()
         self.teacher = profile.mode == "teacher_solution"
         self.notebook = profile.mode == "error_notebook"
@@ -81,21 +82,13 @@ class _Writer:
 
     def inlines(self, nodes):
         parts = []
-        for n in nodes:
+        idx = 0
+        while idx < len(nodes):
+            n = nodes[idx]
             if isinstance(n, s.TextRun):
-                if n.emphasis_dot:
-                    value = "".join(
-                        f"#text({string(ch)})" if ch.isspace() else
-                        f"#box(baseline: 0.295em)[#grid(columns: 1, row-gutter: 0.12em, align: center, "
-                        f"text({string(ch)}), circle(radius: 0.085em, fill: black))]"
-                        for ch in n.text
-                    )
-                else:
-                    value = f"#text({string(n.text)})"
-                for enabled, style in ((n.is_ipa, "ipa"), (n.bold, "strong"), (n.italic, 'text.with(style: "italic")'),
-                                       (n.underline and not n.emphasis_dot, "underline"), (n.strike, "strike"), (n.highlight, "highlight")):
-                    if enabled:
-                        value = f"#{style}[{value}]"
+                parts.append(self._text_run(n, n.text))
+                idx += 1
+                continue
             elif isinstance(n, s.MathInline):
                 value = self.math(n) + "#h(0pt)"
             elif isinstance(n, s.LineBreak):
@@ -106,9 +99,24 @@ class _Writer:
                 value = f"#if {path} == none {{inline-media-placeholder({args})}} else {{inline-media({path}, {args})}}"
             elif isinstance(n, s.BlankSlot):
                 if self.printed:
-                    # An inline box stays on the baseline and never wraps inside a cloze number.
-                    body = "___" + n.index + "___" if n.index else "_" * min(16, max(4, round(n.width_mm/3.6)))
-                    parts.append("#box[" + f"#text({string(body)})" + "]")
+                    # An inline box stays on the baseline and never wraps inside a cloze number or away from its clue.
+                    body = "___" + n.index + "___" if n.index else "_" * min(18, max(4, round(n.width_mm/3.6)))
+                    blank_typ = f"#text({string(body)})"
+                    if idx + 1 < len(nodes) and isinstance(nodes[idx + 1], s.TextRun):
+                        nxt = nodes[idx + 1]
+                        clue_match = re.match(r"^([ \t\u00a0]*[（(][^()\n（）]{1,40}[)）])(.*)$", nxt.text, re.S)
+                        if clue_match:
+                            clue_text = clue_match.group(1)
+                            if len(clue_text) <= 26:
+                                clue_text = re.sub(r"^[ \t]+", "\u00a0", clue_text).replace(" ", "\u00a0")
+                            parts.append("#box[" + blank_typ + self._text_run(nxt, clue_text) + "]")
+                            rest = clue_match.group(2)
+                            if rest:
+                                parts.append(self._text_run(nxt, rest))
+                            idx += 2
+                            continue
+                    parts.append("#box[" + blank_typ + "]")
+                    idx += 1
                     continue
                 label = f"#text({string(n.index)})" if n.index else ""
                 kind = {"underline": "line", "box": "rectangle", "paren": "paren"}[n.style]
@@ -116,7 +124,24 @@ class _Writer:
                 value = (f'{label}#fillin(type: "{kind}", width: {n.width_mm}mm, no-answer-type: "none", '
                          f'show-answer: {str(self.teacher).lower()}, {answer})')
             parts.append(value)
+            idx += 1
         return "".join(parts)
+
+    def _text_run(self, n, text):
+        if n.emphasis_dot:
+            value = "".join(
+                f"#text({string(ch)})" if ch.isspace() else
+                f"#box(baseline: 0.295em)[#grid(columns: 1, row-gutter: 0.12em, align: center, "
+                f"text({string(ch)}), circle(radius: 0.085em, fill: black))]"
+                for ch in text
+            )
+        else:
+            value = f"#text({string(text)})"
+        for enabled, style in ((n.is_ipa, "ipa"), (n.bold, "strong"), (n.italic, 'text.with(style: "italic")'),
+                               (n.underline and not n.emphasis_dot, "underline"), (n.strike, "strike"), (n.highlight, "highlight")):
+            if enabled:
+                value = f"#{style}[{value}]"
+        return value
 
     def print_paragraph(self, n):
         role = n.print_role
@@ -126,14 +151,21 @@ class _Writer:
                     f"sticky: {str(n.keep_next).lower()})[#align(bottom)[{body}]]")
         body = self.inlines(n.inlines)
         if role == "Header":
-            # The native title and identity line share a single paragraph.
             if not n.inlines:
                 return ""
             first, *rest = n.inlines
-            size = f"{self.measures.title_pt:g}pt" if len(getattr(first, "text", "")) <= 13 or self.teacher else "13pt"
-            body = (f'#block(width: 100%, inset: (bottom: 6pt), stroke: (bottom: .65pt))['
-                    f'#align(center)[#text(font: sans, size: {size}, weight: "bold")['
-                    + self.inlines([first]) + "]#text(size: .88em)[" + self.inlines(rest) + "]]]")
+            size = f"{self.measures.title_pt:g}pt" if len(getattr(first, "text", "")) <= 20 or self.teacher else "14pt"
+            if rest:
+                rest_text = self._plain_inline_text(rest).strip()
+                if rest_text:
+                    title_line = f'#align(center)[#text(font: sans, size: {size}, weight: "bold")[{self.inlines([first])}]]'
+                    identity_block = self._identity_block(rest_text)
+                    return f"#block(width: 100%, above: 0pt, below: 8pt, breakable: false, sticky: true)[{title_line}#v(4pt){identity_block}]"
+            return (f'#block(width: 100%, above: 0pt, below: 3pt, breakable: false, sticky: true)['
+                    f'#align(center)[#text(font: sans, size: {size}, weight: "bold")[{self.inlines([first])}]]]')
+        if role == "Identity":
+            raw = self._plain_inline_text(n.inlines).strip()
+            return f"#block(width: 100%, above: 2pt, below: 8pt, breakable: false, sticky: true)[{self._identity_block(raw)}]"
         elif role == "Section":
             body = (f'#text(font: sans, size: {self.measures.section_pt:g}pt, weight: "bold")[' + self.inlines(n.inlines[:1])
                     + ']#text(size: .92em)[' + self.inlines(n.inlines[1:]) + ']')
@@ -144,13 +176,34 @@ class _Writer:
         if role in ("Analysis", "Criterion", "Direction"):
             body = "#text(size: .94em)[" + body + "]"
         inset = "1.5em" if role in ("Option", "Material", "Analysis", "Criterion", "Part") else "0pt"
-        gap = ("5pt" if role == "Option" else "13pt" if role == "Section" else
-               "10pt" if role in ("Answer", "Stem", "Article") else "6pt")
-        sticky = n.keep_next or role in ("Header", "Article", "Section", "Direction")
+        stem_gap = "12pt" if self.short_drill else "6.5pt"
+        gap = ("2.5pt" if role == "Option" else "10pt" if role == "Section" else
+               "9pt" if role == "Answer" else stem_gap if role == "Stem" else
+               "4pt" if role == "Article" else "4.5pt")
+        sticky = n.keep_next or role in ("Header", "Identity", "Article", "Section", "Direction")
         split = (role in ("Passage", "Prose", "Analysis", "Answer", "Material")
                  or role in ("Stem", "Part", "Criterion") and len(body) > 360)
         return (f"#block(width: 100%, inset: (left: {inset}), above: {gap}, below: 1pt, "
                 f"breakable: {str(split).lower()}, sticky: {str(sticky).lower()})[{body}]")
+
+    def _plain_inline_text(self, nodes):
+        chunks = []
+        for node in nodes:
+            if isinstance(node, s.TextRun):
+                chunks.append(node.text)
+            elif isinstance(node, s.BlankSlot):
+                chunks.append("_" * min(16, max(4, round(node.width_mm / 3.6))))
+        return "".join(chunks)
+
+    def _identity_block(self, raw):
+        if "姓名" in raw and "班级" in raw and "得分" in raw:
+            parts = [p.strip() for p in re.split(r"[\u3000\s]{2,}", raw) if p.strip()]
+            if len(parts) >= 2:
+                items = "#h(1fr)".join(f"#box[#text({string(part)})]" for part in parts)
+                return (f'#block(width: 100%, inset: (bottom: 5pt), stroke: (bottom: .65pt))['
+                        f'#text(size: 10pt)[{items}]]')
+        return (f'#block(width: 100%, inset: (bottom: 5pt), stroke: (bottom: .65pt))['
+                f'#align(center)[#text(size: 10.5pt)[#text({string(raw)})]]]')
 
     def block(self, n):
         if isinstance(n, s.ParagraphBlock):
@@ -188,6 +241,46 @@ class _Writer:
                 continue
             if isinstance(node, s.ParagraphBlock) and node.page_break_before:
                 parts.append("#colbreak(weak: true)" if self.profile.columns > 1 else "#pagebreak(weak: true)")
+            if (
+                not self.teacher
+                and isinstance(node, s.ParagraphBlock)
+                and node.print_role in ("Article", "Passage")
+                and node.keep_next
+            ):
+                end = index
+                passage_chars = 0
+                q_count = 0
+                while end < len(nodes):
+                    cur = nodes[end]
+                    if isinstance(cur, s.ParagraphBlock) and cur.print_role in ("Article", "Passage"):
+                        passage_chars += sum(len(getattr(x, "text", "")) for x in cur.inlines)
+                        end += 1
+                    else:
+                        break
+                # Keep short passages and up to 4 following choice/short questions together to avoid orphan tail items.
+                if 0 < passage_chars <= 1200:
+                    scan = end
+                    valid = True
+                    while scan < len(nodes) and q_count < 4:
+                        cur = nodes[scan]
+                        if isinstance(cur, s.ParagraphBlock) and cur.print_role == "Stem":
+                            q_count += 1
+                            scan += 1
+                            while scan < len(nodes) and isinstance(nodes[scan], s.ParagraphBlock) and nodes[scan].print_role == "Option":
+                                scan += 1
+                            if scan < len(nodes) and isinstance(nodes[scan], s.TableBlock) and nodes[scan].choice_grid:
+                                scan += 1
+                            if scan < len(nodes) and isinstance(nodes[scan], s.ParagraphBlock) and nodes[scan].print_role in ("Line", "Space", "Working", "Section"):
+                                break
+                        else:
+                            break
+                    if q_count >= 1 and valid:
+                        inner = []
+                        for k in range(index, scan):
+                            inner.append(self.block(nodes[k]))
+                        parts.append("#block(width: 100%, breakable: false, above: 4pt, below: 2pt)[" + "\n".join(inner) + "]")
+                        skip = scan
+                        continue
             if isinstance(node, s.ParagraphBlock) and node.print_role == "Stem" and node.keep_next:
                 stop = index
                 while (stop + 1 < len(nodes) and isinstance(nodes[stop], s.ParagraphBlock)
@@ -236,8 +329,8 @@ class _Writer:
                     f'height-mm: {n.essay_rows * n.essay_cell_mm:g}mm)')
         if n.choice_grid:
             cells = ", ".join("[" + self.inlines(c.inlines) + "]" for row in n.rows for c in row)
-            return ("#block(width: 100%, breakable: false, above: 6pt, inset: (left: 1em))["
-                    f"#grid(columns: (1fr,) * {len(n.rows[0])}, align: left + horizon, row-gutter: 6pt, " + cells + ")]")
+            return ("#block(width: 100%, breakable: false, above: 3pt, inset: (left: 1em))["
+                    f"#grid(columns: (1fr,) * {len(n.rows[0])}, align: left + horizon, row-gutter: 4pt, " + cells + ")]")
         if n.cloze_grid:
             rows = []
             for row in n.rows:
@@ -339,7 +432,14 @@ class _Writer:
         layout = f"notebook.with({args}, {p.margin_note_width_mm}mm)" if self.notebook else f"exam-wrapper.with({args})"
         body = [f"#show: {layout}", f"#align(center, text(size: 1.6em, weight: \"bold\", {content(h.title)}))"]
         if self.printed:
-            body = [f"#show: {layout}", "#set text(top-edge: \"ascender\", bottom-edge: \"descender\")\n#set par(leading: .65em, spacing: 5pt)"]
+            flat = [b for sec in ast.sections for b in sec.children]
+            stem_count = sum(1 for b in flat if isinstance(b, s.ParagraphBlock) and b.print_role == "Stem")
+            has_long = any(isinstance(b, s.ParagraphBlock) and b.print_role in ("Passage", "Prose", "Line", "Working") for b in flat)
+            has_essay = any(isinstance(b, s.TableBlock) and b.essay_rows for b in flat)
+            self.short_drill = (not self.teacher) and (1 <= stem_count <= 8) and (not has_long) and (not has_essay)
+            leading = ".85em" if self.short_drill else ".6em"
+            spacing = "6pt" if self.short_drill else "4pt"
+            body = [f"#show: {layout}", f"#set text(top-edge: \"ascender\", bottom-edge: \"descender\")\n#set par(leading: {leading}, spacing: {spacing})"]
         details = [h.subtitle, h.subject, h.grade]
         if h.duration_minutes is not None:
             details.append(f"{h.duration_minutes}分钟")

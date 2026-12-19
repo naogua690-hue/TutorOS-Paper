@@ -39,6 +39,62 @@ def essay_cell_mm(stem, direction, profile, rows=ESSAY_ROWS):
     return max(5, min(ESSAY_CELL_MM, int(available * 10 / rows) / 10))
 
 
+_CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _parse_count(token):
+    token = (token or "").strip()
+    if token.isdigit():
+        return int(token)
+    if token in _CN_NUM:
+        return _CN_NUM[token]
+    if token.startswith("十") and len(token) == 2 and token[1] in _CN_NUM:
+        return 10 + _CN_NUM[token[1]]
+    return None
+
+
+def _writing_lines(q, stem, profile):
+    section_title = q.get("section_title") or ""
+    direction = q.get("student_direction") or ""
+    combined = f"{section_title}\n{direction}\n{stem}"
+    word_pat = r"(\d{1,4})\s*(?:个?单词|词|words?|字)"
+    size = re.findall(word_pat, stem, re.I) or re.findall(word_pat, combined, re.I)
+    if size:
+        limit = min(1200, max(map(int, size)))
+        if profile.get("numbered_paragraphs"):
+            if limit >= 400:
+                return "essay_grid", max(ESSAY_ROWS, ceil((limit + 180) / ESSAY_COLUMNS))
+            return "lines", max(3, min(14, ceil(limit / 30) + 1))
+        if limit >= 80:
+            return "lines", max(10, min(16, ceil(limit / 9) + 2))
+        if limit >= 40:
+            return "lines", max(6, min(10, ceil(limit / 10) + 2))
+        return "lines", max(3, ceil(limit / 10) + 1)
+    if profile.get("numbered_paragraphs") and re.search(r"微写作|片段写作|小练笔", combined):
+        return "lines", 6
+    sent_pat = r"(?:写|仿写|造|写出|编写|造出)\s*([一二两三四五六七八九十\d]{1,2})\s*(?:个?句子|句|条)|([一二两三四五六七八九十\d]{1,2})\s*(?:English\s+)?sentences?"
+    for text in (stem, combined):
+        m = re.search(sent_pat, text, re.I)
+        if m:
+            n = _parse_count(m[1] or m[2])
+            if n and 1 <= n <= 15:
+                return "lines", max(2, min(10, n + (1 if n <= 5 else 2)))
+    if re.search(r"造句|仿写一句|一句话", combined):
+        return "lines", 2 if "一句" in combined else 3
+    score = q.get("points_value") or 0
+    if re.search(r"写一段话|小段|短段|三两句|几句|a\s+(?:short\s+)?paragraph", combined, re.I):
+        if 0 < score <= 6:
+            return "lines", 5
+        if 0 < score <= 10:
+            return "lines", 7
+        return "lines", 8
+    if 0 < score <= 6:
+        return "lines", max(3, min(6, ceil(score)))
+    if 0 < score <= 10:
+        return "lines", 8
+    return "lines", profile["writing_lines"]
+
+
 def answer_area(q, kind, profile):
     """Resolve (kind, rows) once, before the native document and its PDF projection."""
     payload = q.get("payload") or {}
@@ -52,19 +108,7 @@ def answer_area(q, kind, profile):
             return "none", 0
         return style, min(60, count) if type(count) is int and count > 0 else default
     if kind == "writing":
-        size = re.findall(r"(\d{2,4})\s*(?:个?单词|词|字)", stem)
-        if size:
-            limit = min(1200, max(map(int, size)))
-            if profile.get("numbered_paragraphs"):
-                if limit >= 400:
-                    return "essay_grid", max(ESSAY_ROWS, ceil((limit + 180) / ESSAY_COLUMNS))
-                return "lines", max(3, ceil(limit / 30) + 1)
-            return "lines", max(8, ceil(limit / 9) + 2)
-        if profile.get("numbered_paragraphs") and re.search(
-            r"微写作|片段写作|小练笔", f"{q.get('section_title') or ''}\n{stem}"
-        ):
-            return "lines", 6
-        return "lines", profile["writing_lines"]
+        return _writing_lines(q, stem, profile)
     if kind == "task_reading" and "____" in stem and not re.search(r"回答|简述|写出|说明|解释", stem):
         ans = "".join(str(a).strip() for a in (q.get("answers") or []))
         if not ans or (len(ans) == 1 and ans.upper() in "ABCDE"):

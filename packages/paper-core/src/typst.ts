@@ -92,7 +92,12 @@ export function snapshotToTypstSource(
     '#set par(leading: 0.72em)',
     "",
     `#align(center)[#text(size: 15pt, weight: "bold")[${escTypst(snapshot.meta.title)}]]`,
-    `#align(center)[#text(size: 9.5pt)[${metaParts.join(" · ")}]]`,
+    ...(snapshot.audience === "student"
+      ? [
+          `#align(center)[#text(size: 9.5pt)[${metaParts.join(" · ")}]]`,
+          `#block(width: 100%, above: 2pt, below: 4pt)[#text(size: 9.5pt)[#box[姓名：________]#h(1fr)#box[班级：______]#h(1fr)#box[日期：________]#h(1fr)#box[得分：____/${snapshot.total_score} 分]]]`,
+        ]
+      : [`#align(center)[#text(size: 9.5pt)[${metaParts.join(" · ")}]]`]),
     "#line(length: 100%, stroke: 0.6pt)",
     "",
   ];
@@ -160,8 +165,26 @@ export function snapshotToTypstSource(
           }
         });
         if (snapshot.audience === "student") {
+          const inferWritingLines = () => {
+            const combined = `${sec.display_heading}\n${sec.student_direction ?? ""}\n${q.stem}`;
+            const words = combined.match(/(\d{1,4})\s*(?:个?单词|词|words?|字)/i);
+            if (words) {
+              const limit = Math.min(1200, Number(words[1]));
+              if (limit >= 80) return Math.min(16, Math.max(10, Math.ceil(limit / 9) + 2));
+              if (limit >= 40) return Math.min(10, Math.max(6, Math.ceil(limit / 10) + 2));
+              return Math.max(3, Math.ceil(limit / 10) + 1);
+            }
+            const sents = combined.match(/(?:写|仿写|造)\s*([一二两三四五六七八九十\d]{1,2})\s*(?:个?句子|句)/);
+            if (sents) {
+              const map: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+              const n = /^\d+$/.test(sents[1]) ? Number(sents[1]) : (map[sents[1]] ?? 3);
+              return Math.max(2, Math.min(10, n + (n <= 5 ? 1 : 2)));
+            }
+            if (/写一段话|短段|小段|a\s+(?:short\s+)?paragraph/i.test(combined)) return 5;
+            return 8;
+          };
           const defaultLines =
-            sec.section_type === "solution" ? 4 : sec.section_type === "writing" ? 8 : 0;
+            sec.section_type === "solution" ? 4 : sec.section_type === "writing" ? inferWritingLines() : 0;
           const lineCount =
             typeof q.answer_lines === "number" ? q.answer_lines : defaultLines;
           if (lineCount > 0) {

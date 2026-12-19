@@ -10,14 +10,37 @@ from backend.math_omml import equation
 _MARKUP = re.compile(r"(?<!\\)\$\$([^\n$]+)\$\$|(?<![\\$])\$([^\n$]+?)(?<!\\)\$|<em-dot>([^<\n]+)</em-dot>")
 
 
-def rich_text(paragraph, text, *, bold=False, blank_width=None):
+_BIND_BLANK_CLUE = re.compile(r"(_{2,})[ \t]+([（(][^()\n（）]{1,40}[)）])")
+
+
+def _bind_blank_clues(text: str) -> str:
+    """Keep blanks bound to immediately following parenthetical clues across line wraps."""
+    def _glue(match: re.Match) -> str:
+        clue = match.group(2)
+        if len(clue) <= 24:
+            clue = clue.replace(" ", "\u00a0")
+        return f"{match.group(1)}\u00a0{clue}"
+
+    return _BIND_BLANK_CLUE.sub(_glue, text)
+
+
+def rich_text(paragraph, text, *, bold=False, blank_width=None, blank_widths=None, blank_cursor=None):
     """Keep unsupported notation visible and render supported spans as native Office Math."""
+    def _next_blank(_match):
+        if blank_widths and blank_cursor is not None:
+            idx = blank_cursor[0]
+            blank_cursor[0] = idx + 1
+            if idx < len(blank_widths):
+                return "_" * max(5, min(18, int(blank_widths[idx])))
+        return "_" * blank_width
+
     def plain(value, *, dotted=False):
         if not value:
             return
         value = value.replace(r"\$", "$")
-        if blank_width is not None:
-            value = re.sub(r"_{2,}", "_" * blank_width, value)
+        if blank_width is not None or blank_widths:
+            value = re.sub(r"_{2,}", _next_blank, value)
+            value = _bind_blank_clues(value)
         run = paragraph.add_run(value)
         if bold:
             run.bold = True

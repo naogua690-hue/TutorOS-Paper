@@ -112,29 +112,35 @@ def _styles(doc, profile: dict) -> None:
     fmt.space_before, fmt.space_after = Pt(0), Pt(profile["gap_pt"])
     fmt.widow_control = True
     for role in (
-        "Header", "Section", "Direction", "Passage", "Article", "Prose", "Poem", "Material",
+        "Header", "Identity", "Section", "Direction", "Passage", "Article", "Prose", "Poem", "Material",
         "Stem", "Option", "Part", "Answer", "Analysis", "Criterion", "Line", "Space", "Working",
     ):
         style = doc.styles.add_style("TOS" + role, WD_STYLE_TYPE.PARAGRAPH)
         style.base_style = normal
         fmt = style.paragraph_format
-        if role in {"Header", "Section", "Article", "Direction"}:
+        if role in {"Header", "Identity", "Section", "Article", "Direction"}:
             fmt.keep_with_next = True
-            if role != "Direction":
+            if role not in {"Direction", "Identity"}:
                 style.font.bold = False
                 size = {"Header": "title_pt", "Section": "section_pt", "Article": "article_pt"}[role]
                 style.font.size = Pt(profile[size])
                 style.element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), "黑体")
-                fmt.space_before = Pt(9 if role == "Section" else 5)
-                fmt.space_after = Pt(5 if role != "Header" else 8)
-        if role in {"Header", "Article", "Poem"}:
+                fmt.space_before = Pt(8 if role == "Section" else 2 if role == "Article" else 0)
+                fmt.space_after = Pt(4 if role == "Header" else 3 if role == "Section" else 2)
+        if role in {"Header", "Identity", "Article", "Poem"}:
             fmt.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        if role == "Identity":
+            style.font.size = Pt(10)
+            fmt.space_before = Pt(2)
+            fmt.space_after = Pt(8)
         if role in {"Direction", "Analysis", "Criterion"}:
             style.font.size = Pt(profile["direction_pt"])
+            if role == "Direction":
+                fmt.space_after = Pt(2)
         if role in {"Prose", "Passage"}:
             fmt.first_line_indent = Pt(profile["indent"] * profile["body_pt"])
         if role in {"Stem", "Answer"}:
-            fmt.space_before = Pt(7 if role == "Answer" else 5)
+            fmt.space_before = Pt(7 if role == "Answer" else profile.get("stem_space_pt", 4))
         if role in {"Material", "Criterion", "Option", "Part", "Analysis"}:
             fmt.left_indent = Mm(6)
         if role in {"Analysis", "Criterion"}:
@@ -143,7 +149,7 @@ def _styles(doc, profile: dict) -> None:
             fmt.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
         if role == "Option":
             fmt.space_after = Pt(0)
-            fmt.line_spacing = Pt(18)
+            fmt.line_spacing = Pt(17)
             fmt.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
         if role in {"Line", "Space", "Working"}:
             fmt.space_after = Pt(0)
@@ -250,8 +256,8 @@ def _space(doc, count: int, *, working: bool = False, follow: bool = False) -> N
         )
 
 
-def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict, q_count: int = 0) -> None:
-    if kind == "reading":
+def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict, q_count: int = 0, show_label: bool = True, keep_with_questions: bool = False) -> None:
+    if kind == "reading" and show_label:
         doc.add_paragraph(chr(65 + index), "TOSArticle")
     if kind in ("cloze", "grammar", "word_bank", "translation"):
         blank_pat = re.compile(r"(?:[（(](\d+)[)）]\s*_{2,}|_{2,}(\d+)_{2,}|\[\[(\d+)\]\])")
@@ -293,6 +299,8 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
         p._p.get_or_add_pPr().append(wrap)
         if role == "Article" or (role == "Poem" and pos < len(lines) - 1):
             p.paragraph_format.keep_with_next = True
+        elif keep_with_questions or (kind == "reading" and pos == len(lines) - 1 and len(body) <= 1200):
+            p.paragraph_format.keep_with_next = True
 
 
 def _picture(p, image_resolver: ImageResolver | None, block: dict) -> None:
@@ -306,7 +314,7 @@ def _picture(p, image_resolver: ImageResolver | None, block: dict) -> None:
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
 
-def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", subsequent=False):
+def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", subsequent=False, keep_next_question=False):
     payload = q.get("payload") or {}
     stem, parts = _question_parts(paper_text(q["stem"]), payload.get("subparts", []))
     options = q.get("options")
@@ -325,6 +333,8 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
     if kind == "fill" and not parts and not re.search(r"_{2,}|[（(]\s+[）)]|\\underline", stem):
         stem += "　________"
     head = f"{no}.\u00a0" if score is None else f"{no}.（{score:g} 分）"
+    blank_widths = payload.get("blank_widths") if not options else None
+    blank_cursor = [0]
     chain = []
     for block in _stem_blocks(stem):
         if not isinstance(block, str):
@@ -342,7 +352,13 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
             if head:
                 p.add_run(head).bold = True
                 head = ""
-            rich_text(p, _native(line.strip(), profile), blank_width=9)
+            rich_text(
+                p,
+                _native(line.strip(), profile),
+                blank_width=8 if options else 9,
+                blank_widths=blank_widths,
+                blank_cursor=blank_cursor,
+            )
             chain.append(p)
     if head:
         chain.append(doc.add_paragraph(head, "TOSStem"))
@@ -372,10 +388,13 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
             or (options and i < len(chain) - 1)
             or compact
             or (parts and profile.get("materials") and len(stem) <= 360)
-            or (i == len(chain) - 1 and (parts or short or kind == "writing"))
+            or (i == len(chain) - 1 and (parts or short or kind == "writing" or keep_next_question))
         )
     if columns > 1:
         _choice_grid(doc, options, columns, profile)
+        if keep_next_question and doc.tables:
+            for cell in doc.tables[-1].rows[-1].cells:
+                cell.paragraphs[0].paragraph_format.keep_with_next = True
 
     allocations = part_lines(parts, lines) if short else []
     for i, part in enumerate(parts, 1):
@@ -494,6 +513,16 @@ def render_word_bytes(
     spec = material["resolved_spec"]
     profile = {**print_profile(spec["base_card_id"]), **(spec.get("print_profile") or {})}
     student = audience == "student"
+    all_sections = list(_sections(material))
+    total_q = sum(len(g["questions"]) for _, bundles, _ in all_sections for g in bundles)
+    has_long = any(
+        s["section_type"] in ("reading", "cloze", "writing") or g.get("passage_body")
+        for s, bundles, _ in all_sections
+        for g in bundles
+    )
+    if student and 1 <= total_q <= 8 and not has_long:
+        profile["line_pt"] = max(profile["line_pt"], 24)
+        profile["stem_space_pt"] = 10
     doc = setup_document([], "", None, exam_layout=True, unified=True)
     doc.sections[0].left_margin = doc.sections[0].right_margin = Mm(profile["margin_x_mm"])
     doc.sections[0].top_margin = doc.sections[0].bottom_margin = Mm(profile["margin_y_mm"])
@@ -502,28 +531,30 @@ def render_word_bytes(
     doc.core_properties.keywords = "TutorOS/Print:1"
     _styles(doc, profile)
 
-    p = doc.add_paragraph(style="TOSHeader")
     title = material["title"]
     total = material.get("total_score", 0)
-    title_run = p.add_run(title)
-    title_run.font.size = Pt(profile["title_pt"] if len(title) <= 13 or not student else 13)
+    header_p = doc.add_paragraph(style="TOSHeader")
+    title_run = header_p.add_run(title)
+    title_run.font.size = Pt(profile["title_pt"] if len(title) <= 20 or not student else 14)
+    title_run.bold = False
+
+    meta_p = doc.add_paragraph(style="TOSIdentity")
     border = OxmlElement("w:pBdr")
     edge = OxmlElement("w:bottom")
     for key, value in {"val": "single", "sz": "6", "color": "333333", "space": "5"}.items():
         edge.set(qn("w:" + key), value)
     border.append(edge)
-    p._p.get_or_add_pPr().append(border)
-    title_run.bold = False
+    meta_p._p.get_or_add_pPr().append(border)
     if student:
-        identity = f"　姓名：{name or '______'}　班级：_____　日期：_______　得分：____/{total:g} 分"
-        run = p.add_run(identity)
-        run.font.size, run.bold = Pt(10.5), False
+        identity = f"姓名：{name or '________'}　　班级：______　　日期：________　　得分：____/{total:g}\u00a0分"
+        run = meta_p.add_run(identity)
+        run.font.size, run.bold = Pt(10), False
     else:
-        run = p.add_run(f"　{'教师速讲版' if audience == 'teacher_quick' else '教师解析版'} · {total:g} 分")
-        run.font.size = Pt(12)
+        run = meta_p.add_run(f"{'教师速讲版' if audience == 'teacher_quick' else '教师解析版'} · 共 {total:g} 分")
+        run.font.size, run.bold = Pt(11), False
 
     no = section_no = 0
-    for section, bundles, direction in _sections(material):
+    for section, bundles, direction in all_sections:
         rows = [q for g in bundles for q in g["questions"]]
         if not rows:
             continue
@@ -534,7 +565,8 @@ def render_word_bytes(
         score_note = f"每题 {scores[0]:g} 分，" if len(set(scores)) == 1 and len(scores) > 1 else ""
         heading = doc.add_paragraph(style="TOSSection")
         heading.paragraph_format.keep_with_next = True
-        if student and section_break(kind, rows[0], profile, section_no > 1):
+        first_q = dict(rows[0], section_title=section["title"], student_direction=direction or "")
+        if student and section_break(kind, first_q, profile, section_no > 1):
             heading.paragraph_format.page_break_before = True
         clean_title = re.sub(r"^[一二三四五六七八九十百]+[、.．]\s*", "", section["title"]).strip() or section["title"]
         heading.add_run(f"{number}、{clean_title}").bold = False
@@ -548,8 +580,26 @@ def render_word_bytes(
             questions = group["questions"]
             passage = group.get("passage_body")
             shared = passage_payload(questions[0]) if student else {}
+            keep_reading_group = bool(
+                student
+                and kind == "reading"
+                and passage
+                and len(passage) <= 1200
+                and 1 <= len(questions) <= 4
+            )
             if student and passage:
-                _passage(doc, passage, section["title"], kind, index, no + 1, profile, q_count=len(questions))
+                _passage(
+                    doc,
+                    passage,
+                    section["title"],
+                    kind,
+                    index,
+                    no + 1,
+                    profile,
+                    q_count=len(questions),
+                    show_label=len(bundles) > 1,
+                    keep_with_questions=keep_reading_group,
+                )
             if student and shared:
                 for block in shared.get("content", []):
                     if block.get("type") == "image":
@@ -564,7 +614,7 @@ def render_word_bytes(
                 _cloze_grid(doc, questions, no + 1, profile)
                 no += len(questions)
                 continue
-            for q in questions:
+            for qi, q in enumerate(questions):
                 no += 1
                 score = q.get("points_value", section["score_each"])
                 subsequent = q is not rows[0]
@@ -583,12 +633,13 @@ def render_word_bytes(
                         doc,
                         image_resolver,
                         no,
-                        dict(q, section_title=section["title"]),
+                        dict(q, section_title=section["title"], student_direction=direction or ""),
                         score if len(set(scores)) > 1 else None,
                         kind,
                         profile,
                         direction=direction or "",
                         subsequent=subsequent,
+                        keep_next_question=keep_reading_group and qi < len(questions) - 1,
                     )
 
     stream = BytesIO()

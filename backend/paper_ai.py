@@ -1,12 +1,34 @@
 """Optional desktop bridge. No database, credentials in the browser or automatic retries."""
+import re
 from backend.setup_ai import modules, settings
 from threading import Lock
 
 from fastapi import HTTPException
-from backend.structured import SYSTEM, unpack
+from backend.structured import SYSTEM, detect_requested_count, unpack
 
 _busy = Lock()
 _render_lock = Lock()
+_REASONING_SUBJECTS = {"math", "zj_science", "physics", "chemistry"}
+_HUMANITIES_SUBJECTS = {"english", "chinese", "zj_social"}
+
+
+def needs_reasoning(subject_id, prompt="", task="generate"):
+    """Enable reasoning only for calculation/science generation; disable for humanities."""
+    if task != "generate":
+        return False
+    sid = (subject_id or "").strip().lower()
+    if sid in _REASONING_SUBJECTS:
+        return True
+    if sid in _HUMANITIES_SUBJECTS:
+        return False
+    match = re.search(r"学科\s*[:：]\s*([^\n，,]+)", prompt or "")
+    if match:
+        label = match.group(1).strip()
+        if any(k in label for k in ("数学", "科学", "物理", "化学")):
+            return True
+        if any(k in label for k in ("英语", "语文", "社会", "历史", "道法", "政治", "地理")):
+            return False
+    return False
 
 
 def client():
@@ -25,7 +47,7 @@ def status():
         return {"available":False, "reason":"configuration"}
 
 
-def generate(prompt, task="generate", mode="", limits=None):
+def generate(prompt, task="generate", mode="", limits=None, subject_id=None):
     from backend.design import design_system, instructions, parse_reply
     system = SYSTEM
     if task == "plan":
@@ -41,14 +63,20 @@ def generate(prompt, task="generate", mode="", limits=None):
         ai = client()
         if not ai:
             raise HTTPException(503, "未连接本机 AI，可以复制提示词继续。")
+        use_reasoning = needs_reasoning(subject_id, prompt, task)
+        effective_limits = dict(limits) if isinstance(limits, dict) else {}
+        if task == "generate" and not effective_limits.get("count"):
+            inferred_count = detect_requested_count(prompt)
+            if inferred_count:
+                effective_limits["count"] = inferred_count
         reply = ai.chat([{"role": "system", "content": system},
                          {"role": "user", "content": prompt}],
                         purpose="paper_generation" if task=="generate" else "paper_"+task,
-                        reasoning=True, json_mode=True,
+                        reasoning=use_reasoning, json_mode=True,
                         max_tokens=min(ai.settings.max_tokens, 8192 if task=="generate" else 4096))
         if not reply.content.strip():
             raise HTTPException(502, "AI 没有返回试题，请保留要求并检查模型配置。")
-        result = unpack(reply.content, limits) if task=="generate" else parse_reply(reply.content, task=="author")
+        result = unpack(reply.content, effective_limits or None) if task=="generate" else parse_reply(reply.content, task=="author")
         return {**result, "model": reply.served_model or ai.settings.model,
                 "tokens": reply.prompt_tokens + reply.completion_tokens if reply.usage_known else None,
                 "truncated": reply.finish_reason == "length"}

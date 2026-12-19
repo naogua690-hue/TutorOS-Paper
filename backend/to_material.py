@@ -5,6 +5,7 @@ Never mutates or writes back legacy structures. Enforces strict student-edition 
 from __future__ import annotations
 
 from decimal import Decimal
+import re
 from typing import Any
 
 from backend.draft_check import effective_question_score
@@ -46,6 +47,33 @@ def _normalize_section_type_for_print(section_type: str) -> str:
     if section_type == "calculation":
         return "solution"
     return section_type
+
+
+def _blank_width_for_answer(ans: str) -> int:
+    """Bucket answer span into comfortable handwriting width without leaking exact char count."""
+    parts = [p.strip() for p in re.split(r"\s*/\s*", str(ans or "")) if p.strip()]
+    best = max((len(p) for p in parts), default=len(str(ans or "").strip()))
+    if best <= 5:
+        return 7
+    if best <= 9:
+        return 10
+    if best <= 13:
+        return 13
+    return min(18, best + 2)
+
+
+def _blank_widths_for_question(q: dict[str, Any]) -> list[int]:
+    if q.get("options"):
+        return []
+    answers = q.get("answers") or []
+    if not answers:
+        return []
+    widths: list[int] = []
+    for raw in answers:
+        for part in str(raw).split("|"):
+            if part.strip():
+                widths.append(_blank_width_for_answer(part))
+    return widths
 
 
 def _project_question(
@@ -123,6 +151,10 @@ def _project_question(
         else:
             area_kind = "working" if subject_id in _MATH_BRANCH_SUBJECTS else "lines"
             payload["answer_area"] = {"kind": area_kind, "lines": lines}
+
+    blank_widths = _blank_widths_for_question(q)
+    if blank_widths:
+        payload["blank_widths"] = blank_widths
 
     options_texts = [o["text"] for o in (q.get("options") or [])]
 

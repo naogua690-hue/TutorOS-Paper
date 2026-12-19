@@ -135,7 +135,12 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
                 request.headers.get("origin") != str(request.base_url).rstrip("/")):
             raise HTTPException(403, "请从本机出题页面操作。")
         body = await read_strict_json_body(request)
-        return await run_in_threadpool(paper_ai.generate, body.get("prompt"), limits=body.get("limits"))
+        return await run_in_threadpool(
+            paper_ai.generate,
+            body.get("prompt"),
+            limits=body.get("limits"),
+            subject_id=body.get("subject_id"),
+        )
 
     @app.post("/api/design/{task}")
     async def api_design(task: str, request: Request):

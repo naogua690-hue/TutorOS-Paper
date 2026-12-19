@@ -23,9 +23,13 @@ def test_pack_is_portable_and_contains_no_scripts():
 
 
 def test_selected_skills():
-    assert "removal signal" in design_system("基础补弱")
-    assert "removal signal" not in design_system("专项训练")
-    assert "distractors" in design_system("专项训练")
+    for mode in ("基础补弱", "专项训练"):
+        prompt = design_system(mode)
+        assert "removal signal" not in prompt
+        assert "distractors" not in prompt
+        assert "区分两种可能原因" not in prompt
+        assert "differentiated-instruction" not in prompt
+        assert "quiz-generator" not in prompt
     with pytest.raises(HTTPException):
         parse_reply('{"steps":123}')
 

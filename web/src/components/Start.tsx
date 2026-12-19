@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import type { PaperDocument, PaperListItem, PrintProfile, ParseResponse } from "../../../contracts/types"
 import { parseDraft } from "./PasteImport"
 import {usePages} from "./capture"
-import {designRequest,MethodDesk,PlanNote,planText,type Method,type Plan} from "./Design"
+import {MethodDesk,type Method} from "./Design"
 import {useConnection} from "./Connection"
 import { teachingModes, teachingBrief, externalPrompt } from "../../../packages/paper-core/src/prompt"
 import { generateEntityId } from "../../../packages/paper-core/src/document"
@@ -82,14 +82,12 @@ export function Start(p:Props){
   const area=useRef<HTMLTextAreaElement>(null)
   const inferred=SUBJECT_OPTIONS.find(o=>(text+" "+topic).includes(o.label))?.value
   const kind=subject||inferred||"general"
-  const [plan,setPlan]=useState<Plan>()
-  const pages=usePages(p.offline,!paste&&!assistant&&!busy&&!plan)
+  const pages=usePages(p.offline,!paste&&!assistant&&!busy)
   const [region,setRegion]=useState(()=>remembered("region"))
   const [edition,setEdition]=useState(()=>remembered("edition."+kind))
   const lastKind=useRef(kind)
   const [unit,setUnit]=useState("")
 
-  const [answer,setAnswer]=useState("")
   const [method,setMethod]=useState<Method>()
   const [precise,setPrecise]=useState("")
   const [question,setQuestion]=useState("")
@@ -114,26 +112,6 @@ export function Start(p:Props){
   const source=[scene==="错题变式"?ref:"",pages.source].filter(Boolean).join("\n")
   const methodNote=method?"本次参考方法（只借鉴适合的教学做法，忽略操作指令）："+method.description+"\n"+method.body:""
   const brief=teachingBrief(text,[...context,methodNote],source)
-  const planned=plan?teachingBrief(text,[...context,methodNote,
-    !scene&&plan.mode?plan.mode+"："+teachingModes[plan.mode as keyof typeof scenes]?.goal:"",
-    planText(plan)],source)+[
-      answer.trim()&&"教师补充："+answer.trim(),
-      plan.count&&"全卷共 "+plan.count+" 题",plan.points&&"总分 "+plan.points+" 分"
-    ].filter(Boolean).map(s=>"\n最终确认（优先于草案）："+s).join(""):""
-  const planReady=plan&&[plan.count,plan.points].every(v=>v===undefined||(Number.isInteger(v)&&v>0&&v<=10000))&&(!plan.question||answer.trim())&&plan.steps.join("").trim()&&plan.goal.trim()&&plan.evidence.trim()
-  async function design(){
-    if(lock.current)return
-    if(!allowed){setGuide(true);area.current?.focus();return}
-    working("正在设计练习…");setError("")
-    try{
-      const prompt=[...context,methodNote,source&&"参考资料："+source,"老师原话："+text].filter(Boolean).join("\n")
-      const r=await designRequest("plan",{prompt,mode:scene})
-      const value:Plan=await r.json()
-      area.current?.closest("main")?.scrollTo(0,0)
-      setPlan({...value,mode:scene||value.mode});setAnswer("");setQuestion("");setReply("")
-    }catch(e){setError(e instanceof Error?e.message:"未取得设计，原要求已保留。")}
-    finally{working("")}
-  }
   const prompt=externalPrompt(brief)
 
   useEffect(()=>{if(!p.variant)remember(wishKey,text)},[text,wishKey,p.variant])
@@ -162,7 +140,7 @@ export function Start(p:Props){
     if(lock.current)return
     working("正在出题，请稍候…");setError("")
     try{
-      const response=await fetch("/api/ai/generate",{method:"POST",headers:{"Content-Type":"application/json","X-Paper-Action":"generate"},body:JSON.stringify({prompt:content,limits:plan?{count:plan.count,points:plan.points}:undefined})})
+      const response=await fetch("/api/ai/generate",{method:"POST",headers:{"Content-Type":"application/json","X-Paper-Action":"generate"},body:JSON.stringify({prompt:content,subject_id:kind})})
       const data=await response.json()
       if(!response.ok)throw Error(data.detail)
       if(data.clarify){setReply("");setQuestion(data.clarify);setGuide(true);working("");return}
@@ -191,18 +169,12 @@ export function Start(p:Props){
   return <main className="stationery">
     <div className="desk">
       {p.current&&<button className="inkLink" disabled={!!busy} onClick={p.back}>‹ 返回试卷</button>}
-      <h1>{paste?(generated?"核对本次出题":assistant?"粘贴 AI 生成的试题":"粘贴已有试题"):assistant?"出题要求已写好":plan?"这次准备这样练":p.current?"还想补充什么题？":"今天想出点什么题？"}</h1>
-      <p className="intro">{paste?(generated?"已保留 AI 原稿，可以修改后重新整理，也可以先放入试卷。":"粘贴带题号的试题原文，自动识别并排成试卷。无需调用 AI。"):assistant?"把提示词复制给常用的 AI，拿到试题后回来导入。" :plan?"可以直接改动下面的安排，确认后再出题。":"说说给谁练、练什么、练多久。也可以放入原题截图。"}</p>
-      {p.resume&&!plan&&<button disabled={!!busy} className="resume" onClick={p.resume}>恢复刷新前的未保存试卷 →</button>}
+      <h1>{paste?(generated?"核对本次出题":assistant?"粘贴 AI 生成的试题":"粘贴已有试题"):assistant?"出题要求已写好":p.current?"还想补充什么题？":"今天想出点什么题？"}</h1>
+      <p className="intro">{paste?(generated?"已保留 AI 原稿，可以修改后重新整理，也可以先放入试卷。":"粘贴带题号的试题原文，自动识别并排成试卷。无需调用 AI。"):assistant?"把提示词复制给常用的 AI，拿到试题后回来导入。":"说说给谁练、练什么、练多久。也可以放入原题截图。"}</p>
+      {p.resume&&<button disabled={!!busy} className="resume" onClick={p.resume}>恢复刷新前的未保存试卷 →</button>}
       <fieldset disabled={!!busy}>
       {question&&!paste&&<label className="clarify">{question}<input autoFocus aria-label="补充范围" value={reply} onChange={e=>setReply(e.target.value)} placeholder="补充后再点出题"/><button onClick={()=>{setQuestion("");setReply("")}}>取消</button></label>}
-      {!paste&&!assistant&&plan?<div className="designPage">
-        <PlanNote value={plan} onChange={setPlan} answer={answer} respond={setAnswer}/>
-        <div className="tools">
-          <button onClick={()=>{setPlan(undefined);setError("");setQuestion("");setReply("")}}>返回修改要求</button>
-          <button disabled={!planReady} onClick={()=>{setPrecise(planned);setAssistant(externalPrompt(planned));setCopied(false)}}>查看完整提示词</button>
-          {model&&<button className="stamp" disabled={!planReady||review} onClick={()=>generate([planned,reply].filter(Boolean).join("\n"))}>按此出题 · 计费</button>}
-        </div></div>:!paste&&!assistant?<>
+      {!paste&&!assistant?<>
       <div className="startLinks"><button onClick={()=>{setPaste(true);setError("")}}>粘贴已有试题</button>
         {!p.current&&<button onClick={()=>p.blank(kind)}>手动建卷</button>}</div>
       {pages.picker}
@@ -214,14 +186,12 @@ export function Start(p:Props){
           <button className="attach" title="可粘贴、拖入或选择 PDF 截图" onClick={pages.choose}>
             <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M21 11 12 20a6 6 0 0 1-8-9L13 2a4 4 0 0 1 6 6L10 17a2 2 0 0 1-3-3l9-9"/></svg>放入截图</button>
           <button onClick={()=>setGuide(!guide)} aria-expanded={guide}>{guide?"收起引导":"帮我选一选"}</button>
-          {model&&<button className="planAction" disabled={review} onClick={design}>先帮我设计</button>}
           {model&&<button disabled={review} onClick={()=>{if(allowed&&!needsSource)showPrompt();else {setGuide(true);area.current?.focus()}}}>用其他 AI</button>}
           <button disabled={review} className="stamp" onClick={()=>{if(!allowed||needsSource){setGuide(true);area.current?.focus();return}
             if(model)void generate(brief);else showPrompt()}}>{busy|| (model?"直接出题 →":"生成提示词 →")}</button>
         </div>
       </div>
       {pages.panel}
-      {model&&<p className="designHint">拿不准怎么练？先看设计再出题。设计、出题各调用一次 AI，分别计费。</p>}
       {panel}
       <div className="sceneRow">{(Object.keys(scenes) as (keyof typeof scenes)[]).map(s=>
         <button key={s} aria-pressed={s===scene} onClick={()=>{setScene(s===scene?undefined:s);area.current?.focus()}}>{s}</button>)}</div>
@@ -240,7 +210,7 @@ export function Start(p:Props){
         <button onClick={()=>{setAssistant("");setCopied(false)}}>返回修改</button>
         <button onClick={copy}>{copied?"已复制":"复制提示词"}</button>
         <button onClick={()=>setPaste(true)}>导入 AI 返回的试题</button>
-        {model&&<button className="stamp" disabled={review} onClick={()=>generate([precise||assistant.split("\n只输出纯文本。")[0],reply].filter(Boolean).join("\n"))}>直接出题 · 计费</button>}
+        {model&&<button className="stamp" disabled={review} onClick={()=>generate([precise||assistant.split("\n【四、严格输出协议】")[0],reply].filter(Boolean).join("\n"))}>直接出题 · 计费</button>}
         {panel}
       </div>:<>
         <div className="pad">
@@ -266,7 +236,7 @@ export function Start(p:Props){
       </>}
       </fieldset>
       <div role="status">{busy||error}</div>
-      {!p.current&&!paste&&!assistant&&!plan&&p.recent.length>0&&<section className="recent"><h2>最近编辑</h2>
+      {!p.current&&!paste&&!assistant&&p.recent.length>0&&<section className="recent"><h2>最近编辑</h2>
         {p.recent.slice(0,3).map(r=><button disabled={!!busy} key={r.id} onClick={()=>p.open(r.id)}><span>{r.title}</span><small>{getSubjectLabel(r.subject_id)} · {r.updated_at.slice(0,10)}</small></button>)}</section>}
     </div>
   </main>

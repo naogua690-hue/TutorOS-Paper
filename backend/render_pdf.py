@@ -15,7 +15,7 @@ from tutoros_typst.renderer.fonts import discover_font_dirs
 from tutoros_typst.renderer.pdf_renderer import TypstCompilationError, TypstPDFRenderer
 
 
-RENDERER_VERSION = "p1-word-bridge-v1"
+RENDERER_VERSION = "p1-word-bridge-v2"
 _FONT_VERSION = f"fonts-{len(discover_font_dirs())}"
 
 
