@@ -8,6 +8,7 @@ import type {
 } from "../../../contracts/types";
 import { getSubjectLabel } from "../constants";
 import { MathText } from "./MathText";
+import { AssetImage } from "./AssetImage";
 
 interface PreviewProps {
   doc: PaperDocument;
@@ -33,12 +34,15 @@ export function renderMedia(media: MediaItem[]) {
         if (m.type === "image") {
           return (
             <div key={idx} className="preview-figure">
-              <img
-                src={`/api/assets/${m.asset_id}`}
+              <AssetImage
+                assetId={m.asset_id}
                 alt={m.alt || "题图"}
+                className="preview-figure-img"
                 style={{
                   maxWidth: "100%",
                   maxHeight: 260,
+                  height: "auto",
+                  objectFit: "contain",
                   borderRadius: 4,
                   border: "1px solid var(--border)",
                 }}

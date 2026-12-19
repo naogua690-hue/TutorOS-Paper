@@ -14,9 +14,33 @@ import type {
   QuestionPart,
 } from "../../../contracts/types";
 import { renderDiagram, uploadAsset } from "../api";
+import { saveLocalAsset } from "../localStore";
+import { AssetImage } from "./AssetImage";
 import { DIAGRAM_PRESETS, SECTION_TYPE_OPTIONS } from "../constants";
 
 const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D", "E", "F", "G", "H"];
+
+function inferImageExt(file: File): "png" | "jpg" | "webp" {
+  const mime = (file.type || "").toLowerCase();
+  if (mime === "image/jpeg" || mime === "image/jpg") return "jpg";
+  if (mime === "image/webp") return "webp";
+  if (mime === "image/png") return "png";
+  const lowerName = (file.name || "").toLowerCase();
+  if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) return "jpg";
+  if (lowerName.endsWith(".webp")) return "webp";
+  return "png";
+}
+
+async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", copy);
+  const hashBytes = new Uint8Array(digest);
+  let hex = "";
+  for (let i = 0; i < hashBytes.length; i++) {
+    hex += hashBytes[i].toString(16).padStart(2, "0");
+  }
+  return hex;
+}
 
 interface EditorProps {
   doc: PaperDocument;
@@ -26,6 +50,7 @@ interface EditorProps {
   onAddSection: () => void;
   numbering: ReturnType<typeof computeNumbering>;
   onChange: (next: PaperDocument, checks?: CheckIssue[]) => void;
+  offlineMode?: boolean;
 }
 
 function MediaEditorList({
@@ -43,8 +68,8 @@ function MediaEditorList({
         if (m.type === "image") {
           return (
             <div key={mIdx} className="media-chip">
-              <img
-                src={`/api/assets/${m.asset_id}`}
+              <AssetImage
+                assetId={m.asset_id}
                 alt={m.alt || "题图"}
                 className="media-thumb"
               />
@@ -166,6 +191,7 @@ export function Editor({
   numbering,
   onAddSection,
   onChange,
+  offlineMode = false,
 }: EditorProps) {
   const [showSources, setShowSources] = useState(false);
   const [diagramTargetQid, setDiagramTargetQid] = useState<string | null>(null);
@@ -275,7 +301,17 @@ export function Editor({
   ) {
     setUploadingId(entityId);
     try {
+      const ext = inferImageExt(file);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const assetId = await computeSha256Hex(bytes);
+      if (offlineMode) {
+        await saveLocalAsset(assetId, bytes, ext);
+        onAddMedia({ type: "image", asset_id: assetId, alt: file.name || "题图" });
+        return;
+      }
       const res = await uploadAsset(file);
+      // Best-effort cache locally so offline preview/export also works
+      void saveLocalAsset(res.asset_id, bytes, ext).catch(() => {});
       onAddMedia({ type: "image", asset_id: res.asset_id, alt: file.name || "题图" });
     } catch (err) {
       alert(err instanceof Error ? err.message : "上传失败");
@@ -290,6 +326,10 @@ export function Editor({
     gIdx: number,
     qIdx: number
   ) {
+    if (offlineMode) {
+      setDiagramError("离线模式暂不支持声明式绘图，请使用「上传题图」。");
+      return;
+    }
     setDiagramError(null);
     try {
       const spec = JSON.parse(diagramSpecText);
@@ -992,11 +1032,18 @@ export function Editor({
                           <button
                             type="button"
                             className="btn btn-sm"
-                            onClick={() =>
-                              setDiagramTargetQid(diagramTargetQid === q.id ? null : q.id)
+                            disabled={offlineMode}
+                            title={
+                              offlineMode
+                                ? "离线模式暂不支持声明式绘图，请使用「上传题图」"
+                                : "根据 JSON 参数生成几何/函数图"
                             }
+                            onClick={() => {
+                              if (offlineMode) return;
+                              setDiagramTargetQid(diagramTargetQid === q.id ? null : q.id);
+                            }}
                           >
-                            声明式绘图
+                            {offlineMode ? "声明式绘图（需联网）" : "声明式绘图"}
                           </button>
                           <button
                             type="button"

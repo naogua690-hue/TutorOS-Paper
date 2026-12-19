@@ -44,6 +44,9 @@ export function collectReferencedAssetIds(doc: PaperDocument): string[] {
       scanMedia(grp.media);
       for (const q of grp.questions) {
         scanMedia(q.media);
+        for (const part of q.subparts ?? []) {
+          scanMedia(part.media);
+        }
       }
     }
   }

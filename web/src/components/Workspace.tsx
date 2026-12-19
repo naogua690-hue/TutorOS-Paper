@@ -22,17 +22,25 @@ import {
   restoreRevision,
   updatePaper,
 } from "../api";
-import { SUBJECT_OPTIONS } from "../constants";
+import { SUBJECT_OPTIONS, getSubjectLabel } from "../constants";
 import { canRedo, canUndo, createHistory, pushHistory, redoHistory, undoHistory } from "../../../packages/paper-core/src/history";
 import { computeNumbering } from "../../../packages/paper-core/src/numbering";
-import { addSection, createEmptyDraft, updateMeta } from "../../../packages/paper-core/src/document";
+import { addSection, createEmptyDraft, generateEntityId, updateMeta } from "../../../packages/paper-core/src/document";
 import { projectDocumentForAudience } from "../../../packages/paper-core/src/filter";
 import { generateMobileDocx } from "../../../packages/paper-core/src/ooxml";
-import { buildPaperBundle, parsePaperBundle } from "../../../packages/paper-core/src/bundle";
+import { buildPaperBundle, collectReferencedAssetIds, parsePaperBundle } from "../../../packages/paper-core/src/bundle";
 import { detectRuntimeMode, type RuntimeMode } from "../platform";
-import { getLocalAsset, getLocalPaper, listLocalPapers, saveLocalAsset, saveLocalPaper } from "../localStore";
+import {
+  deleteLocalPaper,
+  getLocalAsset,
+  getLocalPaper,
+  listLocalPapers,
+  saveLocalAsset,
+  saveLocalPaper,
+} from "../localStore";
 import { saveOrShareFile } from "../nativeExport";
 import { exportTypstSourceFile, triggerOfflinePrintPdf } from "../mobilePdf";
+import { RuntimeModeContext } from "./AssetImage";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
 import { PasteImport } from "./PasteImport";
@@ -505,6 +513,122 @@ export function Workspace() {
 
   const bundleInputRef = useRef<HTMLInputElement | null>(null);
   const [showMobileEntry, setShowMobileEntry] = useState(true);
+  const [draftSearch, setDraftSearch] = useState("");
+  const [draftSubjectFilter, setDraftSubjectFilter] = useState("all");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const formatDraftTime = (iso: string): string => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso.slice(0, 16).replace("T", " ");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    const hh = String(d.getHours()).padStart(2, "0");
+    const min = String(d.getMinutes()).padStart(2, "0");
+    return `${mm}-${dd} ${hh}:${min}`;
+  };
+
+  const ensureUniqueLocalPaperId = async (): Promise<string> => {
+    for (let i = 0; i < 8; i++) {
+      const candidate = generateEntityId("paper").slice(0, 64);
+      const existing = await getLocalPaper(candidate);
+      if (!existing) return candidate;
+    }
+    return `paper_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`.slice(0, 64);
+  };
+
+  const filteredPaperList = paperList
+    .slice()
+    .sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""))
+    .filter((p) => {
+      if (draftSubjectFilter !== "all" && p.subject_id !== draftSubjectFilter) {
+        return false;
+      }
+      const q = draftSearch.trim().toLowerCase();
+      if (q && !(p.title || p.id).toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+
+  const handleDuplicatePaper = async (paperId: string) => {
+    setShowDraftMenu(false);
+    runWithDirtyGuard(async () => {
+      try {
+        if (runtimeMode === "offline") {
+          const source = await getLocalPaper(paperId);
+          if (!source) throw new Error("未找到要复制的本地草稿");
+          const newId = await ensureUniqueLocalPaperId();
+          const clonedDoc: PaperDocument = {
+            ...(source.document as unknown as PaperDocument),
+            meta: {
+              ...source.document.meta,
+              id: newId,
+              title: `${source.title || "未命名试卷"}（副本）`,
+              revision: 1,
+              updated_at: new Date().toISOString(),
+            },
+          };
+          const saved = await saveLocalPaper(clonedDoc, 0);
+          await refreshPaperList();
+          loadDocument(saved.document as unknown as PaperDocument, []);
+          setIsPersisted(true);
+          setShowMobileEntry(false);
+          setMobilePane("edit");
+          setPdfUrl((prev) => {
+            revokePdfUrl(prev);
+            return null;
+          });
+          showToast(`已复制并打开「${saved.title}」`);
+          return;
+        }
+        const source = await getPaper(paperId);
+        const newId = generateEntityId("paper").slice(0, 64);
+        const clonedDoc: PaperDocument = {
+          ...source.document,
+          meta: {
+            ...source.document.meta,
+            id: newId,
+            title: `${source.document.meta.title || "未命名试卷"}（副本）`,
+            revision: 1,
+            updated_at: new Date().toISOString(),
+          },
+        };
+        const created = await createPaper(clonedDoc);
+        await refreshPaperList();
+        loadDocument(created.document, created.checks.issues);
+        setIsPersisted(true);
+        setShowMobileEntry(false);
+        setMobilePane("edit");
+        setPdfUrl((prev) => {
+          revokePdfUrl(prev);
+          return null;
+        });
+        showToast(`已复制并打开「${created.document.meta.title}」`);
+      } catch (err) {
+        setStatusError(err instanceof Error ? err.message : "复制副本失败");
+      }
+    });
+  };
+
+  const handleConfirmDeletePaper = async (paperId: string) => {
+    try {
+      await deleteLocalPaper(paperId);
+      setConfirmDeleteId(null);
+      await refreshPaperList();
+      if (isPersisted && doc.meta.id === paperId) {
+        loadDocument(createEmptyDraft(doc.meta.subject_id), []);
+        setIsPersisted(false);
+        setPdfUrl((prev) => {
+          revokePdfUrl(prev);
+          return null;
+        });
+      }
+      showToast("已删除本地草稿");
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : "删除草稿失败");
+    }
+  };
 
   const handleExportBundle = async () => {
     if (!isPersisted || isDirty) {
@@ -514,21 +638,9 @@ export function Workspace() {
     try {
       if (runtimeMode === "offline") {
         const assets: Record<string, { bytes: Uint8Array; ext: string }> = {};
-        const ids = new Set<string>();
-        for (const sec of doc.sections) {
-          for (const grp of sec.groups) {
-            for (const m of grp.media ?? []) {
-              if (m.type === "image" && m.asset_id) ids.add(m.asset_id);
-            }
-            for (const q of grp.questions) {
-              for (const m of q.media ?? []) {
-                if (m.type === "image" && m.asset_id) ids.add(m.asset_id);
-              }
-            }
-          }
-        }
+        const ids = collectReferencedAssetIds(doc as any);
         await Promise.all(
-          Array.from(ids).map(async (id) => {
+          ids.map(async (id) => {
             const local = await getLocalAsset(id);
             if (local) {
               assets[id] = { bytes: local.bytes, ext: local.ext };
@@ -563,14 +675,38 @@ export function Workspace() {
             saveLocalAsset(assetId, asset.bytes, asset.ext)
           )
         );
-        const saved = await saveLocalPaper(parsed.document);
+        const incomingId = parsed.document.meta.id;
+        const existing = incomingId ? await getLocalPaper(incomingId) : null;
+        let docToSave = parsed.document;
+        let conflictRenamed = false;
+        if (existing) {
+          const newId = await ensureUniqueLocalPaperId();
+          docToSave = {
+            ...parsed.document,
+            meta: {
+              ...parsed.document.meta,
+              id: newId,
+              title: `${parsed.document.meta.title || "未命名试卷"}（导入副本）`,
+              revision: 1,
+              updated_at: new Date().toISOString(),
+            },
+          };
+          conflictRenamed = true;
+        }
+        const saved = await saveLocalPaper(docToSave, conflictRenamed ? 0 : undefined);
+        await refreshPaperList();
         loadDocument(saved.document as unknown as PaperDocument, []);
         setIsPersisted(true);
         setShowMobileEntry(false);
-        setToastMsg("已导入 .paper.zip 草稿");
+        setToastMsg(
+          conflictRenamed
+            ? `检测到同 ID 草稿，已另存为「${saved.title}」`
+            : "已导入 .paper.zip 草稿"
+        );
         return;
       }
       const res = await importPaperBundle(file);
+      await refreshPaperList();
       loadDocument(res.document, res.checks);
       setIsPersisted(true);
       setShowMobileEntry(false);
@@ -582,32 +718,22 @@ export function Workspace() {
 
   const handleOfflineMobileDocx = async () => {
     try {
-      const assets: Record<string, Uint8Array> = {};
-      const ids = new Set<string>();
-      for (const sec of doc.sections) {
-        for (const grp of sec.groups) {
-          for (const m of grp.media ?? []) {
-            if (m.type === "image" && m.asset_id) ids.add(m.asset_id);
-          }
-          for (const q of grp.questions) {
-            for (const m of q.media ?? []) {
-              if (m.type === "image" && m.asset_id) ids.add(m.asset_id);
-            }
-          }
-        }
-      }
+      const assets: Record<string, { bytes: Uint8Array; ext?: string }> = {};
+      const ids = collectReferencedAssetIds(doc as any);
       await Promise.all(
-        Array.from(ids).map(async (id) => {
+        ids.map(async (id) => {
           const local = await getLocalAsset(id);
           if (local) {
-            assets[id] = local.bytes;
+            assets[id] = { bytes: local.bytes, ext: local.ext };
             return;
           }
           if (runtimeMode === "desktop") {
             try {
               const resp = await fetch(`/api/assets/${encodeURIComponent(id)}`);
               if (resp.ok) {
-                assets[id] = new Uint8Array(await resp.arrayBuffer());
+                const ct = resp.headers.get("content-type") || "";
+                const ext = ct.includes("jpeg") ? "jpg" : ct.includes("webp") ? "webp" : "png";
+                assets[id] = { bytes: new Uint8Array(await resp.arrayBuffer()), ext };
               }
             } catch {
               // Ignore network errors when asset is not cached
@@ -637,6 +763,7 @@ export function Workspace() {
   }, []);
 
   return (
+    <RuntimeModeContext.Provider value={runtimeMode}>
     <div className="app-shell" ref={el => { if (el) el.inert = saving; }}>
       {/* 顶栏 */}
       <header className="topbar">
@@ -650,23 +777,95 @@ export function Workspace() {
             打开草稿 ▾
           </button>
           {showDraftMenu && (
-            <div className="popover-menu">
-              {paperList.length === 0 ? (
+            <div className="popover-menu popover-menu-wide">
+              <div className="draft-filter-bar">
+                <input
+                  type="search"
+                  className="input input-xs"
+                  placeholder="搜索标题..."
+                  value={draftSearch}
+                  onChange={(e) => setDraftSearch(e.target.value)}
+                />
+                <select
+                  className="select input-xs"
+                  aria-label="按学科筛选"
+                  value={draftSubjectFilter}
+                  onChange={(e) => setDraftSubjectFilter(e.target.value)}
+                >
+                  <option value="all">全部学科</option>
+                  {SUBJECT_OPTIONS.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {filteredPaperList.length === 0 ? (
                 <div className="muted" style={{ padding: 10 }}>
-                  暂无已保存草稿
+                  {paperList.length === 0 ? "暂无已保存草稿" : "无匹配草稿"}
                 </div>
               ) : (
-                paperList.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`popover-item ${p.id === doc.meta.id && isPersisted ? "active" : ""}`}
-                    onClick={() => handleOpenPaper(p.id)}
-                  >
-                    <span className="popover-item-title">{p.title || p.id}</span>
-                    <span className="muted">r{p.revision}</span>
-                  </button>
-                ))
+                filteredPaperList.map((p) => {
+                  const isActive = p.id === doc.meta.id && isPersisted;
+                  const confirming = confirmDeleteId === p.id;
+                  return (
+                    <div key={p.id} className={`draft-row ${isActive ? "active" : ""}`}>
+                      <button
+                        type="button"
+                        className="draft-row-main"
+                        onClick={() => handleOpenPaper(p.id)}
+                      >
+                        <span className="popover-item-title">{p.title || p.id}</span>
+                        <span className="draft-row-meta">
+                          <span>{getSubjectLabel(p.subject_id)}</span>
+                          <span>r{p.revision}</span>
+                          {p.updated_at && <span>{formatDraftTime(p.updated_at)}</span>}
+                        </span>
+                      </button>
+                      <div className="draft-row-actions">
+                        {confirming ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-ghost-danger"
+                              onClick={() => void handleConfirmDeletePaper(p.id)}
+                            >
+                              确认删除
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-xs"
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-xs"
+                              title="复制副本"
+                              onClick={() => void handleDuplicatePaper(p.id)}
+                            >
+                              复制
+                            </button>
+                            {runtimeMode === "offline" && (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-ghost-danger"
+                                title="删除本地草稿"
+                                onClick={() => setConfirmDeleteId(p.id)}
+                              >
+                                删除
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
               )}
             </div>
           )}
@@ -853,8 +1052,21 @@ export function Workspace() {
               className="btn btn-sm"
               onClick={() => {
                 const snapshot = projectDocumentForAudience(doc as any, audience);
-                void exportTypstSourceFile(snapshot, `${doc.meta.title || "paper"}-${audience}.typ`);
-                setToastMsg("已导出 Typst 源码 (.typ)");
+                void exportTypstSourceFile(snapshot, `${doc.meta.title || "paper"}-${audience}.typ`)
+                  .then((res) => {
+                    if (res.missingAssetIds.length > 0) {
+                      setToastMsg(
+                        `已导出 .typ（${res.assetCount} 张图已映射，${res.missingAssetIds.length} 张未缓存）`
+                      );
+                    } else if (res.assetCount > 0) {
+                      setToastMsg(`已导出 .typ（含 ${res.assetCount} 张图片路径映射）`);
+                    } else {
+                      setToastMsg("已导出 Typst 源码 (.typ)");
+                    }
+                  })
+                  .catch((err) => {
+                    setStatusError(err instanceof Error ? err.message : "导出 .typ 失败");
+                  });
               }}
             >
               导出 .typ
@@ -888,23 +1100,100 @@ export function Workspace() {
             </button>
           </div>
           {paperList.length > 0 && (
-            <div className="mobile-draft-list">
-              {paperList.slice(0, 6).map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="mobile-draft-item"
-                  onClick={() => {
-                    void handleOpenPaper(p.id);
-                    setShowMobileEntry(false);
-                    setMobilePane("edit");
-                  }}
+            <>
+              <div className="draft-filter-bar">
+                <input
+                  type="search"
+                  className="input input-xs"
+                  placeholder="搜索标题..."
+                  value={draftSearch}
+                  onChange={(e) => setDraftSearch(e.target.value)}
+                />
+                <select
+                  className="select input-xs"
+                  aria-label="按学科筛选"
+                  value={draftSubjectFilter}
+                  onChange={(e) => setDraftSubjectFilter(e.target.value)}
                 >
-                  <span>{p.title || "未命名试卷"}</span>
-                  <span className="muted">r{p.revision}</span>
-                </button>
-              ))}
-            </div>
+                  <option value="all">全部学科</option>
+                  {SUBJECT_OPTIONS.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="mobile-draft-list">
+                {filteredPaperList.length === 0 ? (
+                  <div className="muted" style={{ fontSize: 12, padding: "4px 2px" }}>
+                    无匹配草稿
+                  </div>
+                ) : (
+                  filteredPaperList.slice(0, 12).map((p) => {
+                    const confirming = confirmDeleteId === p.id;
+                    return (
+                      <div key={p.id} className="mobile-draft-row">
+                        <button
+                          type="button"
+                          className="mobile-draft-row-main"
+                          onClick={() => {
+                            void handleOpenPaper(p.id);
+                            setShowMobileEntry(false);
+                            setMobilePane("edit");
+                          }}
+                        >
+                          <span className="popover-item-title">{p.title || "未命名试卷"}</span>
+                          <span className="draft-row-meta">
+                            <span>{getSubjectLabel(p.subject_id)}</span>
+                            <span>r{p.revision}</span>
+                            {p.updated_at && <span>{formatDraftTime(p.updated_at)}</span>}
+                          </span>
+                        </button>
+                        <div className="draft-row-actions">
+                          {confirming ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-ghost-danger"
+                                onClick={() => void handleConfirmDeletePaper(p.id)}
+                              >
+                                确认删除
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-xs"
+                                onClick={() => setConfirmDeleteId(null)}
+                              >
+                                取消
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-xs"
+                                onClick={() => void handleDuplicatePaper(p.id)}
+                              >
+                                复制
+                              </button>
+                              {runtimeMode === "offline" && (
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-ghost-danger"
+                                  onClick={() => setConfirmDeleteId(p.id)}
+                                >
+                                  删除
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </>
           )}
         </section>
       )}
@@ -967,6 +1256,7 @@ export function Workspace() {
               numbering={numbering}
               onAddSection={appendSection}
               onChange={handleDocChange}
+              offlineMode={runtimeMode === "offline"}
             />
           </div></div>
         </section>
@@ -1177,5 +1467,6 @@ export function Workspace() {
         </div>
       )}
     </div>
+    </RuntimeModeContext.Provider>
   );
 }

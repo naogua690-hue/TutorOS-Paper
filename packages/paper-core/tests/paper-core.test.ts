@@ -14,6 +14,7 @@ import {
   buildPaperBundle,
   canRedo,
   canUndo,
+  collectReferencedAssetIds,
   computeNumbering,
   createEmptyDraft,
   createHistory,
@@ -420,4 +421,202 @@ test("snapshotToTypstSource renders 2x2 option grid, grade metadata, and student
   assert.match(teacherTyp, /年级：九年级/);
   const teacherLineCount = (teacherTyp.match(/#line\(length: 100%, stroke: 0\.4pt \+ gray\)/g) ?? []).length;
   assert.equal(teacherLineCount, 0);
+});
+
+test("generateMobileDocx embeds PNG/JPEG/WEBP with correct content types, aspect ratio, and subpart media", async () => {
+  // Minimal PNG with 400x200 IHDR
+  const pngBytes = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, // IHDR
+    0x00, 0x00, 0x01, 0x90, // width 400
+    0x00, 0x00, 0x00, 0xc8, // height 200
+    0x08, 0x02, 0x00, 0x00, 0x00,
+  ]);
+  // Minimal JPEG with SOF0 300x200 (3:2 ratio -> 80x53.3mm)
+  const jpgBytes = new Uint8Array([
+    0xff, 0xd8, // SOI
+    0xff, 0xc0, // SOF0
+    0x00, 0x11, // length 17
+    0x08,       // precision
+    0x00, 0xc8, // height 200
+    0x01, 0x2c, // width 300
+    0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00,
+    0xff, 0xd9, // EOI
+  ]);
+  // Minimal WEBP VP8X 200x400 (tall 1:2 ratio -> height capped at 110mm => 55x110mm)
+  const webpBytes = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, // RIFF
+    0x1a, 0x00, 0x00, 0x00,
+    0x57, 0x45, 0x42, 0x50, // WEBP
+    0x56, 0x50, 0x38, 0x58, // VP8X
+    0x0a, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+    0xc7, 0x00, 0x00,       // width - 1 = 199 => 200
+    0x8f, 0x01, 0x00,       // height - 1 = 399 => 400
+  ]);
+
+  const grpAssetId = "1".repeat(64);
+  const qAssetId = "2".repeat(64);
+  const spAssetId = "3".repeat(64);
+
+  let doc = createEmptyDraft("math", "多格式图片单测");
+  doc = addSection(doc, { title: "解答题", section_type: "solution", score_each: 10 });
+  const sec = doc.sections[0];
+  const grp = sec.groups[0];
+  const q = grp.questions[0];
+
+  doc = {
+    ...doc,
+    sections: [
+      {
+        ...sec,
+        groups: [
+          {
+            ...grp,
+            media: [{ type: "image", asset_id: grpAssetId, alt: "材料图PNG", width_mm: 80 }],
+            questions: [
+              {
+                ...q,
+                stem: "多图测试题",
+                media: [{ type: "image", asset_id: qAssetId, alt: "题图JPG", width_mm: 60 }],
+                subparts: [
+                  {
+                    id: "sp_1",
+                    stem: "第一小问",
+                    answers: ["略"],
+                    media: [{ type: "image", asset_id: spAssetId, alt: "小问图WEBP", width_mm: 50 }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const snap = projectDocumentForAudience(doc, "student");
+  const docxBytes = generateMobileDocx(snap, {
+    [grpAssetId]: pngBytes,
+    [qAssetId]: jpgBytes,
+    [spAssetId]: webpBytes,
+  });
+  const entries = await parseZip(docxBytes);
+  assert.ok(entries["word/media/image1.png"]);
+  assert.ok(entries["word/media/image2.jpg"]);
+  assert.ok(entries["word/media/image3.webp"]);
+
+  const ctXml = new TextDecoder().decode(entries["[Content_Types].xml"]);
+  assert.match(ctXml, /Extension="png" ContentType="image\/png"/);
+  assert.match(ctXml, /Extension="jpg" ContentType="image\/jpeg"/);
+  assert.match(ctXml, /Extension="webp" ContentType="image\/webp"/);
+
+  const relsXml = new TextDecoder().decode(entries["word/_rels/document.xml.rels"]);
+  assert.match(relsXml, /Target="media\/image1\.png"/);
+  assert.match(relsXml, /Target="media\/image2\.jpg"/);
+  assert.match(relsXml, /Target="media\/image3\.webp"/);
+
+  const docXml = new TextDecoder().decode(entries["word/document.xml"]);
+  // PNG 400x200 => 80mm x 40mm => cx=2880000, cy=1440000
+  assert.match(docXml, /cx="2880000" cy="1440000"/);
+  // JPEG 300x200 => 80mm x 53.3mm => cx=2880000, cy=1918800
+  assert.match(docXml, /cx="2880000" cy="1918800"/);
+  // WEBP 200x400 => height capped at 110mm => 55mm x 110mm => cx=1980000, cy=3960000
+  assert.match(docXml, /cx="1980000" cy="3960000"/);
+});
+
+test("collectReferencedAssetIds and bundle roundtrip include group, question, and subpart media", async () => {
+  const grpAssetId = "c".repeat(64);
+  const qAssetId = "d".repeat(64);
+  const spAssetId = "e".repeat(64);
+  const sampleBytes = new Uint8Array([0xff, 0xd8, 0xff, 0x00]);
+
+  let doc = createEmptyDraft("math", "子问图片收集测试");
+  doc = addSection(doc, { title: "解答题", section_type: "solution", score_each: 10 });
+  const sec = doc.sections[0];
+  const grp = sec.groups[0];
+  const q = grp.questions[0];
+
+  doc = {
+    ...doc,
+    sections: [
+      {
+        ...sec,
+        groups: [
+          {
+            ...grp,
+            media: [{ type: "image", asset_id: grpAssetId, alt: "材料图" }],
+            questions: [
+              {
+                ...q,
+                stem: "主干",
+                media: [{ type: "image", asset_id: qAssetId, alt: "题图" }],
+                subparts: [
+                  {
+                    id: "sp_media",
+                    stem: "小问",
+                    answers: ["42"],
+                    media: [{ type: "image", asset_id: spAssetId, alt: "小问图" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const ids = collectReferencedAssetIds(doc);
+  assert.deepEqual(ids.sort(), [grpAssetId, qAssetId, spAssetId].sort());
+
+  const bundleBytes = buildPaperBundle(doc, {
+    [grpAssetId]: { bytes: sampleBytes, ext: "jpg" },
+    [qAssetId]: { bytes: sampleBytes, ext: "jpg" },
+    [spAssetId]: { bytes: sampleBytes, ext: "jpg" },
+  });
+  const parsed = await parsePaperBundle(bundleBytes);
+  assert.equal(parsed.manifest.asset_ids.length, 3);
+  assert.ok(parsed.assets[spAssetId]);
+  assert.equal(parsed.assets[spAssetId].ext, "jpg");
+});
+
+test("snapshotToTypstSource maps image asset paths when provided", () => {
+  const grpAssetId = "4".repeat(64);
+  const qAssetId = "5".repeat(64);
+  let doc = createEmptyDraft("math", "Typst 图片映射测试");
+  doc = addSection(doc, { title: "选择题", section_type: "choice", score_each: 3 });
+  const sec = doc.sections[0];
+  const grp = sec.groups[0];
+  const q = grp.questions[0];
+  doc = {
+    ...doc,
+    sections: [
+      {
+        ...sec,
+        groups: [
+          {
+            ...grp,
+            media: [{ type: "image", asset_id: grpAssetId, alt: "材料图" }],
+            questions: [
+              {
+                ...q,
+                stem: "看图解题",
+                media: [{ type: "image", asset_id: qAssetId, alt: "题图" }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const snap = projectDocumentForAudience(doc, "student");
+  const typ = snapshotToTypstSource(snap, {
+    [grpAssetId]: `assets/${grpAssetId}.png`,
+    [qAssetId]: `assets/${qAssetId}.jpg`,
+  });
+  assert.match(typ, new RegExp(`#image\\("assets/${grpAssetId}\\.png"`));
+  assert.match(typ, new RegExp(`#image\\("assets/${qAssetId}\\.jpg"`));
 });
