@@ -2,6 +2,7 @@ import { PromptDialog } from "./PromptDialog";
 import { useState } from "react";
 import type { PaperDocument, ParseResponse } from "../../../contracts/types";
 import { parseText } from "../api";
+import { parsePasteTextOffline } from "../../../packages/paper-core/src/parser";
 
 const SAMPLE_MATH = `标题：2026年春季九年级数学阶段测验
 大题：选择题 | choice | 4
@@ -61,6 +62,7 @@ interface PasteImportProps {
   preset: "a4_1" | "b4_2";
   showBindingLine: boolean;
   grade?: string;
+  offlineMode?: boolean;
   onConfirmImport: (draft: PaperDocument, issues: ParseResponse["checks"]["issues"]) => void;
 }
 
@@ -69,6 +71,7 @@ export function PasteImport({
   preset,
   showBindingLine,
   grade,
+  offlineMode = false,
   onConfirmImport,
 }: PasteImportProps) {
   const [expanded, setExpanded] = useState(false);
@@ -87,14 +90,33 @@ export function PasteImport({
     setParseResult(null);
     setError(null);
     try {
-      const res = await parseText({
-        raw_source: text,
-        subject_id: targetSubject,
-        entry: "paste",
-        preset,
-        show_binding_line: showBindingLine,
-      });
-      setParseResult(res);
+      if (offlineMode) {
+        const offlineRes = parsePasteTextOffline(text, {
+          subject_id: targetSubject,
+          entry: "paste",
+          preset,
+          show_binding_line: showBindingLine,
+        });
+        setParseResult({
+          draft: offlineRes.draft,
+          summary: offlineRes.summary,
+          warnings: offlineRes.warnings,
+          checks: {
+            error_count: 0,
+            warning_count: offlineRes.warnings.length,
+            issues: [],
+          },
+        });
+      } else {
+        const res = await parseText({
+          raw_source: text,
+          subject_id: targetSubject,
+          entry: "paste",
+          preset,
+          show_binding_line: showBindingLine,
+        });
+        setParseResult(res);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "识别失败");
     } finally {

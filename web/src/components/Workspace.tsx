@@ -28,6 +28,11 @@ import { computeNumbering } from "../../../packages/paper-core/src/numbering";
 import { addSection, createEmptyDraft, updateMeta } from "../../../packages/paper-core/src/document";
 import { projectDocumentForAudience } from "../../../packages/paper-core/src/filter";
 import { generateMobileDocx } from "../../../packages/paper-core/src/ooxml";
+import { buildPaperBundle, parsePaperBundle } from "../../../packages/paper-core/src/bundle";
+import { detectRuntimeMode, type RuntimeMode } from "../platform";
+import { getLocalAsset, getLocalPaper, listLocalPapers, saveLocalAsset, saveLocalPaper } from "../localStore";
+import { saveOrShareFile } from "../nativeExport";
+import { exportTypstSourceFile, triggerOfflinePrintPdf } from "../mobilePdf";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
 import { PasteImport } from "./PasteImport";
@@ -101,6 +106,11 @@ export function Workspace() {
 
   // Mobile pane switcher
   const [mobilePane, setMobilePane] = useState<"outline" | "edit" | "preview">("edit");
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("desktop");
+
+  useEffect(() => {
+    void detectRuntimeMode().then(setRuntimeMode);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -229,6 +239,20 @@ export function Workspace() {
     setSaving(true);
     setStatusError(null);
     try {
+      if (runtimeMode === "offline") {
+        const savedRecord = await saveLocalPaper(doc as any, doc.meta.revision);
+        const savedDoc = savedRecord.document as unknown as PaperDocument;
+        setHistory(prev => {
+          const saved = { doc: savedDoc, issues: [] as CheckIssue[] };
+          return prev.present.doc === snapshot
+            ? { ...prev, present: saved }
+            : { ...prev, past: prev.past.map(item => item.doc === snapshot ? saved : item) };
+        });
+        setClean(savedDoc);
+        setIsPersisted(true);
+        setToastMsg("已保存到本地离线草稿");
+        return savedDoc;
+      }
       const res = isPersisted
         ? await updatePaper(
             doc.meta.id,
@@ -261,7 +285,7 @@ export function Workspace() {
     } finally {
       setSaving(false);
     }
-  }, [doc, snapshot, isPersisted, saving]);
+  }, [doc, snapshot, isPersisted, saving, runtimeMode]);
 
   // Ctrl+S / Cmd+S shortcut
   useEffect(() => {
@@ -293,6 +317,21 @@ export function Workspace() {
     setShowDraftMenu(false);
     runWithDirtyGuard(async () => {
       try {
+        if (runtimeMode === "offline") {
+          const local = await getLocalPaper(paperId);
+          if (!local) {
+            throw new Error("未找到本地离线草稿");
+          }
+          loadDocument(local.document as unknown as PaperDocument, []);
+          setIsPersisted(true);
+          setPdfUrl((prev) => {
+            revokePdfUrl(prev);
+            return null;
+          });
+          setStatusError(null);
+          showToast(`已打开「${local.title}」`);
+          return;
+        }
         const res = await getPaper(paperId);
         loadDocument(res.document, res.checks.issues);
         setIsPersisted(true);
@@ -312,8 +351,21 @@ export function Workspace() {
     setShowRevisionMenu(false);
     if (!showDraftMenu) {
       try {
-        const list = await listPapers();
-        setPaperList(list);
+        if (runtimeMode === "offline") {
+          const locals = await listLocalPapers();
+          setPaperList(
+            locals.map((item) => ({
+              id: item.id,
+              title: item.title,
+              subject_id: item.subject_id,
+              updated_at: item.updated_at,
+              revision: item.revision,
+            }))
+          );
+        } else {
+          const list = await listPapers();
+          setPaperList(list);
+        }
       } catch {
         setPaperList([]);
       }
@@ -448,6 +500,34 @@ export function Workspace() {
       return;
     }
     try {
+      if (runtimeMode === "offline") {
+        const assets: Record<string, { bytes: Uint8Array; ext: string }> = {};
+        const ids = new Set<string>();
+        for (const sec of doc.sections) {
+          for (const grp of sec.groups) {
+            for (const m of grp.media ?? []) {
+              if (m.type === "image" && m.asset_id) ids.add(m.asset_id);
+            }
+            for (const q of grp.questions) {
+              for (const m of q.media ?? []) {
+                if (m.type === "image" && m.asset_id) ids.add(m.asset_id);
+              }
+            }
+          }
+        }
+        await Promise.all(
+          Array.from(ids).map(async (id) => {
+            const local = await getLocalAsset(id);
+            if (local) {
+              assets[id] = { bytes: local.bytes, ext: local.ext };
+            }
+          })
+        );
+        const zipBytes = buildPaperBundle(doc as any, assets);
+        await saveOrShareFile(`${doc.meta.title || "paper"}.paper.zip`, zipBytes, "application/zip");
+        setToastMsg("已导出 .paper.zip 离线包");
+        return;
+      }
       const res = await exportPaperBundle(doc.meta.id);
       const url = URL.createObjectURL(res.blob);
       const a = document.createElement("a");
@@ -463,6 +543,21 @@ export function Workspace() {
 
   const handleImportBundle = async (file: File) => {
     try {
+      if (runtimeMode === "offline") {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const parsed = await parsePaperBundle(bytes);
+        await Promise.all(
+          Object.entries(parsed.assets).map(([assetId, asset]) =>
+            saveLocalAsset(assetId, asset.bytes, asset.ext)
+          )
+        );
+        const saved = await saveLocalPaper(parsed.document);
+        loadDocument(saved.document as unknown as PaperDocument, []);
+        setIsPersisted(true);
+        setShowMobileEntry(false);
+        setToastMsg("已导入 .paper.zip 草稿");
+        return;
+      }
       const res = await importPaperBundle(file);
       loadDocument(res.document, res.checks);
       setIsPersisted(true);
@@ -491,27 +586,30 @@ export function Workspace() {
       }
       await Promise.all(
         Array.from(ids).map(async (id) => {
-          try {
-            const resp = await fetch(`/api/assets/${encodeURIComponent(id)}`);
-            if (resp.ok) {
-              assets[id] = new Uint8Array(await resp.arrayBuffer());
+          const local = await getLocalAsset(id);
+          if (local) {
+            assets[id] = local.bytes;
+            return;
+          }
+          if (runtimeMode === "desktop") {
+            try {
+              const resp = await fetch(`/api/assets/${encodeURIComponent(id)}`);
+              if (resp.ok) {
+                assets[id] = new Uint8Array(await resp.arrayBuffer());
+              }
+            } catch {
+              // Ignore network errors when asset is not cached
             }
-          } catch {
-            // Pure offline mode: ignore network errors when asset is not cached
           }
         })
       );
       const snapshot = projectDocumentForAudience(doc as any, audience);
       const docxBytes = generateMobileDocx(snapshot, assets);
-      const blob = new Blob([docxBytes.buffer as ArrayBuffer], {
-        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${doc.meta.title || "paper"}-${audience}.docx`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await saveOrShareFile(
+        `${doc.meta.title || "paper"}-${audience}.docx`,
+        docxBytes,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      );
       setToastMsg("已本地离线生成 Word (.docx)");
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : "离线生成 Word 失败");
@@ -725,6 +823,31 @@ export function Workspace() {
         >
           离线 Word
         </button>
+        {runtimeMode === "offline" && (
+          <>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => triggerOfflinePrintPdf()}
+            >
+              打印/PDF
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                const snapshot = projectDocumentForAudience(doc as any, audience);
+                void exportTypstSourceFile(snapshot, `${doc.meta.title || "paper"}-${audience}.typ`);
+                setToastMsg("已导出 Typst 源码 (.typ)");
+              }}
+            >
+              导出 .typ
+            </button>
+            <span className="badge badge-muted" title="当前处于纯本地离线模式">
+              本地离线
+            </span>
+          </>
+        )}
       </div>
 
       {showMobileEntry && (
@@ -810,6 +933,7 @@ export function Workspace() {
               preset={doc.meta.print_profile.preset}
               showBindingLine={doc.meta.print_profile.show_binding_line}
               grade={doc.meta.grade}
+              offlineMode={runtimeMode === "offline"}
               onConfirmImport={(imported, importedIssues) => {
                 runWithDirtyGuard((saved = doc) => {
                   setDocumentEpoch(value => value + 1);

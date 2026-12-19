@@ -1,0 +1,605 @@
+import type {
+  OptionKey,
+  PaperDocument,
+  PaperSection,
+  Question,
+  QuestionGroup,
+  UnparsedBlock,
+} from "./types.ts";
+
+export interface ParsePasteOptions {
+  subject_id?: string;
+  entry?: "paste" | "clipboard" | "api" | "manual";
+  preset?: "a4_1" | "b4_2";
+  show_binding_line?: boolean;
+  source_id?: string;
+}
+
+export interface ParseWarning {
+  level: "warning" | "error";
+  code: string;
+  entity_id: string;
+  field: string;
+  message: string;
+}
+
+export interface ParsePasteResult {
+  draft: PaperDocument;
+  summary: {
+    question_count: number;
+    unparsed_count: number;
+    missing_answer_count: number;
+    original_numbers: number[];
+  };
+  warnings: ParseWarning[];
+}
+
+const KNOWN_SECTION_TYPES = new Set([
+  "choice",
+  "reading",
+  "cloze",
+  "grammar",
+  "word_bank",
+  "translation",
+  "fill",
+  "calculation",
+  "short_answer",
+  "solution",
+  "writing",
+  "task_reading",
+  "general",
+]);
+
+const SECTION_TYPE_ALIASES: Record<string, string> = {
+  选择: "choice",
+  选择题: "choice",
+  单项选择: "choice",
+  阅读: "reading",
+  阅读理解: "reading",
+  完形: "cloze",
+  完形填空: "cloze",
+  语法填空: "grammar",
+  语填: "grammar",
+  选词填空: "word_bank",
+  翻译: "translation",
+  填空: "fill",
+  填空题: "fill",
+  计算: "calculation",
+  计算题: "calculation",
+  简答: "short_answer",
+  简答题: "short_answer",
+  解答: "solution",
+  解答题: "solution",
+  写作: "writing",
+  书面表达: "writing",
+  作文: "writing",
+  任务型阅读: "task_reading",
+};
+
+const TITLE_RE = /^标题\s*[:：]\s*(.*)$/;
+const SECTION_RE = /^大题\s*[:：]\s*(.*)$/;
+const DIRECTION_RE = /^说明\s*[:：]\s*(.*)$/;
+const PASSAGE_START_RE = /^材料\s*[:：]\s*(.*)$/;
+const PASSAGE_END_RE = /^材料结束\s*$/;
+const GROUP_END_RE = /^组结束\s*$/;
+const QUESTION_RE = /^(\d+)\s*[.．、]\s*(.*)$/;
+const OPTION_RE = /^([A-H])\s*[.．、]\s*(.*)$/;
+const POINTS_RE = /^分值\s*[:：]\s*(.*)$/;
+const ANSWER_RE = /^答案\s*[:：]\s*(.*)$/;
+const EXPLANATION_RE = /^解析\s*[:：]\s*(.*)$/;
+
+function splitAnswers(rawVal: string): string[] {
+  const parts: string[] = [];
+  let buf = "";
+  let i = 0;
+  while (i < rawVal.length) {
+    const ch = rawVal[i];
+    if (ch === "\\" && i + 1 < rawVal.length && rawVal[i + 1] === "|") {
+      buf += "|";
+      i += 2;
+      continue;
+    }
+    if (ch === "|") {
+      const token = buf.trim();
+      if (token) parts.push(token);
+      buf = "";
+      i += 1;
+      continue;
+    }
+    buf += ch;
+    i += 1;
+  }
+  const token = buf.trim();
+  if (token) parts.push(token);
+  return parts;
+}
+
+function lineSpans(rawSource: string): Array<[number, number, string]> {
+  const spans: Array<[number, number, string]> = [];
+  const n = rawSource.length;
+  let pos = 0;
+  while (pos < n) {
+    const nl = rawSource.indexOf("\n", pos);
+    let end: number;
+    let nextPos: number;
+    if (nl === -1) {
+      end = n;
+      nextPos = n;
+    } else {
+      end = nl > pos && rawSource[nl - 1] === "\r" ? nl - 1 : nl;
+      nextPos = nl + 1;
+    }
+    spans.push([pos, end, rawSource.slice(pos, end)]);
+    pos = nextPos;
+  }
+  return spans;
+}
+
+function normalizeSectionType(rawType: string, title: string): [string, boolean] {
+  const t = rawType.trim();
+  if (!t) {
+    const mapped = SECTION_TYPE_ALIASES[title.trim()];
+    if (mapped) return [mapped, true];
+    return ["general", true];
+  }
+  const lower = t.toLowerCase();
+  if (KNOWN_SECTION_TYPES.has(lower)) return [lower, true];
+  if (t in SECTION_TYPE_ALIASES) return [SECTION_TYPE_ALIASES[t], true];
+  return [t, false];
+}
+
+function defaultQtype(sectionType: string, hasOptions: boolean): string {
+  if (hasOptions) return "choice";
+  const mapping: Record<string, string> = {
+    reading: "choice",
+    cloze: "choice",
+    choice: "choice",
+    fill: "fill",
+    grammar: "fill",
+    word_bank: "fill",
+    calculation: "solution",
+    solution: "solution",
+    short_answer: "short_answer",
+    writing: "writing",
+    translation: "short_answer",
+    task_reading: "task_reading",
+  };
+  return mapping[sectionType] ?? "short_answer";
+}
+
+export function parsePasteTextOffline(
+  rawSource: string,
+  options: ParsePasteOptions = {}
+): ParsePasteResult {
+  if (typeof rawSource !== "string") {
+    throw new Error("待解析文本必须是字符串。");
+  }
+  const subjectId = options.subject_id || "general";
+  const entry =
+    options.entry === "paste" ||
+    options.entry === "clipboard" ||
+    options.entry === "api" ||
+    options.entry === "manual"
+      ? options.entry
+      : "paste";
+  const preset = options.preset === "b4_2" ? "b4_2" : "a4_1";
+  const showBindingLine = Boolean(options.show_binding_line);
+  const sourceId = options.source_id || "src_1";
+
+  const lines = lineSpans(rawSource);
+  let title = "";
+  const sections: PaperSection[] = [];
+  const unparsedBlocks: UnparsedBlock[] = [];
+  const parseWarnings: ParseWarning[] = [];
+
+  let secSeq = 0;
+  let grpSeq = 0;
+  let qSeq = 0;
+
+  let currentSection: PaperSection | null = null;
+  let currentSharedGroup: QuestionGroup | null = null;
+  let currentQuestion: Question | null = null;
+  let currentQFields = new Set<string>();
+  let activeTarget: "stem" | "option" | "answer" | "explanation" | "direction" | null = null;
+  let lastEntityId: string | null = null;
+  const seenQNumbers: number[] = [];
+
+  function addUnparsed(start: number, end: number, reason: string): void {
+    if (end <= start) return;
+    const rawSlice = rawSource.slice(start, end);
+    if (!rawSlice) return;
+    unparsedBlocks.push({
+      span: { source_id: sourceId, start, end },
+      raw: rawSlice,
+      after_id: lastEntityId,
+      reason,
+    });
+  }
+
+  function ensureSection(): PaperSection {
+    if (currentSection === null) {
+      secSeq += 1;
+      currentSection = {
+        id: `sec_${secSeq}`,
+        title: "普通题组",
+        section_type: "general",
+        student_direction: "",
+        groups: [],
+      };
+      sections.push(currentSection);
+      lastEntityId = currentSection.id;
+    }
+    return currentSection;
+  }
+
+  function finalizeQuestion(): void {
+    if (currentQuestion !== null) {
+      const secType = currentSection ? currentSection.section_type : "general";
+      currentQuestion.qtype = defaultQtype(secType, currentQuestion.options.length > 0);
+    }
+    currentQuestion = null;
+    currentQFields = new Set<string>();
+    activeTarget = null;
+  }
+
+  let i = 0;
+  const totalLines = lines.length;
+  while (i < totalLines) {
+    const [start, end, line] = lines[i];
+    if (line.startsWith("  ") && activeTarget !== null) {
+      const cont = line.slice(2);
+      if (activeTarget === "stem" && currentQuestion !== null) {
+        currentQuestion.stem = currentQuestion.stem ? `${currentQuestion.stem}\n${cont}` : cont;
+        if (currentQuestion.span) currentQuestion.span.end = end;
+      } else if (
+        activeTarget === "option" &&
+        currentQuestion !== null &&
+        currentQuestion.options.length > 0
+      ) {
+        const opt = currentQuestion.options[currentQuestion.options.length - 1];
+        opt.text = opt.text ? `${opt.text}\n${cont}` : cont;
+        if (currentQuestion.span) currentQuestion.span.end = end;
+      } else if (activeTarget === "explanation" && currentQuestion !== null) {
+        currentQuestion.explanation = currentQuestion.explanation
+          ? `${currentQuestion.explanation}\n${cont}`
+          : cont;
+        if (currentQuestion.span) currentQuestion.span.end = end;
+      } else if (activeTarget === "answer" && currentQuestion !== null) {
+        const extra = splitAnswers(cont);
+        currentQuestion.answers.push(...extra);
+        if (currentQuestion.span) currentQuestion.span.end = end;
+      } else if (activeTarget === "direction" && currentSection !== null) {
+        currentSection.student_direction = currentSection.student_direction
+          ? `${currentSection.student_direction}\n${cont}`
+          : cont;
+      }
+      i += 1;
+      continue;
+    }
+
+    const stripped = line.trim();
+    if (!stripped) {
+      activeTarget = null;
+      i += 1;
+      continue;
+    }
+
+    let m = TITLE_RE.exec(stripped);
+    if (m) {
+      if (title && sections.length === 0) {
+        addUnparsed(start, end, "重复的标题行");
+      } else if (sections.length > 0) {
+        addUnparsed(start, end, "试卷正文中出现额外的标题行");
+      } else {
+        title = m[1].trim();
+      }
+      activeTarget = null;
+      i += 1;
+      continue;
+    }
+
+    m = SECTION_RE.exec(stripped);
+    if (m) {
+      finalizeQuestion();
+      currentSharedGroup = null;
+      const rawParts = m[1].split("|").map((p) => p.trim());
+      const secTitle = rawParts[0] ? rawParts[0] : `大题 ${secSeq + 1}`;
+      const rawType = rawParts.length >= 2 ? rawParts[1] : "";
+      const [secType, known] = normalizeSectionType(rawType, secTitle);
+      secSeq += 1;
+      const secObj: PaperSection = {
+        id: `sec_${secSeq}`,
+        title: secTitle,
+        section_type: secType,
+        student_direction: "",
+        groups: [],
+      };
+      if (rawParts.length >= 3 && rawParts[2]) {
+        const scoreVal = Number(rawParts[2]);
+        if (!Number.isFinite(scoreVal) || scoreVal < 0) {
+          addUnparsed(start, end, `大题每题分值无法解析：${rawParts[2]}`);
+        } else {
+          secObj.score_each = Number.isInteger(scoreVal) ? scoreVal : scoreVal;
+        }
+      }
+      if (!known) {
+        parseWarnings.push({
+          level: "warning",
+          code: "unknown_section_type",
+          entity_id: secObj.id,
+          field: "section_type",
+          message: `未识别的大题题型“${secType}”，已保留标签，请人工确认。`,
+        });
+      }
+      sections.push(secObj);
+      currentSection = secObj;
+      lastEntityId = secObj.id;
+      activeTarget = null;
+      i += 1;
+      continue;
+    }
+
+    m = DIRECTION_RE.exec(stripped);
+    if (m) {
+      const sec = ensureSection();
+      if (sec.student_direction) {
+        addUnparsed(start, end, "重复的说明字段");
+        activeTarget = null;
+      } else {
+        sec.student_direction = m[1].trim();
+        activeTarget = "direction";
+      }
+      i += 1;
+      continue;
+    }
+
+    if (GROUP_END_RE.test(stripped)) {
+      finalizeQuestion();
+      if (currentSharedGroup === null) {
+        addUnparsed(start, end, "多余的组结束标记");
+      } else {
+        currentSharedGroup = null;
+      }
+      i += 1;
+      continue;
+    }
+
+    m = PASSAGE_START_RE.exec(stripped);
+    if (m) {
+      finalizeQuestion();
+      currentSharedGroup = null;
+      const firstRest = m[1].trim();
+      const bodyLines: string[] = firstRest ? [firstRest] : [];
+      let closeIdx: number | null = null;
+      let j = i + 1;
+      while (j < totalLines) {
+        const nextLine = lines[j][2];
+        if (PASSAGE_END_RE.test(nextLine.trim())) {
+          closeIdx = j;
+          break;
+        }
+        bodyLines.push(nextLine);
+        j += 1;
+      }
+      if (closeIdx === null) {
+        const eofEnd = lines[lines.length - 1][1];
+        addUnparsed(start, eofEnd, "材料未闭合（缺少“材料结束”标记）");
+        break;
+      }
+      const sec = ensureSection();
+      grpSeq += 1;
+      const grpObj: QuestionGroup = {
+        id: `grp_${grpSeq}`,
+        passage_body: bodyLines.join("\n").trim(),
+        media: [],
+        questions: [],
+      };
+      sec.groups.push(grpObj);
+      currentSharedGroup = grpObj;
+      lastEntityId = grpObj.id;
+      i = closeIdx + 1;
+      continue;
+    }
+
+    if (PASSAGE_END_RE.test(stripped)) {
+      addUnparsed(start, end, "未匹配“材料：”的游离“材料结束”标记");
+      i += 1;
+      continue;
+    }
+
+    m = QUESTION_RE.exec(stripped);
+    if (m) {
+      finalizeQuestion();
+      const sec = ensureSection();
+      const origNo = Number.parseInt(m[1], 10);
+      seenQNumbers.push(origNo);
+      const stemText = m[2].trim();
+      let targetGrp: QuestionGroup;
+      if (currentSharedGroup !== null) {
+        targetGrp = currentSharedGroup;
+      } else {
+        grpSeq += 1;
+        targetGrp = {
+          id: `grp_${grpSeq}`,
+          passage_body: "",
+          media: [],
+          questions: [],
+        };
+        sec.groups.push(targetGrp);
+      }
+      qSeq += 1;
+      const qObj: Question = {
+        id: `q_${qSeq}`,
+        qtype: defaultQtype(sec.section_type, false),
+        stem: stemText,
+        options: [],
+        answers: [],
+        explanation: "",
+        subparts: [],
+        rubric: [],
+        media: [],
+        span: { source_id: sourceId, start, end },
+      };
+      targetGrp.questions.push(qObj);
+      currentQuestion = qObj;
+      currentQFields = new Set<string>();
+      lastEntityId = qObj.id;
+      activeTarget = "stem";
+      i += 1;
+      continue;
+    }
+
+    m = OPTION_RE.exec(stripped);
+    if (m) {
+      if (currentQuestion === null) {
+        addUnparsed(start, end, "无归属的选项行");
+        activeTarget = null;
+      } else {
+        const optKey = m[1] as OptionKey;
+        const optText = m[2].trim();
+        const existingKeys = new Set(currentQuestion.options.map((o) => o.key));
+        if (existingKeys.has(optKey)) {
+          addUnparsed(start, end, `题目 ${currentQuestion.id} 存在重复选项 ${optKey}`);
+          activeTarget = null;
+        } else {
+          currentQuestion.options.push({ key: optKey, text: optText });
+          if (currentQuestion.span) currentQuestion.span.end = end;
+          activeTarget = "option";
+        }
+      }
+      i += 1;
+      continue;
+    }
+
+    m = POINTS_RE.exec(stripped);
+    if (m) {
+      if (currentQuestion === null) {
+        addUnparsed(start, end, "无归属的分值字段");
+      } else if (currentQFields.has("points")) {
+        addUnparsed(start, end, "重复的分值字段");
+      } else {
+        const rawPts = m[1].trim();
+        const pts = Number(rawPts);
+        if (!rawPts || !Number.isFinite(pts) || pts < 0) {
+          addUnparsed(start, end, `无法解析的分值：${rawPts}`);
+        } else {
+          currentQuestion.points_value = pts;
+          currentQFields.add("points");
+          if (currentQuestion.span) currentQuestion.span.end = end;
+        }
+      }
+      activeTarget = null;
+      i += 1;
+      continue;
+    }
+
+    m = ANSWER_RE.exec(stripped);
+    if (m) {
+      if (currentQuestion === null) {
+        addUnparsed(start, end, "无归属的答案字段");
+        activeTarget = null;
+      } else if (currentQFields.has("answer")) {
+        addUnparsed(start, end, "重复的答案字段");
+        activeTarget = null;
+      } else {
+        currentQuestion.answers = splitAnswers(m[1]);
+        currentQFields.add("answer");
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "answer";
+      }
+      i += 1;
+      continue;
+    }
+
+    m = EXPLANATION_RE.exec(stripped);
+    if (m) {
+      if (currentQuestion === null) {
+        addUnparsed(start, end, "无归属的解析字段");
+        activeTarget = null;
+      } else if (currentQFields.has("explanation")) {
+        addUnparsed(start, end, "重复的解析字段");
+        activeTarget = null;
+      } else {
+        currentQuestion.explanation = m[1].trim();
+        currentQFields.add("explanation");
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "explanation";
+      }
+      i += 1;
+      continue;
+    }
+
+    addUnparsed(start, end, "未识别的游离文本或歧义行");
+    activeTarget = null;
+    i += 1;
+  }
+
+  finalizeQuestion();
+
+  if (seenQNumbers.length >= 2) {
+    const startNo = seenQNumbers[0];
+    const isContiguousFromStart = seenQNumbers.every((n, idx) => n === startNo + idx);
+    const isContiguousFromOne = seenQNumbers.every((n, idx) => n === idx + 1);
+    if (!isContiguousFromStart && !isContiguousFromOne) {
+      parseWarnings.push({
+        level: "warning",
+        code: "question_number_discontinuity",
+        entity_id: sections[0]?.id ?? "paper",
+        field: "sections",
+        message: `原始题号存在断续（[${seenQNumbers.join(", ")}]），出卷时已按顺序连续重排。`,
+      });
+    }
+  }
+
+  const draft: PaperDocument = {
+    schema_version: "1.0",
+    meta: {
+      id: "",
+      revision: 0,
+      version_digest: "",
+      updated_at: "",
+      title: title || "未命名试卷",
+      subject_id: subjectId,
+      print_profile: {
+        preset,
+        show_binding_line: showBindingLine,
+      },
+    },
+    sources: [
+      {
+        id: sourceId,
+        entry,
+        raw_source: rawSource,
+      },
+    ],
+    sections,
+    unparsed_blocks: unparsedBlocks,
+  };
+
+  let questionCount = 0;
+  let missingAnswerCount = 0;
+  for (const s of sections) {
+    for (const g of s.groups) {
+      for (const q of g.questions) {
+        questionCount += 1;
+        const hasAnswers = q.answers.length > 0;
+        const hasCompleteSubparts =
+          q.subparts.length > 0 && q.subparts.every((p: { answers: string[] }) => p.answers.length > 0);
+        if (!hasAnswers && !hasCompleteSubparts) {
+          missingAnswerCount += 1;
+        }
+      }
+    }
+  }
+
+  return {
+    draft,
+    summary: {
+      question_count: questionCount,
+      unparsed_count: unparsedBlocks.length,
+      missing_answer_count: missingAnswerCount,
+      original_numbers: seenQNumbers,
+    },
+    warnings: parseWarnings,
+  };
+}

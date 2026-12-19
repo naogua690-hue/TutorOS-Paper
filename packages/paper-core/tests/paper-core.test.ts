@@ -24,11 +24,13 @@ import {
   moveQuestion,
   moveSection,
   parsePaperBundle,
+  parsePasteTextOffline,
   parseZip,
   projectDocumentForAudience,
   pushHistory,
   redoHistory,
   resolvePassageBlanks,
+  snapshotToTypstSource,
   stripLeadingSectionNumeral,
   undoHistory,
   updateQuestion,
@@ -308,4 +310,63 @@ test("buildPaperBundle and parsePaperBundle roundtrip with assets and reject cor
     () => parsePaperBundle(new Uint8Array([1, 2, 3, 4])),
     /无效的 ZIP 文件/
   );
+});
+
+test("parsePasteTextOffline parses english/math protocols and captures unparsed blocks", () => {
+  const sample = [
+    "标题：期中综合测试",
+    "大题：阅读理解 | reading | 2",
+    "说明：阅读短文，选择最佳答案。",
+    "材料：",
+    "Tom went to school early.",
+    "材料结束",
+    "1. Where did Tom go?",
+    "A. School",
+    "B. Park",
+    "答案：A",
+    "解析：文中明确提到 went to school。",
+    "大题：解答题 | solution | 10",
+    "2. 在 $\\triangle ABC$ 中，求证 $AB=AC$。",
+    "分值：10",
+    "答案：证明略 | 关键步骤",
+    "游离无效行",
+  ].join("\n");
+
+  const res = parsePasteTextOffline(sample, { subject_id: "english" });
+  assert.equal(res.draft.meta.title, "期中综合测试");
+  assert.equal(res.draft.sections.length, 2);
+  assert.equal(res.summary.question_count, 2);
+  assert.equal(res.summary.unparsed_count, 1);
+  assert.equal(res.draft.unparsed_blocks[0]?.raw, "游离无效行");
+  assert.deepEqual(res.draft.sections[1]?.groups[0]?.questions[0]?.answers, ["证明略", "关键步骤"]);
+});
+
+test("snapshotToTypstSource enforces zero-leak for student and quotes multi-letter geometry points", () => {
+  let doc = createEmptyDraft("math", "几何与选词测试");
+  doc = addSection(doc, { title: "选择题", section_type: "choice", score_each: 3 });
+  const sec = doc.sections[0];
+  doc = addQuestion(doc, sec.id, undefined, "choice");
+  const grp = doc.sections[0].groups[0];
+  const q = grp.questions[0];
+  doc = updateQuestion(doc, sec.id, grp.id, q.id, {
+    stem: "在 $\\triangle ABC$ 中，已知 $AB = 3$。",
+    options: [
+      { key: "A", text: "3" },
+      { key: "B", text: "4" },
+    ],
+    answers: ["A"],
+    explanation: "绝密解析",
+  });
+
+  const studentSnap = projectDocumentForAudience(doc, "student");
+  const studentTyp = snapshotToTypstSource(studentSnap);
+  assert.match(studentTyp, /triangle\.t "ABC"/);
+  assert.match(studentTyp, /"AB" = 3/);
+  assert.doesNotMatch(studentTyp, /绝密解析/);
+  assert.doesNotMatch(studentTyp, /答案：A/);
+
+  const teacherSnap = projectDocumentForAudience(doc, "teacher");
+  const teacherTyp = snapshotToTypstSource(teacherSnap);
+  assert.match(teacherTyp, /答案：A/);
+  assert.match(teacherTyp, /解析：绝密解析/);
 });
