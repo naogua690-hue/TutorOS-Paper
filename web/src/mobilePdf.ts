@@ -11,6 +11,15 @@ export async function exportTypstSourceFile(
   await saveOrShareFile(filename, bytes, "text/plain;charset=utf-8");
 }
 
-export function triggerOfflinePrintPdf(): void {
-  window.print();
+export function triggerOfflinePrintPdf(onBeforePrint?: () => void): void {
+  onBeforePrint?.();
+  if (typeof window.requestAnimationFrame === "function") {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        window.print();
+      });
+    });
+  } else {
+    window.print();
+  }
 }

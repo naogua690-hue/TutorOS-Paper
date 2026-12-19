@@ -18,6 +18,7 @@ interface PreviewProps {
   onModeChange: (m: "content" | "print") => void;
   onProfileChange: (p: PrintProfile) => void;
   onSaveAndRefreshPdf: () => void;
+  onOfflinePrint?: () => void;
   saving: boolean;
   pdfUrl: string | null;
   pdfLoading: boolean;
@@ -74,6 +75,7 @@ export function Preview({
   onModeChange,
   onProfileChange,
   onSaveAndRefreshPdf,
+  onOfflinePrint,
   saving,
   pdfUrl,
   pdfLoading,
@@ -165,6 +167,15 @@ export function Preview({
           密封线
         </label>
 
+        {onOfflinePrint && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onOfflinePrint}
+          >
+            打印/PDF
+          </button>
+        )}
 
       </div>
 
@@ -250,6 +261,16 @@ export function Preview({
                         {grp.questions.map((q) => {
                           qCounter += 1;
                           const pts = resolveQuestionScore(q, sec);
+                          const defaultAnswerLines =
+                            sec.section_type === "solution"
+                              ? 4
+                              : sec.section_type === "writing"
+                                ? 8
+                                : 0;
+                          const resolvedAnswerLines =
+                            typeof q.answer_lines === "number"
+                              ? q.answer_lines
+                              : defaultAnswerLines;
                           return (
                             <div key={q.id} className="preview-question">
                               <div className="preview-stem">
@@ -293,15 +314,13 @@ export function Preview({
                                 </div>
                               )}
 
-                              {!isTeacher &&
-                                typeof q.answer_lines === "number" &&
-                                q.answer_lines > 0 && (
-                                  <div style={{ marginTop: 6 }}>
-                                    {Array.from({ length: q.answer_lines }).map((_, lIdx) => (
-                                      <div key={lIdx} className="answer-line" />
-                                    ))}
-                                  </div>
-                                )}
+                              {!isTeacher && resolvedAnswerLines > 0 && (
+                                <div className="answer-lines-box" style={{ marginTop: 6 }}>
+                                  {Array.from({ length: resolvedAnswerLines }).map((_, lIdx) => (
+                                    <div key={lIdx} className="answer-line" />
+                                  ))}
+                                </div>
+                              )}
 
                               {isTeacher && (
                                 <div className="teacher-box">

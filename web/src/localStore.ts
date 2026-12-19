@@ -76,6 +76,7 @@ export async function saveLocalPaper(
     meta: {
       ...doc.meta,
       id,
+      revision: nextRevision,
       updated_at: new Date().toISOString(),
     },
   };

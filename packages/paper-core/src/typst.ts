@@ -39,17 +39,20 @@ export function snapshotToTypstSource(
   snapshot: FilteredPaperSnapshot,
   imagePathByAssetId: Record<string, string> = {}
 ): string {
+  const metaParts: string[] = [];
+  if (snapshot.meta.grade) {
+    metaParts.push(`年级：${escTypst(snapshot.meta.grade)}`);
+  }
+  metaParts.push(`总分：${snapshot.total_score} 分`);
+  metaParts.push(snapshot.audience === "student" ? "学生卷" : "教师解析版");
+
   const lines: string[] = [
     '#set page(paper: "a4", margin: (x: 18mm, y: 18mm))',
     '#set text(font: ("SimSun", "Noto Serif CJK SC", "Times New Roman"), size: 10.5pt, lang: "zh")',
     '#set par(leading: 0.72em)',
     "",
     `#align(center)[#text(size: 15pt, weight: "bold")[${escTypst(snapshot.meta.title)}]]`,
-    `#align(center)[#text(size: 9.5pt)[${
-      snapshot.audience === "student"
-        ? `总分：${snapshot.total_score} 分（学生卷）`
-        : `总分：${snapshot.total_score} 分（教师解析版）`
-    }]]`,
+    `#align(center)[#text(size: 9.5pt)[${metaParts.join(" · ")}]]`,
     "#line(length: 100%, stroke: 0.6pt)",
     "",
   ];
@@ -84,9 +87,12 @@ export function snapshotToTypstSource(
         qNo += 1;
         lines.push(`${qNo}. ${richTextToTypst(q.stem)}`);
         if (q.options && q.options.length > 0) {
-          for (const opt of q.options) {
-            lines.push(`   ${escTypst(opt.key)}. ${richTextToTypst(opt.text)}`);
-          }
+          const cells = q.options
+            .map((opt) => `[${escTypst(opt.key)}. ${richTextToTypst(opt.text)}]`)
+            .join(", ");
+          lines.push(
+            `#pad(left: 1.2em)[#grid(columns: (1fr, 1fr), column-gutter: 12pt, row-gutter: 4pt, ${cells})]`
+          );
         }
         for (const m of q.media) {
           if (m.type === "image" && imagePathByAssetId[m.asset_id]) {
@@ -108,7 +114,20 @@ export function snapshotToTypstSource(
             );
           }
         });
-        if (snapshot.audience !== "student") {
+        if (snapshot.audience === "student") {
+          const defaultLines =
+            sec.section_type === "solution" ? 4 : sec.section_type === "writing" ? 8 : 0;
+          const lineCount =
+            typeof q.answer_lines === "number" ? q.answer_lines : defaultLines;
+          if (lineCount > 0) {
+            lines.push("#v(4pt)");
+            for (let li = 0; li < lineCount; li += 1) {
+              lines.push("#v(14pt)");
+              lines.push('#line(length: 100%, stroke: 0.4pt + gray)');
+            }
+            lines.push("#v(4pt)");
+          }
+        } else {
           if (q.answers && q.answers.length > 0) {
             lines.push(`#text(fill: rgb("#1d4ed8"))[答案：${richTextToTypst(q.answers.join("；"))}]`);
           }

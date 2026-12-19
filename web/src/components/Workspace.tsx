@@ -628,6 +628,14 @@ export function Workspace() {
     }
   };
 
+  const handleOfflinePrintPdf = useCallback(() => {
+    setShowMobileEntry(false);
+    setPreviewOpen(true);
+    setMobilePane("preview");
+    setPreviewMode("content");
+    triggerOfflinePrintPdf();
+  }, []);
+
   return (
     <div className="app-shell" ref={el => { if (el) el.inert = saving; }}>
       {/* 顶栏 */}
@@ -836,7 +844,7 @@ export function Workspace() {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => triggerOfflinePrintPdf()}
+              onClick={handleOfflinePrintPdf}
             >
               打印/PDF
             </button>
@@ -939,7 +947,11 @@ export function Workspace() {
               onConfirmImport={(imported, importedIssues) => {
                 runWithDirtyGuard((saved = doc) => {
                   setDocumentEpoch(value => value + 1);
-                  handleDocChange(updateMeta(imported, identity(saved.meta)), importedIssues);
+                  const nextMeta = {
+                    ...identity(saved.meta),
+                    ...(saved.meta.grade && !imported.meta.grade ? { grade: saved.meta.grade } : {}),
+                  };
+                  handleDocChange(updateMeta(imported, nextMeta), importedIssues);
                   setMobilePane("edit");
                   setHighlightedId(null);
                   showToast("已导入到工作区，请检查后保存");
@@ -974,6 +986,7 @@ export function Workspace() {
             onModeChange={setPreviewMode}
             onProfileChange={handleProfileChange}
             onSaveAndRefreshPdf={() => void handleSave()}
+            onOfflinePrint={runtimeMode === "offline" ? handleOfflinePrintPdf : undefined}
             saving={saving}
             pdfUrl={pdfUrl}
             pdfLoading={pdfLoading}

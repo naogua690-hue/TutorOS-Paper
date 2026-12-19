@@ -370,3 +370,54 @@ test("snapshotToTypstSource enforces zero-leak for student and quotes multi-lett
   assert.match(teacherTyp, /答案：A/);
   assert.match(teacherTyp, /解析：绝密解析/);
 });
+
+test("snapshotToTypstSource renders 2x2 option grid, grade metadata, and student answer lines", () => {
+  let doc = createEmptyDraft("math", "排版增强单测卷");
+  doc = {
+    ...doc,
+    meta: { ...doc.meta, grade: "九年级" },
+  };
+  doc = addSection(doc, { title: "选择题", section_type: "choice", score_each: 3 });
+  const cSec = doc.sections[0];
+  doc = updateQuestion(doc, cSec.id, cSec.groups[0].id, cSec.groups[0].questions[0].id, {
+    stem: "选出正确答案",
+    options: [
+      { key: "A", text: "1" },
+      { key: "B", text: "2" },
+      { key: "C", text: "3" },
+      { key: "D", text: "4" },
+    ],
+    answers: ["A"],
+  });
+
+  doc = addSection(doc, { title: "解答题", section_type: "solution", score_each: 10 });
+  const sSec = doc.sections[1];
+  doc = updateQuestion(doc, sSec.id, sSec.groups[0].id, sSec.groups[0].questions[0].id, {
+    stem: "证明三角形全等。",
+    answers: ["略"],
+  });
+  doc = addQuestion(doc, sSec.id, sSec.groups[0].id, {
+    stem: "不绘制留白线的解答题。",
+    answer_lines: 0,
+    answers: ["略"],
+  });
+
+  doc = addSection(doc, { title: "写作题", section_type: "writing", score_each: 15 });
+  const wSec = doc.sections[2];
+  doc = updateQuestion(doc, wSec.id, wSec.groups[0].id, wSec.groups[0].questions[0].id, {
+    stem: "Write a short passage.",
+    answers: ["Sample essay"],
+  });
+
+  const studentTyp = snapshotToTypstSource(projectDocumentForAudience(doc, "student"));
+  assert.match(studentTyp, /年级：九年级/);
+  assert.match(studentTyp, /#grid\(columns: \(1fr, 1fr\),/);
+  const studentLineCount = (studentTyp.match(/#line\(length: 100%, stroke: 0\.4pt \+ gray\)/g) ?? []).length;
+  // solution default 4 + explicit 0 + writing default 8 = 12
+  assert.equal(studentLineCount, 12);
+
+  const teacherTyp = snapshotToTypstSource(projectDocumentForAudience(doc, "teacher"));
+  assert.match(teacherTyp, /年级：九年级/);
+  const teacherLineCount = (teacherTyp.match(/#line\(length: 100%, stroke: 0\.4pt \+ gray\)/g) ?? []).length;
+  assert.equal(teacherLineCount, 0);
+});

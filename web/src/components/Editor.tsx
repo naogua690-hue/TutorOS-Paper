@@ -776,36 +776,38 @@ export function Editor({
                         {q.options.length > 0 && (
                           <div style={{ marginTop: 8 }}>
                             <label className="field-label">选项</label>
-                            {q.options.map((opt, oIdx) => (
-                              <div key={opt.key} className="option-row">
-                                <strong style={{ width: 20 }}>{opt.key}.</strong>
-                                <input
-                                  className="input"
-                                  style={{ flex: 1 }}
-                                  value={opt.text}
-                                  onChange={(e) =>
-                                    updateQuestion(sIdx, gIdx, qIdx, (cur) => ({
-                                      ...cur,
-                                      options: cur.options.map((o, oi) =>
-                                        oi === oIdx ? { ...o, text: e.target.value } : o
-                                      ),
-                                    }))
-                                  }
-                                />
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-ghost-danger"
-                                  onClick={() =>
-                                    updateQuestion(sIdx, gIdx, qIdx, (cur) => ({
-                                      ...cur,
-                                      options: cur.options.filter((_, oi) => oi !== oIdx),
-                                    }))
-                                  }
-                                >
-                                  删
-                                </button>
-                              </div>
-                            ))}
+                            <div className="options-grid">
+                              {q.options.map((opt, oIdx) => (
+                                <div key={opt.key} className="option-row">
+                                  <strong style={{ width: 20 }}>{opt.key}.</strong>
+                                  <input
+                                    className="input"
+                                    style={{ flex: 1 }}
+                                    value={opt.text}
+                                    onChange={(e) =>
+                                      updateQuestion(sIdx, gIdx, qIdx, (cur) => ({
+                                        ...cur,
+                                        options: cur.options.map((o, oi) =>
+                                          oi === oIdx ? { ...o, text: e.target.value } : o
+                                        ),
+                                      }))
+                                    }
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-ghost-danger"
+                                    onClick={() =>
+                                      updateQuestion(sIdx, gIdx, qIdx, (cur) => ({
+                                        ...cur,
+                                        options: cur.options.filter((_, oi) => oi !== oIdx),
+                                      }))
+                                    }
+                                  >
+                                    删
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
 
