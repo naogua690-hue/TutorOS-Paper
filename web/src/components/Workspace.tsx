@@ -347,28 +347,35 @@ export function Workspace() {
     });
   }
 
+  const refreshPaperList = useCallback(async () => {
+    try {
+      if (runtimeMode === "offline") {
+        const locals = await listLocalPapers();
+        setPaperList(
+          locals.map((item) => ({
+            id: item.id,
+            title: item.title,
+            subject_id: item.subject_id,
+            updated_at: item.updated_at,
+            revision: item.revision,
+          }))
+        );
+      } else {
+        setPaperList(await listPapers());
+      }
+    } catch {
+      setPaperList([]);
+    }
+  }, [runtimeMode]);
+
+  useEffect(() => {
+    void refreshPaperList();
+  }, [refreshPaperList]);
+
   async function handleToggleDraftMenu() {
     setShowRevisionMenu(false);
     if (!showDraftMenu) {
-      try {
-        if (runtimeMode === "offline") {
-          const locals = await listLocalPapers();
-          setPaperList(
-            locals.map((item) => ({
-              id: item.id,
-              title: item.title,
-              subject_id: item.subject_id,
-              updated_at: item.updated_at,
-              revision: item.revision,
-            }))
-          );
-        } else {
-          const list = await listPapers();
-          setPaperList(list);
-        }
-      } catch {
-        setPaperList([]);
-      }
+      await refreshPaperList();
     }
     setShowDraftMenu((v) => !v);
   }
@@ -790,13 +797,9 @@ export function Workspace() {
         <button
           type="button"
           className={`btn btn-sm ${showMobileEntry ? "btn-primary" : ""}`}
-          onClick={async () => {
+          onClick={() => {
             setShowMobileEntry((v) => !v);
-            try {
-              setPaperList(await listPapers());
-            } catch {
-              // ignore offline
-            }
+            void refreshPaperList();
           }}
         >
           入口
@@ -866,13 +869,7 @@ export function Workspace() {
             <button
               type="button"
               className="btn mobile-entry-btn"
-              onClick={async () => {
-                try {
-                  setPaperList(await listPapers());
-                } catch {
-                  // ignore offline
-                }
-              }}
+              onClick={() => void refreshPaperList()}
             >
               打开已有草稿 ({paperList.length})
             </button>
