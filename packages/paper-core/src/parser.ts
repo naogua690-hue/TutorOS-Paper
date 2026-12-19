@@ -163,7 +163,7 @@ function lineSpans(rawSource: string): Array<[number, number, string]> {
   return spans;
 }
 
-function normalizeSectionType(rawType: string, title: string): [string, boolean] {
+export function normalizeSectionType(rawType: string, title: string): [string, boolean] {
   const t = rawType.trim();
   if (!t) {
     const mapped = SECTION_TYPE_ALIASES[title.trim()];
@@ -177,7 +177,7 @@ function normalizeSectionType(rawType: string, title: string): [string, boolean]
   return [t, false];
 }
 
-function defaultQtype(sectionType: string, hasOptions: boolean): string {
+export function defaultQtype(sectionType: string, hasOptions: boolean): string {
   if (sectionType === "true_false") return "true_false";
   if (hasOptions) return "choice";
   const mapping: Record<string, string> = {

@@ -2,7 +2,7 @@ import type { usePages } from "./capture"
 import { useRef, useState } from "react";
 import {
   AI_BLUEPRINT_PRESETS,
-  buildAiQuestionPrompt, preciseBrief,
+  buildAiQuestionPrompt,
 } from "../../../packages/paper-core/src/prompt";
 import type {
   AiPromptMode,
@@ -16,11 +16,10 @@ export function PromptDialog({ subjectId, grade, context, pages, onUse, onPaste 
   grade?: string;
   context:string;
   pages:ReturnType<typeof usePages>;
-  onUse: (s:string,id:string,brief:string)=>void;
+  onUse: (s:string,id:string,summary:string)=>void;
   onPaste: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const output = useRef<HTMLTextAreaElement>(null);
   const [options, setOptions] = useState<AiPromptOptions>({
     mode: "single",
     subjectId,
@@ -31,17 +30,17 @@ export function PromptDialog({ subjectId, grade, context, pages, onUse, onPaste 
     extraRequirements: "",
   });
   const [opened,setOpened]=useState(false)
-  const [feedback, setFeedback] = useState("");
 
   function change(patch: Partial<AiPromptOptions>) {
     setOptions(prev => ({ ...prev, ...patch }));
-    setFeedback("");
   }
 
   const mode: AiPromptMode = options.mode ?? "single";
   const sections = options.sections ?? [];
   const full={...options,extraRequirements:[context,pages.source?"参考题："+pages.source:"",options.extraRequirements].filter(Boolean).join("\n")};
   const prompt = buildAiQuestionPrompt(full);
+  const count = mode === "blueprint" ? sections.reduce((n,s) => n+s.count,0) : options.questionCount;
+  const summary = [options.grade, options.topic, count && count+" 题"].filter(Boolean).join(" · ");
 
   function updateBlueprintRow(index: number, patch: Partial<AiPromptSectionSpec>) {
     const next = sections.map((row, idx) => (idx === index ? { ...row, ...patch } : row));
@@ -56,16 +55,6 @@ export function PromptDialog({ subjectId, grade, context, pages, onUse, onPaste 
   function removeBlueprintRow(index: number) {
 
     change({ sections: sections.filter((_, idx) => idx !== index) });
-  }
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setFeedback("已复制提示词");
-    } catch {
-      output.current?.select();
-      setFeedback(document.execCommand("copy") ? "已复制提示词" : "已选中，请手动复制");
-    }
   }
 
   return <>
@@ -194,14 +183,11 @@ export function PromptDialog({ subjectId, grade, context, pages, onUse, onPaste 
           onChange={e => change({ extraRequirements: e.target.value })}
         />
 
-        <textarea ref={output} className="textarea" aria-label="出题提示词" rows={10} readOnly value={prompt} />
       </div>
       <div className="modal-footer">
-        <span role="status">{feedback}</span>
         <button type="button" className="btn" onClick={() => dialog.current?.close()}>关闭</button>
         <button type="button" className="btn" onClick={() => { dialog.current?.close(); onPaste(); }}>去粘贴导入</button>
-        <button type="button" className="btn btn-primary" disabled={!pages.ready} onClick={()=>{dialog.current?.close();onUse(prompt,options.subjectId,preciseBrief(full))}}>使用这份要求</button>
-        <button type="button" className="btn" disabled={!pages.ready} onClick={copy}>复制提示词</button>
+        <button type="button" className="btn btn-primary" disabled={!pages.ready} onClick={()=>{dialog.current?.close();onUse(prompt,options.subjectId,summary)}}>生成提示词</button>
       </div>
     </dialog>
   </>;

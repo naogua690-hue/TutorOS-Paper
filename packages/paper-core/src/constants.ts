@@ -51,6 +51,10 @@ export const CN_SECTION_NUMERALS = [
 
 const LEADING_CN_NUMERAL_RE = /^[一二三四五六七八九十百]+[、.．]\s*/;
 
+export function gradeFromTitle(title: string) {
+  return title.match(/[一二三四五六七八九1-9]年级|[高初][一二三]/)?.[0];
+}
+
 export function getSubjectLabel(subjectId: string): string {
   const found = SUBJECT_OPTIONS.find((s) => s.value === subjectId);
   return found ? found.label : subjectId;

@@ -385,3 +385,31 @@
 .lessonNote textarea{field-sizing:content;max-height:45vh;min-height:65px}
 .lessonNote label:last-child textarea{min-height:130px}
 .desk .designPage .tools{background:#fff9e6;padding:6px;border-radius:5px;position:sticky;bottom:4px;box-shadow:0 2px 6px #3722131a}
+
+@media screen {
+  .entryPaths {display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0 8px}
+  .entryPaths>div {min-width:0}
+  .entryPaths small {display:block;color:#6a5d42;line-height:1.5;margin-top:5px}
+  .entryPaths>div+div {border-left:1px solid #93753d47}
+  .desk .entryPaths button:not(.btn) {font-size:15px;padding:11px 15px;font-weight:600}
+  .desk .entryPaths button:disabled {opacity:.72}
+  .briefEdit,.fullPrompt {display:block;text-align:left;margin:16px auto 8px}
+  .guide .briefEdit textarea {display:block;margin:6px 0;height:84px;min-height:70px;line-height:1.6}
+  .fullPrompt {border-block:1px solid var(--border);padding:12px 0;color:var(--primary)}
+  .fullPrompt summary {cursor:pointer}
+  .fullPrompt textarea {line-height:1.65}
+  .promptActions,.importLine {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px}
+  .importLine {justify-content:space-between;text-align:left;border-top:1px solid var(--border);padding:8px 0}
+  .desk .importLine button:not(.btn) {white-space:normal;background:#e5efeb;color:#174f40;font-weight:600}
+  .replacePaper {margin-top:20px;padding-top:10px;border-top:1px solid var(--border);text-align:right}
+  .desk .replacePaper button:not(.btn) {color:#854834}
+  .clarify input {margin:10px 0;padding:10px 8px}
+  .clarify input:focus,.guide textarea:focus {outline:2px solid #39877366;border-color:#276451;border-radius:5px}
+  .clarify label {display:block;text-align:left}
+}
+@media screen and (max-width:540px) {
+  .entryPaths {gap:4px;grid-template-columns:1fr 1.15fr}
+  .desk .entryPaths button:not(.btn) {font-size:14px;padding:10px 5px;white-space:normal}
+  .entryPaths small {font-size:12px;padding:0 4px}
+  .desk .promptActions button:not(.btn) {padding:10px 7px}
+}

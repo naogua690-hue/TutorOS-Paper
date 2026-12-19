@@ -43,7 +43,8 @@ import type { SyncRunResult } from "../syncClient";
 import { RuntimeModeContext } from "./AssetImage";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
-import { Start, appendPaper } from "./Start";
+import { Start } from "./Start";
+import { appendPaper } from "../../../packages/paper-core/src/importHints";
 import { RegionSpecDialog } from "./RegionSpecDialog";
 import "./paper.css"
 import { Preview } from "./Preview";
@@ -94,6 +95,11 @@ export function Workspace() {
     setIsPersisted(false)
     setPdfUrl(prev=>{revokePdfUrl(prev);return null})
   }
+  const [pendingPrint,setPendingPrint]=useState<{run:()=>void} | null>(null)
+  function beforePrint(run:()=>void){
+    if(doc.unparsed_blocks.length)setPendingPrint({run})
+    else run()
+  }
   const [exportRequest, setExportRequest] = useState<ExportFormat | null>(null);
   const [compactLayout, setCompactLayout] = useState(false);
   function loadDocument(next: PaperDocument, checks: CheckIssue[] = []) {
@@ -109,6 +115,7 @@ export function Workspace() {
     setClean(next);
     setHighlightedId(null);
     setPendingAction(null);
+    setPendingPrint(null);
     setExportRequest(null);
     setMobilePane("edit");
     setStatusError(null);
@@ -1155,7 +1162,7 @@ export function Workspace() {
       {(statusError || toastMsg) && <button className={`notice badge ${statusError ? "badge-error" : "badge-info"}`}
         onClick={() => { setStatusError(null); setToastMsg(null); }}>{statusError || toastMsg} ×</button>}
 
-      {!editing?<Start variant={screen==="add"?variant:""} initial={screen} current={!isHome} subject={doc.meta.subject_id} profile={doc.meta.print_profile}
+      {!editing?<Start paper={screen==="add"?doc:undefined} variant={screen==="add"?variant:""} initial={screen} current={!isHome} subject={doc.meta.subject_id} profile={doc.meta.print_profile}
         resume={isHome&&recovery?()=>{
           startBlank(recovery.meta.subject_id)
           handleDocChange(updateMeta(recovery,{title:recovery.meta.title+"（恢复副本）"}),[])
@@ -1173,7 +1180,10 @@ export function Workspace() {
           }
           if(mode==="new"){if(isHome)create();else runWithDirtyGuard(create)}
           else {
-            handleDocChange(mode==="append"?appendPaper(doc,incoming):updateMeta(incoming,identity(doc.meta)),mode==="append"?issues:result.checks.issues)
+            if(mode==="append"){
+              const appended=appendPaper(doc,incoming,result.checks.issues)
+              handleDocChange(appended.doc,[...issues,...appended.issues])
+            }else handleDocChange(updateMeta(incoming,identity(doc.meta)),result.checks.issues)
             setDocumentEpoch(v=>v+1);setScreen("edit");setMobilePane("edit")
           }
           showToast("已整理 "+result.summary.question_count+" 道题"+(result.summary.missing_answer_count?"，其中 "+result.summary.missing_answer_count+" 题缺答案":""))
@@ -1181,7 +1191,7 @@ export function Workspace() {
       <div className="mobile-tabs">
         <button type="button" className="btn btn-sm" onClick={()=>setMobilePane(mobilePane==="outline"?"edit":"outline")}>{mobilePane==="outline"?"回到试卷":"大纲"}</button>
         <button type="button" className="btn btn-sm"
-          onClick={() => void handleOfflineMobileDocx()}
+          onClick={() => beforePrint(handleOfflineMobileDocx)}
         >
           离线 Word
         </button>
@@ -1190,14 +1200,14 @@ export function Workspace() {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={handleOfflinePrintPdf}
+              onClick={()=>beforePrint(handleOfflinePrintPdf)}
             >
               打印/PDF
             </button>
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => {
+              onClick={() => beforePrint(()=>{
                 const snapshot = projectDocumentForAudience(doc as any, audience);
                 void import("../mobilePdf")
                   .then(({ exportTypstSourceFile }) =>
@@ -1221,7 +1231,7 @@ export function Workspace() {
                   .catch((err) => {
                     setStatusError(err instanceof Error ? err.message : "导出 .typ 失败");
                   });
-              }}
+              })}
             >
               导出 .typ
             </button>
@@ -1283,7 +1293,7 @@ export function Workspace() {
         <section
           className={`pane pane-right ${mobilePane !== "preview" ? "pane-hidden-mobile" : ""}`}
         >
-          <Preview
+          <Preview compact={compactLayout}
             doc={doc}
             isDirty={isDirty || !isPersisted}
             audience={audience}
@@ -1292,7 +1302,7 @@ export function Workspace() {
             onModeChange={setPreviewMode}
             onProfileChange={handleProfileChange}
             onSaveAndRefreshPdf={() => void handleSave()}
-            onOfflinePrint={runtimeMode === "offline" ? handleOfflinePrintPdf : undefined}
+            onOfflinePrint={runtimeMode === "offline" ? ()=>beforePrint(handleOfflinePrintPdf) : undefined}
             saving={saving}
             pdfUrl={pdfUrl}
             pdfLoading={pdfLoading}
@@ -1302,13 +1312,26 @@ export function Workspace() {
             revision={doc.meta.revision} disabled={saving} exporting={exporting}
             compact={compactLayout}
             onCompactChange={runtimeMode === "offline" ? undefined : setCompactLayout}
-            onExport={fmt => {
+            onExport={fmt => beforePrint(()=>{
               if(runtimeMode==="offline")return fmt==="word"?void handleOfflineMobileDocx():handleOfflinePrintPdf()
               void handleExport(fmt)
-            }} />
+            })} />
         </section>
       </main></>}
 
+      {pendingPrint && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-label="核对未归位原文">
+        <div className="modal-header">以下原文不会打印</div>
+        <div className="modal-body">
+          {doc.unparsed_blocks.map((b,i)=><pre key={i} className="raw-source-pre">{b.raw}</pre>)}
+          当前共 {numbering.questionCount} 题，{numbering.totalScore} 分。请核对卷名与分值。
+        </div>
+        <div className="modal-footer">
+          <button className="btn" onClick={()=>{setPendingPrint(null);pendingPrint.run()}}>
+            {numbering.totalScore ? "跳过这些内容并导出" : "按无分练习导出"}
+          </button>
+          <button className="btn btn-primary" autoFocus onClick={()=>{setPendingPrint(null);jump("unparsed-0")}}>返回修正</button>
+        </div>
+      </div></div>}
       {exportRequest && (
         <div className="modal-backdrop"><div className="modal">
           <div className="modal-header">保存后导出</div>

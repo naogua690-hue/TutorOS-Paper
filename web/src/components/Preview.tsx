@@ -18,6 +18,7 @@ import { MathText } from "./MathText";
 import { AssetImage } from "./AssetImage";
 
 interface PreviewProps {
+  compact: boolean;
   doc: PaperDocument;
   isDirty: boolean;
   audience: Audience;
@@ -78,6 +79,7 @@ export function renderMedia(media: MediaItem[]) {
 }
 
 export function Preview({
+  compact,
   doc,
   isDirty,
   audience,
@@ -390,7 +392,7 @@ export function Preview({
             {pdfLoading && <div className="muted">正在准备打印预览…</div>}
             {pdfError && <div className="issue-item error">{pdfError}</div>}
             {pdfUrl ? (
-              !isDirty && !pdfLoading && !pdfError && <Book key={pdfUrl} doc={doc} audience={audience} url={pdfUrl}/>
+              !isDirty && !pdfLoading && !pdfError && <Book compact={compact} key={pdfUrl} doc={doc} audience={audience} url={pdfUrl}/>
             ) : (
               !pdfLoading &&
               !pdfError && (

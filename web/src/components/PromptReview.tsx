@@ -1,0 +1,51 @@
+import { promptRequirement } from "../../../packages/paper-core/src/prompt"
+import { useRef, useState } from "react"
+import { getSubjectLabel } from "../constants"
+
+export type PromptDraft = { full:string; original:string; subject:string; summary:string }
+
+export function PromptReview({draft,change,paste,back}:{
+  draft: PromptDraft; change:(next:PromptDraft)=>void; paste:()=>void; back:()=>void
+}){
+  const [copied,setCopied]=useState("")
+  const [manual,setManual]=useState(false)
+  const details=useRef<HTMLDetailsElement>(null)
+  const output=useRef<HTMLTextAreaElement>(null)
+  const {full}=draft
+  const requirement=promptRequirement(full)
+  function edit(value:string){
+    change({...draft,full:value})
+    setManual(false)
+    setCopied("")
+  }
+  async function copy(){
+    try{
+      await navigator.clipboard.writeText(full)
+      setCopied(full)
+      setManual(false)
+    }catch{
+      if(details.current)details.current.open=true
+      output.current?.focus()
+      output.current?.select()
+      setManual(true)
+    }
+  }
+  const ready=!!full.trim()
+  return <>
+    <strong>{draft.summary || getSubjectLabel(draft.subject)}</strong>
+    <label className="briefEdit">出题要求
+      <textarea className="source" placeholder="补充想练的内容或题量" value={requirement.value}
+        onChange={e=>edit(requirement.update(e.target.value))}/>
+    </label>
+    <div className="promptActions">
+      <button disabled={!ready} className={copied===full?"":"stamp"} onClick={copy}>{ready&&copied===full?"已复制完整提示词":"复制完整提示词"}</button>
+      <button className={ready&&copied===full?"stamp":""} onClick={paste}>粘贴 AI 回答</button>
+    </div>
+    {manual&&<p role="status">已选中全文，请按 Ctrl+C 或长按复制。</p>}
+    <details ref={details} className="fullPrompt">
+      <summary>完整提示词与格式规则 · 可编辑</summary>
+      <textarea ref={output} aria-label="完整提示词" className="source" value={full} onChange={e=>edit(e.target.value)}/>
+    </details>
+    <button onClick={back}>返回修改</button>
+  </>
+}

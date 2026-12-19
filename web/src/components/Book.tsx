@@ -24,7 +24,7 @@ function Corner({direction,turn}:{direction:number;turn:(n:number)=>void}){
     }}/>
 }
 
-export function Book({doc, audience, url}: {doc:PaperDocument; audience:Audience; url:string}) {
+export function Book({doc, audience, compact, url}: {compact:boolean; doc:PaperDocument; audience:Audience; url:string}) {
   const [page,setPage]=useState(0)
   const [sheets,setSheets]=useState<Leaf[]>([])
   const [mode,setMode]=useState<"single"|"spread"|"pdf">("single")
@@ -41,7 +41,7 @@ export function Book({doc, audience, url}: {doc:PaperDocument; audience:Audience
     async function load(index:number):Promise<Leaf>{
       const res=await fetch("/api/papers/"+encodeURIComponent(id)+"/preview",{
         method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({revision,version_digest,print_profile,audience,page_index:index})
+        body:JSON.stringify({revision,version_digest,print_profile,audience,compact,page_index:index})
       })
       if(!res.ok||!res.headers.has("X-Page-Count"))throw Error()
       const blob=await res.blob()
@@ -60,7 +60,7 @@ export function Book({doc, audience, url}: {doc:PaperDocument; audience:Audience
     }
     show().catch(()=>{if(!controller.signal.aborted)setMode("pdf")})
     return ()=>{controller.abort();urls.forEach(src=>URL.revokeObjectURL(src))}
-  },[page,id,revision,version_digest,print_profile.preset,print_profile.show_binding_line,audience,mode,spread])
+  },[page,id,revision,version_digest,print_profile.preset,print_profile.show_binding_line,audience,compact,mode,spread])
   const count=sheets[0]?.count||1
   const step=spread?2:1
   const turn=(dir:number)=>{

@@ -1,3 +1,4 @@
+import { importHint, removeBlockIssue } from "../../../packages/paper-core/src/importHints";
 import { useEffect, useRef, useState } from "react";
 import * as edit from "../../../packages/paper-core/src/document";
 import { computeNumbering, resolveQuestionScore, resolvePassageBlanks } from "../../../packages/paper-core/src/numbering";
@@ -447,11 +448,11 @@ export function Editor({
           </div>
 
         {doc.unparsed_blocks.map((blk, uIdx) => {
+          const hint = importHint(doc, uIdx);
           const target = destinations.find(t => t.grp.id === targets[uIdx]) ?? destinations[0];
           const last = target?.grp.questions[target.grp.questions.length - 1];
           function commitBlock(next: PaperDocument) {
-            const resolved = issues.filter(issue => issue.code === "unparsed_block")[uIdx];
-            onChange(next, issues.filter(issue => issue !== resolved));
+            onChange(next, removeBlockIssue(issues, uIdx));
             setTargets({});
           }
           function assign(kind: "new" | "stem" | "passage" | "answer") {
@@ -471,6 +472,10 @@ export function Editor({
             className={`unparsed-card ${highlightedId === `unparsed-${uIdx}` ? "highlighted" : ""}`}>
             <div>{blk.reason}</div>
             <pre className="raw-source-pre">{blk.raw}</pre>
+            {hint && <button className="btn btn-sm btn-primary" onClick={() => {
+              if (hint.kind === "title" && doc.meta.title !== "未命名试卷" && !confirm("替换当前卷名？")) return;
+              commitBlock(hint.apply());
+            }}>{hint.label}</button>}
             <div className="field-row">
               <select className="select" aria-label="目标大题与题组" value={target?.grp.id ?? ""}
                 onChange={e => setTargets({ ...targets, [uIdx]: e.target.value })}>
