@@ -444,17 +444,17 @@ async function handlePairCreate(
     endpointHint = env.DEFAULT_ENDPOINT_HINT.trim();
   }
 
-  const activeCountRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS cnt FROM devices WHERE revoked_at IS NULL"
+  const totalCountRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS cnt FROM devices"
   ).first<{ cnt: number }>();
-  const activeCount = Number(activeCountRow?.cnt ?? 0);
+  const totalCount = Number(totalCountRow?.cnt ?? 0);
 
   let ownerDeviceId: string;
   let bootstrapToken: string | undefined;
   const tsMs = nowMs(env);
   const tsIso = new Date(tsMs).toISOString();
 
-  if (activeCount > 0) {
+  if (totalCount > 0) {
     const auth = await authenticateDevice(request, env);
     if (!auth.ok) {
       return errorResponse(request, env, auth.status, auth.code, auth.error);
@@ -954,6 +954,100 @@ function checkServerConflict(
   return { action: "apply" };
 }
 
+function isUniqueConstraintError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /UNIQUE constraint failed|PRIMARY KEY constraint failed|SQLITE_CONSTRAINT/i.test(
+    msg
+  );
+}
+
+async function resolveCasConflictResponse(
+  request: Request,
+  env: SyncWorkerEnv,
+  envelope: SyncEnvelope,
+  acceptedResults: Array<{
+    paper_id: string;
+    revision: number;
+    version_digest: string;
+    op: SyncOp;
+    status: "accepted" | "idempotent";
+    seq: number;
+  }>
+): Promise<
+  | { idempotent: true; seq: number }
+  | { idempotent: false; response: Response }
+> {
+  const latest = await env.DB.prepare(
+    "SELECT paper_id, revision, version_digest, updated_at, device_id, op, document_json, r2_key, last_seq FROM papers_meta WHERE paper_id = ?"
+  )
+    .bind(envelope.paper_id)
+    .first<PaperMetaRow>();
+
+  if (!latest) {
+    return {
+      idempotent: false,
+      response: errorResponse(
+        request,
+        env,
+        409,
+        "SYNC_CONFLICT",
+        "Concurrent modification detected; please retry",
+        {
+          paper_id: envelope.paper_id,
+          status: "conflict_diverged",
+          accepted: acceptedResults.filter((r) => r.status === "accepted").length,
+          results: acceptedResults,
+        }
+      ),
+    };
+  }
+
+  const decision = checkServerConflict(latest, envelope);
+  if (decision.action === "idempotent") {
+    return { idempotent: true, seq: latest.last_seq };
+  }
+
+  const detail: SyncConflictDetail =
+    decision.action === "conflict"
+      ? decision.detail
+      : {
+          paper_id: envelope.paper_id,
+          status: "conflict_diverged",
+          reason: "Concurrent modification detected while applying update",
+          incoming: {
+            revision: envelope.revision,
+            version_digest: envelope.version_digest,
+            ...(envelope.base_revision !== undefined
+              ? { base_revision: envelope.base_revision }
+              : {}),
+            ...(envelope.base_digest !== undefined
+              ? { base_digest: envelope.base_digest }
+              : {}),
+            op: envelope.op,
+          },
+          current: rowToSyncEnvelope(latest),
+        };
+
+  return {
+    idempotent: false,
+    response: errorResponse(
+      request,
+      env,
+      409,
+      "SYNC_CONFLICT",
+      detail.reason,
+      {
+        paper_id: detail.paper_id,
+        status: detail.status,
+        current: detail.current,
+        conflicts: [detail],
+        accepted: acceptedResults.filter((r) => r.status === "accepted").length,
+        results: acceptedResults,
+      }
+    ),
+  };
+}
+
 async function handleSyncPush(
   request: Request,
   env: SyncWorkerEnv
@@ -1090,6 +1184,90 @@ async function handleSyncPush(
         ? JSON.stringify(envelope.document)
         : null;
 
+    // Optimistic lock CAS on papers_meta FIRST; only write sync_log after winning CAS.
+    if (action === "create") {
+      let inserted = false;
+      try {
+        const insertMeta = await env.DB.prepare(
+          "INSERT INTO papers_meta (paper_id, revision, version_digest, updated_at, device_id, op, document_json, r2_key, last_seq) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0)"
+        )
+          .bind(
+            envelope.paper_id,
+            envelope.revision,
+            envelope.version_digest,
+            envelope.updated_at,
+            envelope.device_id,
+            envelope.op,
+            docJson
+          )
+          .run();
+        inserted = Number(insertMeta.meta?.changes ?? 0) === 1;
+      } catch (err) {
+        if (!isUniqueConstraintError(err)) {
+          throw err;
+        }
+        inserted = false;
+      }
+
+      if (!inserted) {
+        const resolved = await resolveCasConflictResponse(
+          request,
+          env,
+          envelope,
+          results
+        );
+        if (resolved.idempotent) {
+          results.push({
+            paper_id: envelope.paper_id,
+            revision: envelope.revision,
+            version_digest: envelope.version_digest,
+            op: envelope.op,
+            status: "idempotent",
+            seq: resolved.seq,
+          });
+          continue;
+        }
+        return resolved.response;
+      }
+    } else if (previous) {
+      const updateMeta = await env.DB.prepare(
+        "UPDATE papers_meta SET revision = ?, version_digest = ?, updated_at = ?, device_id = ?, op = ?, document_json = ?, r2_key = NULL WHERE paper_id = ? AND revision = ? AND version_digest = ?"
+      )
+        .bind(
+          envelope.revision,
+          envelope.version_digest,
+          envelope.updated_at,
+          envelope.device_id,
+          envelope.op,
+          docJson,
+          envelope.paper_id,
+          previous.revision,
+          previous.version_digest
+        )
+        .run();
+
+      if (Number(updateMeta.meta?.changes ?? 0) !== 1) {
+        const resolved = await resolveCasConflictResponse(
+          request,
+          env,
+          envelope,
+          results
+        );
+        if (resolved.idempotent) {
+          results.push({
+            paper_id: envelope.paper_id,
+            revision: envelope.revision,
+            version_digest: envelope.version_digest,
+            op: envelope.op,
+            status: "idempotent",
+            seq: resolved.seq,
+          });
+          continue;
+        }
+        return resolved.response;
+      }
+    }
+
     const logInsert = await env.DB.prepare(
       "INSERT INTO sync_log (paper_id, revision, version_digest, updated_at, device_id, op, base_revision, base_digest, document_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
@@ -1109,39 +1287,11 @@ async function handleSyncPush(
 
     const seq = Number(logInsert.meta?.last_row_id ?? 0);
 
-    if (action === "create") {
-      await env.DB.prepare(
-        "INSERT INTO papers_meta (paper_id, revision, version_digest, updated_at, device_id, op, document_json, r2_key, last_seq) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)"
-      )
-        .bind(
-          envelope.paper_id,
-          envelope.revision,
-          envelope.version_digest,
-          envelope.updated_at,
-          envelope.device_id,
-          envelope.op,
-          docJson,
-          seq
-        )
-        .run();
-    } else if (previous) {
-      await env.DB.prepare(
-        "UPDATE papers_meta SET revision = ?, version_digest = ?, updated_at = ?, device_id = ?, op = ?, document_json = ?, r2_key = NULL, last_seq = ? WHERE paper_id = ? AND revision = ? AND version_digest = ?"
-      )
-        .bind(
-          envelope.revision,
-          envelope.version_digest,
-          envelope.updated_at,
-          envelope.device_id,
-          envelope.op,
-          docJson,
-          seq,
-          envelope.paper_id,
-          previous.revision,
-          previous.version_digest
-        )
-        .run();
-    }
+    await env.DB.prepare(
+      "UPDATE papers_meta SET last_seq = ? WHERE paper_id = ? AND revision = ? AND version_digest = ?"
+    )
+      .bind(seq, envelope.paper_id, envelope.revision, envelope.version_digest)
+      .run();
 
     results.push({
       paper_id: envelope.paper_id,

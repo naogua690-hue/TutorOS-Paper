@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
-import worker, { handleSyncRequest, type SyncWorkerEnv } from "../src/index.ts";
+import worker, {
+  handleSyncRequest,
+  type D1DatabaseLike,
+  type D1PreparedStatementLike,
+  type SyncWorkerEnv,
+} from "../src/index.ts";
 import { createMemorySyncEnv } from "../src/memory-env.ts";
 import { startLocalSyncServer } from "../src/local-server.ts";
 import {
@@ -702,4 +707,237 @@ test("7. Local Node HTTP server wrapper binds to 127.0.0.1 and serves requests",
   } finally {
     await server.close();
   }
+});
+
+function wrapAsyncDelayedD1(
+  inner: D1DatabaseLike,
+  delayMs: number
+): D1DatabaseLike {
+  const sleep = () => new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+  const wrapStmt = (stmt: D1PreparedStatementLike): D1PreparedStatementLike => ({
+    bind(...values: unknown[]) {
+      return wrapStmt(stmt.bind(...values));
+    },
+    async first<T = Record<string, unknown>>() {
+      await sleep();
+      return stmt.first<T>();
+    },
+    async all<T = Record<string, unknown>>() {
+      await sleep();
+      return stmt.all<T>();
+    },
+    async run() {
+      await sleep();
+      return stmt.run();
+    },
+  });
+  return {
+    prepare(query: string) {
+      return wrapStmt(inner.prepare(query));
+    },
+  };
+}
+
+test("8. [P1-1] Concurrent async D1 pushes resolve atomically with 200 + 409 SYNC_CONFLICT and zero log split", async () => {
+  const handle = createMemorySyncEnv();
+  const asyncEnv: SyncWorkerEnv = {
+    ...handle.env,
+    DB: wrapAsyncDelayedD1(handle.db, 5),
+  };
+
+  const boot = await callJson(asyncEnv, "POST", "/v1/pair/create", {
+    body: { device_id: "dev_a" },
+  });
+  const tokenA = boot.body.device_token as string;
+  const claim = await callJson(asyncEnv, "POST", "/v1/pair/claim", {
+    body: { pairing_code: boot.body.pairing_code, device_id: "dev_b" },
+  });
+  const tokenB = claim.body.device_token as string;
+
+  // 8a. Concurrent create (rev 1, divergent digests) -> strictly one 200, one 409
+  const cDocA = makeSamplePaper("paper_race_create", "并发建卷", "A 创建");
+  const cDocB = makeSamplePaper("paper_race_create", "并发建卷", "B 创建");
+  const [cResA, cResB] = await Promise.all([
+    callJson(asyncEnv, "POST", "/v1/sync/push", {
+      token: tokenA,
+      body: createSyncEnvelope({
+        paper_id: "paper_race_create",
+        revision: 1,
+        version_digest: computeSyncDigest(JSON.stringify(cDocA)),
+        device_id: "dev_a",
+        op: "upsert",
+        document: cDocA,
+      }),
+    }),
+    callJson(asyncEnv, "POST", "/v1/sync/push", {
+      token: tokenB,
+      body: createSyncEnvelope({
+        paper_id: "paper_race_create",
+        revision: 1,
+        version_digest: computeSyncDigest(JSON.stringify(cDocB)),
+        device_id: "dev_b",
+        op: "upsert",
+        document: cDocB,
+      }),
+    }),
+  ]);
+  const createStatuses = [cResA.status, cResB.status].sort((a, b) => a - b);
+  assert.deepEqual(createStatuses, [200, 409]);
+  const createConflict = cResA.status === 409 ? cResA : cResB;
+  const createWinner = cResA.status === 200 ? cResA : cResB;
+  assert.equal(createConflict.body.code, "SYNC_CONFLICT");
+  assert.equal(createConflict.body.current.revision, 1);
+
+  const createMeta = handle.db.papersMeta.get("paper_race_create")!;
+  const createLogs = handle.db.syncLog.filter((l) => l.paper_id === "paper_race_create");
+  assert.equal(createLogs.length, 1);
+  assert.equal(createLogs[0].version_digest, createMeta.version_digest);
+  assert.equal(createMeta.last_seq, createLogs[0].seq);
+  assert.equal(createConflict.body.current.version_digest, createMeta.version_digest);
+  assert.equal(createWinner.body.results[0].seq, createLogs[0].seq);
+
+  // 8b. Concurrent update (rev 2 from rev 1, divergent digests) -> strictly one 200, one 409
+  const baseDoc = makeSamplePaper("paper_race", "并发更新卷", "初始 v1");
+  const baseDigest = computeSyncDigest(JSON.stringify(baseDoc));
+  const seed = await callJson(asyncEnv, "POST", "/v1/sync/push", {
+    token: tokenA,
+    body: createSyncEnvelope({
+      paper_id: "paper_race",
+      revision: 1,
+      version_digest: baseDigest,
+      device_id: "dev_a",
+      op: "upsert",
+      document: baseDoc,
+    }),
+  });
+  assert.equal(seed.status, 200);
+
+  const uDocA = makeSamplePaper("paper_race", "并发更新卷", "设备 A 写入 v2");
+  const uDocB = makeSamplePaper("paper_race", "并发更新卷", "设备 B 写入 v2");
+  const uDigA = computeSyncDigest(JSON.stringify(uDocA));
+  const uDigB = computeSyncDigest(JSON.stringify(uDocB));
+
+  const [uResA, uResB] = await Promise.all([
+    callJson(asyncEnv, "POST", "/v1/sync/push", {
+      token: tokenA,
+      body: createSyncEnvelope({
+        paper_id: "paper_race",
+        revision: 2,
+        version_digest: uDigA,
+        base_revision: 1,
+        base_digest: baseDigest,
+        device_id: "dev_a",
+        op: "upsert",
+        document: uDocA,
+      }),
+    }),
+    callJson(asyncEnv, "POST", "/v1/sync/push", {
+      token: tokenB,
+      body: createSyncEnvelope({
+        paper_id: "paper_race",
+        revision: 2,
+        version_digest: uDigB,
+        base_revision: 1,
+        base_digest: baseDigest,
+        device_id: "dev_b",
+        op: "upsert",
+        document: uDocB,
+      }),
+    }),
+  ]);
+
+  const updateStatuses = [uResA.status, uResB.status].sort((a, b) => a - b);
+  assert.deepEqual(updateStatuses, [200, 409]);
+
+  const updateConflict = uResA.status === 409 ? uResA : uResB;
+  const updateWinner = uResA.status === 200 ? uResA : uResB;
+  assert.equal(updateConflict.body.code, "SYNC_CONFLICT");
+  assert.equal(updateConflict.body.current.revision, 2);
+
+  const updateMeta = handle.db.papersMeta.get("paper_race")!;
+  const updateLogs = handle.db.syncLog.filter((l) => l.paper_id === "paper_race");
+  assert.equal(updateLogs.length, 2);
+  const winningLog = updateLogs[1];
+  assert.equal(winningLog.revision, 2);
+  assert.equal(winningLog.version_digest, updateMeta.version_digest);
+  assert.equal(updateMeta.last_seq, winningLog.seq);
+  assert.equal(updateConflict.body.current.version_digest, updateMeta.version_digest);
+  assert.equal(updateWinner.body.results[0].seq, winningLog.seq);
+});
+
+test("9. [P1-2] After all devices are revoked, unauthenticated POST /v1/pair/create returns 401", async () => {
+  const { env, db } = createMemorySyncEnv();
+
+  // Initial empty DB allows bootstrap
+  const boot = await callJson(env, "POST", "/v1/pair/create", {
+    body: { device_id: "dev_only" },
+  });
+  assert.equal(boot.status, 200);
+  const tokenOnly = boot.body.device_token as string;
+
+  // Store a private paper before revoking
+  const doc = makeSamplePaper("paper_secret", "私密试卷", "不应被重新引导读取");
+  assert.equal(
+    (
+      await callJson(env, "POST", "/v1/sync/push", {
+        token: tokenOnly,
+        body: createSyncEnvelope({
+          paper_id: "paper_secret",
+          revision: 1,
+          version_digest: computeSyncDigest(JSON.stringify(doc)),
+          device_id: "dev_only",
+          op: "upsert",
+          document: doc,
+        }),
+      })
+    ).status,
+    200
+  );
+
+  // Pair a second device, then revoke BOTH
+  const claim = await callJson(env, "POST", "/v1/pair/claim", {
+    body: { pairing_code: boot.body.pairing_code, device_id: "dev_second" },
+  });
+  assert.equal(claim.status, 200);
+  const tokenSecond = claim.body.device_token as string;
+
+  assert.equal(
+    (
+      await callJson(env, "POST", "/v1/devices/dev_only/revoke", {
+        token: tokenSecond,
+      })
+    ).status,
+    200
+  );
+  assert.equal(
+    (
+      await callJson(env, "POST", "/v1/devices/dev_second/revoke", {
+        token: tokenSecond,
+      })
+    ).status,
+    200
+  );
+
+  // Zero active devices, but historical devices exist -> unauth pair/create MUST return 401
+  assert.equal(
+    Array.from(db.devices.values()).filter((d) => d.revoked_at === null).length,
+    0
+  );
+  assert.equal(db.devices.size, 2);
+
+  const rebootstrap = await callJson(env, "POST", "/v1/pair/create", {
+    body: { device_id: "dev_attacker" },
+  });
+  assert.equal(rebootstrap.status, 401);
+  assert.equal(rebootstrap.body.device_token, undefined);
+  assert.equal(db.devices.has("dev_attacker"), false);
+  assert.equal(db.devices.size, 2);
+
+  // Revoked token also cannot recreate pairing code
+  const revokedCreate = await callJson(env, "POST", "/v1/pair/create", {
+    token: tokenSecond,
+    body: {},
+  });
+  assert.equal(revokedCreate.status, 401);
+  assert.equal(revokedCreate.body.code, "DEVICE_REVOKED");
 });

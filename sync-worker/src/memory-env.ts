@@ -134,6 +134,14 @@ export class MemoryD1Database implements D1DatabaseLike {
     const norm = normalizeSql(query);
 
     // devices
+    if (norm === "select count(*) as cnt from devices") {
+      return {
+        success: true,
+        results: [{ cnt: this.devices.size }],
+        meta: { changes: 0 },
+      };
+    }
+
     if (norm === "select count(*) as cnt from devices where revoked_at is null") {
       let cnt = 0;
       for (const dev of this.devices.values()) {
@@ -289,7 +297,7 @@ export class MemoryD1Database implements D1DatabaseLike {
 
     if (
       norm ===
-      "insert into papers_meta (paper_id, revision, version_digest, updated_at, device_id, op, document_json, r2_key, last_seq) values (?, ?, ?, ?, ?, ?, ?, null, ?)"
+      "insert into papers_meta (paper_id, revision, version_digest, updated_at, device_id, op, document_json, r2_key, last_seq) values (?, ?, ?, ?, ?, ?, ?, null, 0)"
     ) {
       const paperId = String(params[0]);
       if (this.papersMeta.has(paperId)) {
@@ -304,18 +312,18 @@ export class MemoryD1Database implements D1DatabaseLike {
         op: params[5] as "upsert" | "delete",
         document_json: params[6] === null ? null : String(params[6]),
         r2_key: null,
-        last_seq: Number(params[7]),
+        last_seq: 0,
       });
       return { success: true, results: [], meta: { changes: 1 } };
     }
 
     if (
       norm ===
-      "update papers_meta set revision = ?, version_digest = ?, updated_at = ?, device_id = ?, op = ?, document_json = ?, r2_key = null, last_seq = ? where paper_id = ? and revision = ? and version_digest = ?"
+      "update papers_meta set revision = ?, version_digest = ?, updated_at = ?, device_id = ?, op = ?, document_json = ?, r2_key = null where paper_id = ? and revision = ? and version_digest = ?"
     ) {
-      const paperId = String(params[7]);
-      const expectedRev = Number(params[8]);
-      const expectedDigest = String(params[9]);
+      const paperId = String(params[6]);
+      const expectedRev = Number(params[7]);
+      const expectedDigest = String(params[8]);
       const row = this.papersMeta.get(paperId);
       if (!row || row.revision !== expectedRev || row.version_digest !== expectedDigest) {
         return { success: true, results: [], meta: { changes: 0 } };
@@ -327,7 +335,21 @@ export class MemoryD1Database implements D1DatabaseLike {
       row.op = params[4] as "upsert" | "delete";
       row.document_json = params[5] === null ? null : String(params[5]);
       row.r2_key = null;
-      row.last_seq = Number(params[6]);
+      return { success: true, results: [], meta: { changes: 1 } };
+    }
+
+    if (
+      norm ===
+      "update papers_meta set last_seq = ? where paper_id = ? and revision = ? and version_digest = ?"
+    ) {
+      const paperId = String(params[1]);
+      const expectedRev = Number(params[2]);
+      const expectedDigest = String(params[3]);
+      const row = this.papersMeta.get(paperId);
+      if (!row || row.revision !== expectedRev || row.version_digest !== expectedDigest) {
+        return { success: true, results: [], meta: { changes: 0 } };
+      }
+      row.last_seq = Number(params[0]);
       return { success: true, results: [], meta: { changes: 1 } };
     }
 
