@@ -50,6 +50,7 @@ interface EditorProps {
   onAddSection: () => void;
   numbering: ReturnType<typeof computeNumbering>;
   onChange: (next: PaperDocument, checks?: CheckIssue[]) => void;
+  onVariant?:(source:string)=>void;
   showKeys?:boolean;
   offlineMode?: boolean;
 }
@@ -192,7 +193,7 @@ export function Editor({
   numbering,
   onAddSection,
   onChange,
-  showKeys,
+  onVariant,showKeys,
   offlineMode = false,
 }: EditorProps) {
   const [showSources, setShowSources] = useState(false);
@@ -764,6 +765,11 @@ export function Editor({
                           <span className="q-num-pill">第 {displayNum} 题</span>
                           <div className="topbar-group">
                           <button className="btn btn-sm btn-subtle" onClick={() => setActive(null)}>收起</button>
+                          {onVariant&&<button className="btn btn-sm" onClick={()=>onVariant([
+                            grp.passage_body,grp.word_bank?.join(" "),q.stem,
+                            ...q.options.map(o=>o.key+". "+o.text),
+                            ...q.subparts.map(part=>part.stem)
+                          ].filter(Boolean).join("\n"))}>出类似题</button>}
                           <span className="muted">分值</span>
                             <input
                               className="input"

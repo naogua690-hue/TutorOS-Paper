@@ -713,3 +713,11 @@ test("buildTypstPackage outputs self-contained .typ.zip with images and plain .t
   assert.equal(missingOnlyPkg.assetCount, 0);
   assert.equal(missingOnlyPkg.missingAssetIds.length, 4);
 });
+
+test("No subject silently supplies a task, reading length, difficulty or question count",()=>{
+  for(const subjectId of ["math","english","chinese","physics","chemistry","zj_science","zj_social","general"]){
+    const prompt=buildAiQuestionPrompt({subjectId,topic:"巩固本单元"})
+    assert.match(prompt,/巩固本单元/)
+    assert.doesNotMatch(prompt,/180|260|中等|A\. |干扰项|共输出 5|分点表述/)
+  }
+})

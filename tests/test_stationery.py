@@ -38,3 +38,23 @@ def test_direct_generation_requires_same_origin(tmp_path, monkeypatch):
     response = c.post(path, headers=headers, json={"prompt": "test"})
     assert response.status_code == 502 and "private" not in response.text
     assert fake.chat.call_count == 2
+
+def test_structured_math_and_dialogue():
+    import json
+    from backend.structured import unpack
+    fields = {"title": "测试",
+              "sections": [{"name": "综合", "type": "fill", "points": 2, "questions": [
+                  {"stem": "— When did you see her?\n— I ____ her yesterday.", "answer": "saw", "explanation": "过去"},
+                  {"stem": "$2+2=$ ____", "answer": 4, "explanation": "加法"}]}]}
+    draft = parse_paste_text(unpack(json.dumps(fields))["text"])["draft"]
+    assert not draft["unparsed_blocks"]
+    assert len(draft["sections"][0]["groups"]) == 2
+    first = draft["sections"][0]["groups"][0]["questions"][0]
+    assert "yesterday" in first["stem"] and not first["options"]
+    assert unpack('{"clarify":"范围？"}') == {"clarify":"范围？"}
+    assert unpack("incomplete")["text"] == "incomplete"
+
+
+def test_ocr_requires_same_origin(tmp_path):
+    c = TestClient(create_app(tmp_path))
+    assert c.post("/api/ocr",content=b"test").status_code == 403

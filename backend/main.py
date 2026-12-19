@@ -1,4 +1,4 @@
-"""TutorOS Paper P1 standalone FastAPI server (127.0.0.1 only, offline, zero legacy DB/repo deps)."""
+"""Paper loopback server. Optional AI bridge and on-device screenshot recognition."""
 from __future__ import annotations
 
 import hashlib
@@ -107,6 +107,19 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
     @app.get("/api/ai/status")
     def api_ai_status():
         return paper_ai.status()
+
+    @app.post("/api/ocr")
+    async def api_read_page(request: Request):
+        from backend.page_text import read_image
+        if (request.headers.get("x-paper-action") != "read" or
+                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+            raise HTTPException(403, "请从本机出题页面操作。")
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 8 * 1024 * 1024:
+                raise HTTPException(413, "单张截图不能超过 8 MB。")
+            raw.extend(chunk)
+        return {"text": await run_in_threadpool(read_image, bytes(raw))}
 
     @app.post("/api/ai/generate")
     async def api_ai_generate(request: Request):

@@ -80,6 +80,7 @@ export function Workspace() {
     window.addEventListener("pagehide",stash)
     return ()=>window.removeEventListener("pagehide",stash)
   },[snapshot,isDirty])
+  const [variant,setVariant]=useState("")
   const [working,setWorking]=useState(false)
   const [showKeys,setShowKeys]=useState(false)
   const [files,setFiles]=useState(false)
@@ -892,7 +893,7 @@ export function Workspace() {
           setHistory(createHistory({doc:empty,issues:[]}))
           setClean(empty);setIsPersisted(false)
           setPdfUrl(prev=>{revokePdfUrl(prev);return null})
-        })}>‹ 首页</button>:<span className="wordmark"><i>P</i> TutorOS Paper</span>}
+        })}>‹ 首页</button>:<span className="wordmark"><img width="35" height="35" src="/paper-96.png" alt="" /> TutorOS Paper</span>}
         <div className="fileAnchor" ref={menuContainerRef}>
           <button disabled={working} onClick={()=>{setFiles(!files);setShowDraftMenu(false);setShowRevisionMenu(false)}}>文件 ▾</button>
           <button disabled={working} onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>我的试卷</button>
@@ -1148,7 +1149,7 @@ export function Workspace() {
       {(statusError || toastMsg) && <button className={`notice badge ${statusError ? "badge-error" : "badge-info"}`}
         onClick={() => { setStatusError(null); setToastMsg(null); }}>{statusError || toastMsg} ×</button>}
 
-      {!editing?<Start initial={screen} current={!isHome} subject={doc.meta.subject_id} profile={doc.meta.print_profile}
+      {!editing?<Start variant={screen==="add"?variant:""} initial={screen} current={!isHome} subject={doc.meta.subject_id} profile={doc.meta.print_profile}
         resume={isHome&&recovery?()=>{
           startBlank(recovery.meta.subject_id)
           handleDocChange(updateMeta(recovery,{title:recovery.meta.title+"（恢复副本）"}),[])
@@ -1253,13 +1254,13 @@ export function Workspace() {
           className={`pane pane-left ${mobilePane !== "edit" ? "pane-hidden-mobile" : ""}`}
         >
           <div className="editTools">
-            <button onClick={()=>setScreen("add")}>＋ AI 补题</button>
+            <button onClick={()=>{setVariant("");setScreen("add")}}>＋ AI 补题</button>
             <button onClick={()=>setScreen("paste")}>粘贴试题</button>
             <button onClick={appendSection}>添加大题</button>
             <button aria-pressed={showKeys} onClick={()=>setShowKeys(!showKeys)}>{showKeys?"隐藏答案":"显示答案"}</button>
           </div>
           <div className="pane-scroll document-scroll"><div className="document-flow">
-            <Editor key={documentEpoch} showKeys={showKeys}
+            <Editor key={documentEpoch} showKeys={showKeys} onVariant={source=>{setVariant(source);setScreen("add")}}
               doc={doc}
               issues={issues}
               highlightedId={highlightedId}
