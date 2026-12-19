@@ -452,7 +452,7 @@ export function Editor({
           const target = destinations.find(t => t.grp.id === targets[uIdx]) ?? destinations[0];
           const last = target?.grp.questions[target.grp.questions.length - 1];
           function commitBlock(next: PaperDocument) {
-            onChange(next, removeBlockIssue(issues, uIdx));
+            onChange(next, removeBlockIssue(issues, uIdx, doc, next));
             setTargets({});
           }
           function assign(kind: "new" | "stem" | "passage" | "answer") {

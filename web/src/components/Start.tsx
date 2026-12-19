@@ -212,7 +212,7 @@ export function Start(p:Props){
     const hint=importHint(pending.draft,index)
     if(!hint)return
     const draft=hint.apply()
-    const issues=removeBlockIssue(pending.checks.issues,index)
+    const issues=removeBlockIssue(pending.checks.issues,index,pending.draft,draft)
     setPending({...pending,draft,summary:{...pending.summary,unparsed_count:draft.unparsed_blocks.length},
       checks:{...pending.checks,issues,warning_count:issues.filter(i=>i.level==="warning").length}})
   }

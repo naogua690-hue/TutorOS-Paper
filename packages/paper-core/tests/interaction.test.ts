@@ -1,4 +1,5 @@
 import test from "node:test";
+import type { CheckIssue } from "../src/types.ts";
 import assert from "node:assert/strict";
 import { parsePasteTextOffline } from "../src/parser.ts";
 import { importHint, appendPaper, removeBlockIssue } from "../src/importHints.ts";
@@ -72,7 +73,7 @@ test("interaction: appended issues point to new entities and continuous numberin
   assert.equal(result.issues[0].question_no,3);
   assert.equal(result.issues[0].message,"第 3 题缺答案");
   assert.notEqual(group.id,added.id);
-  assert.deepEqual(removeBlockIssue([{...result.issues[0],code:"unparsed_block"},...result.issues],0),result.issues);
+  assert.deepEqual(removeBlockIssue([{...result.issues[0],code:"unparsed_block"},...result.issues],0,incoming,incoming),result.issues);
 });
 
 test("interaction: explicit metadata wins over grade in an example paper title", () => {
@@ -90,4 +91,21 @@ test("interaction: compact editor preserves notes, multiline requirements and re
   assert.equal(promptRequirement(renamed).update("新主题"), renamed.replace("过去时","新主题"));
   const blank = externalPrompt(teachingBrief("", ["七年级"]));
   assert.equal(promptRequirement(promptRequirement(blank).update("补充")).value,"补充");
+});
+
+test("interaction: adopting marks clears only resolved missing-score warnings before save", () => {
+  const doc = parse();
+  const [a,b] = doc.sections[0].groups.map(g => g.questions[0].id);
+  const missing: CheckIssue = { level:"warning", code:"score_check", entity_id:a, field:"points_value",
+    message:"第 1 题：该题缺少分值（题分、大题每题分及分问分均未设置），请核对。" };
+  const block = {...missing, code:"unparsed_block", entity_id:"unparsed_0"};
+  const unrelated = [{...missing, entity_id:"other"}, {...missing, message:"题分与分问分值之和冲突，请核对。"}];
+  const scores = [missing, {...missing, entity_id:b}, {...missing, code:"missing_score", entity_id:doc.sections[0].id}];
+  const issues = [block, {...block, entity_id:"unparsed_1"}, ...scores, ...unrelated];
+  const titled = importHint(doc,0)!.apply();
+  const remaining = removeBlockIssue(issues,0,doc,titled);
+  assert.deepEqual(remaining,[block,...scores,...unrelated]);
+  const marked = importHint(titled,0)!.apply();
+  assert.deepEqual(removeBlockIssue(remaining,0,titled,marked),unrelated);
+  assert.equal(appendPaper(doc,titled,remaining).issues[0].entity_id,"unparsed_2");
 });

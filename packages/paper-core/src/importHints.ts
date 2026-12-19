@@ -1,5 +1,5 @@
 import { generateEntityId } from "./document.ts";
-import { computeNumbering } from "./numbering.ts";
+import { computeNumbering, resolveQuestionScore } from "./numbering.ts";
 import type { PaperDocument, CheckIssue } from "./types.ts";
 import { SUBJECT_OPTIONS, gradeFromTitle, stripLeadingSectionNumeral } from "./constants.ts";
 import { defaultQtype, normalizeSectionType } from "./parser.ts";
@@ -49,9 +49,28 @@ export function importHint(doc: PaperDocument, index: number) {
   }};
 }
 
-export function removeBlockIssue(issues: CheckIssue[], index: number) {
+export function removeBlockIssue(issues: CheckIssue[], index: number, before: PaperDocument, after: PaperDocument) {
   const resolved = issues.filter(issue => issue.code === "unparsed_block")[index];
-  return issues.filter(issue => issue !== resolved);
+  const scored = new Set<string>();
+  for (const [i, section] of after.sections.entries()) {
+    if (!section.score_each || section.score_each === before.sections[i]?.score_each) continue;
+    scored.add(section.id);
+    for (const group of section.groups) for (const q of group.questions) {
+      if (resolveQuestionScore(q, section) > 0) scored.add(q.id);
+    }
+  }
+  let blockIndex = 0;
+  return issues.filter(issue => {
+    if (issue === resolved) return false;
+    // The backend shares score_check between missing marks and conflicting subpart totals.
+    const missing = issue.code === "missing_score" ||
+      (issue.code === "score_check" && issue.message.includes("缺少分值"));
+    return !(missing && issue.level === "warning" && scored.has(issue.entity_id));
+  }).map(issue => {
+    if (issue.code !== "unparsed_block") return issue;
+    const id = "unparsed_" + blockIndex++;
+    return /^unparsed_\d+$/.test(issue.entity_id) ? { ...issue, entity_id: id } : issue;
+  });
 }
 
 export function appendPaper(base:PaperDocument, incoming:PaperDocument, checks:CheckIssue[]){
@@ -74,7 +93,8 @@ export function appendPaper(base:PaperDocument, incoming:PaperDocument, checks:C
       }
     }
   }
-  for(const b of part.unparsed_blocks){
+  for(const [i,b] of part.unparsed_blocks.entries()){
+    ids.set("unparsed_"+i,"unparsed_"+(base.unparsed_blocks.length+i))
     b.span.source_id=ids.get(b.span.source_id)??b.span.source_id
     if(b.after_id)b.after_id=ids.get(b.after_id)??null
   }

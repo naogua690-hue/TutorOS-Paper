@@ -102,6 +102,8 @@ export function Workspace() {
   }
   const [exportRequest, setExportRequest] = useState<ExportFormat | null>(null);
   const [compactLayout, setCompactLayout] = useState(false);
+  // Keep the previous Book on its own layout until the replacement PDF is ready.
+  const [pdfCompact, setPdfCompact] = useState(false);
   function loadDocument(next: PaperDocument, checks: CheckIssue[] = []) {
     setScreen("edit")
     setShowKeys(false)
@@ -251,6 +253,7 @@ export function Workspace() {
         );
         if (seq !== previewSeqRef.current) return;
         const nextUrl = URL.createObjectURL(blob);
+        setPdfCompact(targetCompact);
         setPdfUrl((prev) => {
           revokePdfUrl(prev);
           return nextUrl;
@@ -1293,7 +1296,7 @@ export function Workspace() {
         <section
           className={`pane pane-right ${mobilePane !== "preview" ? "pane-hidden-mobile" : ""}`}
         >
-          <Preview compact={compactLayout}
+          <Preview compact={pdfCompact}
             doc={doc}
             isDirty={isDirty || !isPersisted}
             audience={audience}
