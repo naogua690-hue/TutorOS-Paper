@@ -1190,8 +1190,12 @@ textarea {
   .mobile-tabs button { flex: 1 1 auto; min-width: 60px; font-weight: 600; }
   .notice.badge {
     position: static;
+    left: auto;
+    transform: none;
     margin: 6px 10px 0;
+    width: calc(100% - 20px);
     max-width: calc(100vw - 20px);
+    box-sizing: border-box;
     white-space: normal;
     text-align: left;
   }
