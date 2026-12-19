@@ -46,7 +46,7 @@ def repeated_boundary(stem, answer):
     return False
 
 
-def unpack(raw):
+def unpack(raw, limits=None):
     try:
         data = json.loads(raw.strip().removeprefix("```json").removesuffix("```"))
         if data.get("clarify"):
@@ -99,8 +99,11 @@ def unpack(raw):
             result = {"text": "\n".join(lines)}
             for key, actual, unit in (("count", number, "题"), ("points", score, "分")):
                 requested = target.get(key)
+                confirmed = limits.get(key) if isinstance(limits,dict) else None
+                if type(confirmed) is int and confirmed > 0:
+                    requested = confirmed
                 if isinstance(requested, (int, float)) and requested > 0 and abs(requested-actual)>0.001:
-                    warnings.append(f"AI 理解的要求是 {requested:g} {unit}，实际为 {actual:g} {unit}。")
+                    warnings.append(f"目标为 {requested:g} {unit}，实际为 {actual:g} {unit}。")
             minutes = target.get("minutes")
             if type(minutes) is int and 0 < minutes <= 600:
                 result["minutes"] = minutes

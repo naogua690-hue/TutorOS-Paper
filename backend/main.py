@@ -102,7 +102,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "service": "tutoros-paper", "phase": "p1", "paper_api": 3}
+        return {"ok": True, "service": "tutoros-paper", "phase": "p1", "paper_api": 4}
 
     @app.get("/api/ai/status")
     def api_ai_status():
@@ -135,7 +135,22 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
                 request.headers.get("origin") != str(request.base_url).rstrip("/")):
             raise HTTPException(403, "请从本机出题页面操作。")
         body = await read_strict_json_body(request)
-        return await run_in_threadpool(paper_ai.generate, body.get("prompt"))
+        return await run_in_threadpool(paper_ai.generate, body.get("prompt"), limits=body.get("limits"))
+
+    @app.post("/api/design/{task}")
+    async def api_design(task: str, request: Request):
+        from backend.design import package
+        if task not in {"plan","author","package"}:
+            raise HTTPException(404)
+        if (request.headers.get("x-paper-action") != task or
+                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+            raise HTTPException(403, "请从本机 Paper 页面操作。")
+        data = await read_strict_json_body(request)
+        if not isinstance(data, dict):
+            raise HTTPException(422,"请检查输入")
+        if task == "package":
+            return Response(await run_in_threadpool(package, data), media_type="application/zip")
+        return await run_in_threadpool(paper_ai.generate, data.get("prompt"), task, data.get("mode"))
 
     @app.post("/api/parse")
     async def api_parse(request: Request):

@@ -9,3 +9,4 @@ typst>=0.11.0
 tex2typst>=0.3.0
 pypdf>=4.0.0
 pypdfium2>=4.30
+PyYAML>=6.0

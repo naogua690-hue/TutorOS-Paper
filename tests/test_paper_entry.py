@@ -13,7 +13,7 @@ def test_setup_requires_local_confirmation(tmp_path, monkeypatch):
     assert c.post(url).status_code == 403
     headers = {"Origin": "http://testserver", "X-Paper-Action": "setup"}
     assert c.post(url, headers=headers).json() == {"saved": False}
-    assert c.get("/api/health").json()["paper_api"] == 3
+    assert c.get("/api/health").json()["paper_api"] == 4
 
 
 def test_warn_without_changing_teacher_draft():

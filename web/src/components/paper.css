@@ -290,3 +290,29 @@
 .modeHint{margin:10px auto 0}
 .stationery .connection+.sceneRow{margin-top:12px}
 @media(min-width:701px){.stationery .desk{padding-top:clamp(12px,3vh,35px)}.stationery .intro{margin-bottom:12px}}
+
+.designHint{font-size:13px;text-align:center;margin:18px 0 0;color:#64563d}
+.desk .tools button.planAction{color:#174e3f;font-weight:600;border-bottom:2px solid #c59a51}
+.designPage{max-width:700px;margin:auto}
+.lessonNote,.methodDesk{background:#fff9e6;color:#233e35;border:1px solid #e1d3ac;box-shadow:0 10px 28px #483c2421,0 3px #f7e8bd;border-radius:4px 15px 10px 4px;padding:clamp(14px,3vw,30px);text-align:left;overflow-wrap:anywhere}
+.lessonNote{border-left:8px solid #235342}
+.lessonNote small{color:#796139}
+.lessonNote label,.methodDesk label{display:block;margin-top:14px;font-weight:600}
+.lessonNote textarea,.methodDesk textarea,.lessonNote input,.methodDesk input:not([type=checkbox]){display:block;width:100%;margin:6px 0 0;resize:vertical;padding:8px 10px;line-height:1.7;font-family:inherit;font-size:16px;font-weight:400;color:#263e36;border:1px solid #ded4b7;background:#fffdf5;border-radius:5px}
+.lessonAsk,.methodRow{background:#f5e7bc;padding:12px;margin:8px 0;border-radius:6px}
+.desk .lessonAsk button:not(.btn){white-space:normal;text-align:left;text-decoration:underline;text-underline-offset:4px}
+.lessonAsk button[aria-pressed=true]{font-weight:bold}
+.designPage>.tools{margin-top:18px}
+.methodDesk{width:min(650px,94vw);max-height:88dvh;margin:auto;overflow:auto}
+.methodDesk::backdrop{background:#22281770}
+.methodDesk header{display:flex;align-items:center;justify-content:space-between;font-size:20px}
+.methodDesk p{font-size:14px;line-height:1.6;color:#68593f}
+.methodDesk fieldset{min-width:0;text-align:left}
+.methodDesk input[type=checkbox]{width:auto}
+@media(max-width:620px){.designPage>.tools .stamp{width:100%}.desk .tools button:not(.btn){padding:9px}.lessonNote textarea{min-height:100px}}
+
+.designLimits{display:flex;gap:12px}
+.designLimits label{flex:1;min-width:0}
+.lessonNote textarea{field-sizing:content;max-height:45vh;min-height:65px}
+.lessonNote label:last-child textarea{min-height:130px}
+.desk .designPage .tools{background:#fff9e6;padding:6px;border-radius:5px;position:sticky;bottom:4px;box-shadow:0 2px 6px #3722131a}

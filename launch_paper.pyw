@@ -79,7 +79,7 @@ def _is_healthy(timeout: float = 0.8) -> bool:
             status = json.load(resp)
             if status.get("service") != "tutoros-paper":
                 raise RuntimeError("本机 18799 端口被其他服务占用。")
-            if status.get("paper_api") != 3:
+            if status.get("paper_api") != 4:
                 raise RuntimeError("检测到旧版 Paper 服务。请先保存试卷，重启电脑后再打开 Paper。")
             return resp.status == 200 and status.get("ok") is True
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
