@@ -1,4 +1,4 @@
-import type { PaperDocument } from "../../packages/paper-core/src/types";
+import type { PaperDocument } from "../../packages/paper-core/src/types.ts";
 import {
   ackOutboxItem,
   computeSyncDigest,
@@ -6,8 +6,10 @@ import {
   enqueueOutboxChange,
   generateDeviceId,
   isValidSyncId,
+  markOutboxAttemptFailed,
+  type MarkOutboxFailedOptions,
   type OutboxItem,
-} from "../../packages/paper-core/src/sync";
+} from "../../packages/paper-core/src/sync.ts";
 
 const DB_NAME = "tutoros-paper-local-v1";
 const DB_VERSION = 2;
@@ -16,6 +18,20 @@ const ASSETS_STORE = "assets";
 const OUTBOX_STORE = "sync_outbox";
 const SYNC_META_STORE = "sync_meta";
 const DEVICE_ID_KEY = "device_id";
+const SYNC_CONFIG_KEY = "sync_config";
+const UPLOADED_ASSETS_KEY_PREFIX = "uploaded_assets:";
+
+export interface LocalSyncConfig {
+  serverUrl: string;
+  deviceToken: string;
+  deviceId: string;
+  deviceName: string;
+  cursor: string;
+  lastSyncAt: string | null;
+  autoSyncEnabled: boolean;
+  revoked?: boolean;
+  lastError?: string | null;
+}
 
 interface SyncMetaRecord {
   key: string;
@@ -134,6 +150,184 @@ export async function ackLocalOutboxItem(
       delReq.onerror = () => reject(delReq.error ?? new Error("确认本地同步队列项失败"));
     };
     getReq.onerror = () => reject(getReq.error ?? new Error("读取本地同步队列项失败"));
+  });
+}
+
+export async function markLocalOutboxAttemptFailed(
+  paperId: string,
+  errorMessage: string,
+  options?: MarkOutboxFailedOptions
+): Promise<LocalOutboxRecord | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(OUTBOX_STORE, "readwrite");
+    const store = tx.objectStore(OUTBOX_STORE);
+    const getReq = store.get(paperId);
+    getReq.onsuccess = () => {
+      const existing = getReq.result as LocalOutboxRecord | undefined;
+      if (!existing) {
+        resolve(null);
+        return;
+      }
+      const nextState = markOutboxAttemptFailed(
+        createOfflineOutbox([existing]),
+        paperId,
+        errorMessage,
+        options
+      );
+      const updated = nextState.items[0] ?? null;
+      if (!updated) {
+        resolve(null);
+        return;
+      }
+      const putReq = store.put(updated);
+      putReq.onsuccess = () => resolve(updated);
+      putReq.onerror = () => reject(putReq.error ?? new Error("更新本地同步重试状态失败"));
+    };
+    getReq.onerror = () => reject(getReq.error ?? new Error("读取本地同步队列项失败"));
+  });
+}
+
+async function getSyncMetaRaw(key: string): Promise<string | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SYNC_META_STORE, "readonly");
+    const store = tx.objectStore(SYNC_META_STORE);
+    const req = store.get(key);
+    req.onsuccess = () => {
+      const existing = req.result as SyncMetaRecord | undefined;
+      resolve(existing?.value ?? null);
+    };
+    req.onerror = () => reject(req.error ?? new Error("读取同步元数据失败"));
+  });
+}
+
+async function setSyncMetaRaw(key: string, value: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SYNC_META_STORE, "readwrite");
+    const store = tx.objectStore(SYNC_META_STORE);
+    const record: SyncMetaRecord = {
+      key,
+      value,
+      updated_at: new Date().toISOString(),
+    };
+    const req = store.put(record);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error ?? new Error("写入同步元数据失败"));
+  });
+}
+
+async function deleteSyncMetaRaw(key: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SYNC_META_STORE, "readwrite");
+    const store = tx.objectStore(SYNC_META_STORE);
+    const req = store.delete(key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error ?? new Error("删除同步元数据失败"));
+  });
+}
+
+export async function getLocalSyncConfig(): Promise<LocalSyncConfig | null> {
+  const raw = await getSyncMetaRaw(SYNC_CONFIG_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<LocalSyncConfig>;
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.serverUrl !== "string" || typeof parsed.deviceToken !== "string") {
+      return null;
+    }
+    return {
+      serverUrl: parsed.serverUrl,
+      deviceToken: parsed.deviceToken,
+      deviceId: typeof parsed.deviceId === "string" ? parsed.deviceId : "",
+      deviceName: typeof parsed.deviceName === "string" ? parsed.deviceName : "",
+      cursor: typeof parsed.cursor === "string" && parsed.cursor ? parsed.cursor : "0",
+      lastSyncAt: typeof parsed.lastSyncAt === "string" ? parsed.lastSyncAt : null,
+      autoSyncEnabled: Boolean(parsed.autoSyncEnabled),
+      revoked: Boolean(parsed.revoked),
+      lastError: typeof parsed.lastError === "string" ? parsed.lastError : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLocalSyncConfig(config: LocalSyncConfig): Promise<void> {
+  await setSyncMetaRaw(SYNC_CONFIG_KEY, JSON.stringify(config));
+}
+
+export async function clearLocalSyncConfig(): Promise<void> {
+  const current = await getLocalSyncConfig();
+  await deleteSyncMetaRaw(SYNC_CONFIG_KEY);
+  if (current?.serverUrl) {
+    await deleteSyncMetaRaw(`${UPLOADED_ASSETS_KEY_PREFIX}${current.serverUrl}`);
+  }
+}
+
+export async function getUploadedAssetIds(serverUrl: string): Promise<Set<string>> {
+  const raw = await getSyncMetaRaw(`${UPLOADED_ASSETS_KEY_PREFIX}${serverUrl}`);
+  if (!raw) return new Set();
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((item): item is string => typeof item === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+export async function saveUploadedAssetIds(serverUrl: string, ids: Set<string>): Promise<void> {
+  await setSyncMetaRaw(
+    `${UPLOADED_ASSETS_KEY_PREFIX}${serverUrl}`,
+    JSON.stringify(Array.from(ids))
+  );
+}
+
+/**
+ * Apply a remote document snapshot directly into local `papers` store
+ * WITHOUT re-enqueueing into `sync_outbox` (prevents sync feedback loops).
+ */
+export async function applyRemotePaperUpsert(doc: PaperDocument): Promise<LocalPaperRecord> {
+  const id = doc.meta.id;
+  if (!id) {
+    throw new Error("远端试卷缺少 meta.id");
+  }
+  const updatedAt = doc.meta.updated_at || new Date().toISOString();
+  const revision = Number.isInteger(doc.meta.revision) && doc.meta.revision >= 1
+    ? doc.meta.revision
+    : 1;
+  const record: LocalPaperRecord = {
+    id,
+    title: doc.meta.title || "未命名试卷",
+    subject_id: doc.meta.subject_id || "general",
+    updated_at: updatedAt,
+    revision,
+    document: doc,
+  };
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PAPERS_STORE, "readwrite");
+    const store = tx.objectStore(PAPERS_STORE);
+    const req = store.put(record);
+    req.onsuccess = () => resolve(record);
+    req.onerror = () => reject(req.error ?? new Error("写入远端试卷失败"));
+  });
+}
+
+/**
+ * Apply a remote delete tombstone directly into local `papers` store
+ * WITHOUT re-enqueueing into `sync_outbox` (prevents sync feedback loops).
+ */
+export async function applyRemotePaperDelete(id: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PAPERS_STORE, "readwrite");
+    const store = tx.objectStore(PAPERS_STORE);
+    const req = store.delete(id);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error ?? new Error("删除远端同步试卷失败"));
   });
 }
 

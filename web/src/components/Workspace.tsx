@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type {
   Audience,
   CheckIssue,
@@ -27,24 +27,28 @@ import { canRedo, canUndo, createHistory, pushHistory, redoHistory, undoHistory 
 import { computeNumbering } from "../../../packages/paper-core/src/numbering";
 import { addSection, createEmptyDraft, generateEntityId, updateMeta } from "../../../packages/paper-core/src/document";
 import { projectDocumentForAudience } from "../../../packages/paper-core/src/filter";
-import { generateMobileDocx } from "../../../packages/paper-core/src/ooxml";
-import { buildPaperBundle, collectReferencedAssetIds, parsePaperBundle } from "../../../packages/paper-core/src/bundle";
 import { detectRuntimeMode, type RuntimeMode } from "../platform";
 import {
   deleteLocalPaper,
   getLocalAsset,
   getLocalPaper,
+  getLocalSyncConfig,
   listLocalPapers,
   saveLocalAsset,
   saveLocalPaper,
+  type LocalSyncConfig,
 } from "../localStore";
 import { saveOrShareFile } from "../nativeExport";
-import { exportTypstSourceFile, triggerOfflinePrintPdf } from "../mobilePdf";
+import type { SyncRunResult } from "../syncClient";
 import { RuntimeModeContext } from "./AssetImage";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
 import { PasteImport } from "./PasteImport";
 import { Preview } from "./Preview";
+
+const SyncDialog = lazy(() =>
+  import("./SyncDialog").then((m) => ({ default: m.SyncDialog }))
+);
 
 export function Workspace() {
   const [history, setHistory] = useState(() =>
@@ -117,11 +121,19 @@ export function Workspace() {
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("desktop");
   const [runtimeChecked, setRuntimeChecked] = useState(false);
 
+  // Optional multi-device sync UI (strictly idle when unconfigured)
+  const [showSyncDialog, setShowSyncDialog] = useState(false);
+  const [syncConfig, setSyncConfig] = useState<LocalSyncConfig | null>(null);
+
   useEffect(() => {
     void detectRuntimeMode().then((mode) => {
       setRuntimeMode(mode);
       setRuntimeChecked(true);
     });
+  }, []);
+
+  useEffect(() => {
+    void getLocalSyncConfig().then(setSyncConfig).catch(() => setSyncConfig(null));
   }, []);
 
   const showToast = useCallback((msg: string) => {
@@ -637,6 +649,9 @@ export function Workspace() {
     }
     try {
       if (runtimeMode === "offline") {
+        const { buildPaperBundle, collectReferencedAssetIds } = await import(
+          "../../../packages/paper-core/src/bundle"
+        );
         const assets: Record<string, { bytes: Uint8Array; ext: string }> = {};
         const ids = collectReferencedAssetIds(doc as any);
         await Promise.all(
@@ -668,6 +683,7 @@ export function Workspace() {
   const handleImportBundle = async (file: File) => {
     try {
       if (runtimeMode === "offline") {
+        const { parsePaperBundle } = await import("../../../packages/paper-core/src/bundle");
         const bytes = new Uint8Array(await file.arrayBuffer());
         const parsed = await parsePaperBundle(bytes);
         await Promise.all(
@@ -718,6 +734,10 @@ export function Workspace() {
 
   const handleOfflineMobileDocx = async () => {
     try {
+      const [{ collectReferencedAssetIds }, { generateMobileDocx }] = await Promise.all([
+        import("../../../packages/paper-core/src/bundle"),
+        import("../../../packages/paper-core/src/ooxml"),
+      ]);
       const assets: Record<string, { bytes: Uint8Array; ext?: string }> = {};
       const missingAssetIds: string[] = [];
       const ids = collectReferencedAssetIds(doc as any);
@@ -768,8 +788,54 @@ export function Workspace() {
     setPreviewOpen(true);
     setMobilePane("preview");
     setPreviewMode("content");
-    triggerOfflinePrintPdf();
+    void import("../mobilePdf").then((m) => m.triggerOfflinePrintPdf());
   }, []);
+
+  const handleSyncResult = useCallback(
+    async (res: SyncRunResult) => {
+      if (res.pulledUpserts > 0 || res.pulledDeletes > 0 || res.conflictCopies.length > 0) {
+        await refreshPaperList();
+        if (runtimeMode === "offline" && isPersisted && !isDirty) {
+          const latest = await getLocalPaper(doc.meta.id);
+          if (
+            latest &&
+            (latest.revision !== doc.meta.revision ||
+              latest.document.meta.version_digest !== doc.meta.version_digest)
+          ) {
+            loadDocument(latest.document as unknown as PaperDocument, []);
+          }
+        }
+      }
+      if (res.status === "conflict_kept_both") {
+        setToastMsg(res.message);
+      } else if (res.status === "revoked") {
+        setStatusError(res.message);
+      }
+    },
+    [doc.meta.id, doc.meta.revision, doc.meta.version_digest, isDirty, isPersisted, refreshPaperList, runtimeMode]
+  );
+
+  useEffect(() => {
+    if (
+      !syncConfig ||
+      !syncConfig.serverUrl.trim() ||
+      !syncConfig.deviceToken.trim() ||
+      !syncConfig.autoSyncEnabled ||
+      syncConfig.revoked
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void import("../syncClient").then(async ({ getDefaultSyncClient }) => {
+        const client = getDefaultSyncClient();
+        const res = await client.syncNow();
+        const nextCfg = await client.getConfig();
+        setSyncConfig(nextCfg);
+        await handleSyncResult(res);
+      });
+    }, 90_000);
+    return () => window.clearInterval(timer);
+  }, [syncConfig, handleSyncResult]);
 
   return (
     <RuntimeModeContext.Provider value={runtimeMode}>
@@ -960,6 +1026,15 @@ export function Workspace() {
               if (file) void handleImportBundle(file);
             }}
           />
+
+          <button
+            type="button"
+            className="btn btn-sm"
+            title="多端同步 · 可选（自建 Cloudflare 同步）"
+            onClick={() => setShowSyncDialog(true)}
+          >
+            多端同步{syncConfig?.revoked ? " !" : ""}
+          </button>
         </div>
 
         <select
@@ -1061,7 +1136,10 @@ export function Workspace() {
               className="btn btn-sm"
               onClick={() => {
                 const snapshot = projectDocumentForAudience(doc as any, audience);
-                void exportTypstSourceFile(snapshot, `${doc.meta.title || "paper"}-${audience}.typ`)
+                void import("../mobilePdf")
+                  .then(({ exportTypstSourceFile }) =>
+                    exportTypstSourceFile(snapshot, `${doc.meta.title || "paper"}-${audience}.typ`)
+                  )
                   .then((res) => {
                     if (res.isZip && res.missingAssetIds.length > 0) {
                       setToastMsg(
@@ -1478,6 +1556,16 @@ export function Workspace() {
             </div>
           </div>
         </div>
+      )}
+      {showSyncDialog && (
+        <Suspense fallback={null}>
+          <SyncDialog
+            open={showSyncDialog}
+            onClose={() => setShowSyncDialog(false)}
+            onConfigChange={setSyncConfig}
+            onSyncResult={(res) => void handleSyncResult(res)}
+          />
+        </Suspense>
       )}
     </div>
     </RuntimeModeContext.Provider>
