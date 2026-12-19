@@ -191,6 +191,47 @@ test("assignUnparsedBlockToGroup moves block cleanly and buildAiQuestionPrompt p
   assert.match(prompt, /标题：九年级数学二次函数练习卷/);
   assert.match(prompt, /大题：选择题 \| choice \| 3/);
   assert.match(prompt, /共输出 4 题/);
+
+  const wbPrompt = buildAiQuestionPrompt({
+    mode: "single",
+    subjectId: "english",
+    grade: "八年级",
+    topic: "校园环保",
+    sectionType: "word_bank",
+    questionCount: 5,
+    extraRequirements: "贴近浙江中考风格",
+  });
+  assert.match(wbPrompt, /材料：/);
+  assert.match(wbPrompt, /备选词：/);
+  assert.match(wbPrompt, /材料结束/);
+  assert.match(wbPrompt, /组结束/);
+  assert.match(wbPrompt, /贴近浙江中考风格/);
+
+  const bpPrompt = buildAiQuestionPrompt({
+    mode: "blueprint",
+    subjectId: "math",
+    topic: "一元二次方程",
+    sections: [
+      { sectionType: "choice", count: 4, scoreEach: 4 },
+      { sectionType: "solution", count: 2, scoreEach: 10 },
+    ],
+  });
+  assert.match(bpPrompt, /共 6 题/);
+  assert.match(bpPrompt, /大题：选择题 \| choice \| 4/);
+  assert.match(bpPrompt, /大题：解答题 \| solution \| 10/);
+  assert.match(bpPrompt, /5\. （主题干/);
+
+  const adaptPrompt = buildAiQuestionPrompt({
+    mode: "adapt",
+    subjectId: "math",
+    topic: "二次函数最值",
+    sectionType: "solution",
+    questionCount: 2,
+    referenceMaterial: "已知抛物线 y = x^2 - 2x - 3，求顶点坐标。",
+  });
+  assert.match(adaptPrompt, /严禁照抄原题数值或原句/);
+  assert.match(adaptPrompt, /【参考原题 \/ 素材】/);
+  assert.match(adaptPrompt, /y = x\^2 - 2x - 3/);
 });
 
 test("generateMobileDocx produces valid OOXML with OMML, table, PNG image, and zero student leakage", async () => {
@@ -224,6 +265,8 @@ test("generateMobileDocx produces valid OOXML with OMML, table, PNG image, and z
   const studentDocx = generateMobileDocx(studentSnap, { [assetId]: fakePng });
   const entries = await parseZip(studentDocx);
   assert.ok(entries["[Content_Types].xml"]);
+  const ctXml = new TextDecoder().decode(entries["[Content_Types].xml"]);
+  assert.match(ctXml, /Extension="rels" ContentType="application\/vnd\.openxmlformats-package\.relationships\+xml"/);
   assert.ok(entries["word/document.xml"]);
   assert.ok(entries["word/media/image1.png"]);
 

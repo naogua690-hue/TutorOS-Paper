@@ -103,13 +103,25 @@ export interface FilteredPaperSnapshot {
   sections: FilteredSection[];
 }
 
+export type AiPromptMode = "single" | "blueprint" | "adapt";
+
+export interface AiPromptSectionSpec {
+  sectionType: string;
+  count: number;
+  scoreEach?: number;
+  title?: string;
+}
+
 export interface AiPromptOptions {
+  mode?: AiPromptMode;
   subjectId: string;
   grade?: string;
   topic: string;
   sectionType?: string;
   questionCount?: number;
   difficulty?: "基础" | "中等" | "提高";
+  sections?: AiPromptSectionSpec[];
+  referenceMaterial?: string;
   extraRequirements?: string;
 }
 
