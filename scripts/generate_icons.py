@@ -68,6 +68,8 @@ def main() -> None:
     write_multi_res_ico(ASSETS_ICO)
     PUBLIC_ICO.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ASSETS_ICO, PUBLIC_ICO)
+    shutil.copyfile(ASSETS_ICO, PUBLIC_ICO.with_name("paper-v3.ico"))
+    shutil.copyfile(ASSETS_ICO, ASSETS_ICO.with_name("tutoros-paper-v3.ico"))
     print(f"Generated {ASSETS_ICO} ({ASSETS_ICO.stat().st_size} bytes)")
     print(f"Synced    {PUBLIC_ICO} ({PUBLIC_ICO.stat().st_size} bytes)")
 

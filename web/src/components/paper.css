@@ -280,3 +280,13 @@
   .reader-nav {gap:1px;font-size:12px}
   .reader-nav button {padding:5px 3px;font-size:12px}
 }
+
+.startLinks,.connection,.modeHint{text-align:center;font-size:14px;color:#615b49;line-height:1.6}
+.startLinks{margin:0 0 14px}
+.startLinks button,.connection button,.connection a{color:#175749;text-decoration:underline;text-decoration-color:#a79765;text-underline-offset:5px;padding:5px 10px}
+.connection{margin:16px auto 0;overflow-wrap:anywhere}
+.connectNote{max-width:580px;text-align:left;margin:12px auto;background:#fffbed;border-left:4px solid #d6a451;padding:16px 20px;box-shadow:0 3px 12px #51340014}
+.connectNote p{margin:7px 0}
+.modeHint{margin:10px auto 0}
+.stationery .connection+.sceneRow{margin-top:12px}
+@media(min-width:701px){.stationery .desk{padding-top:clamp(12px,3vh,35px)}.stationery .intro{margin-bottom:12px}}

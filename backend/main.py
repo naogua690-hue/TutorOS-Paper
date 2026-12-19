@@ -102,11 +102,19 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "service": "tutoros-paper", "phase": "p1"}
+        return {"ok": True, "service": "tutoros-paper", "phase": "p1", "paper_api": 3}
 
     @app.get("/api/ai/status")
     def api_ai_status():
-        return paper_ai.status()
+        return JSONResponse(paper_ai.status(),headers={"Cache-Control":"no-store"})
+
+    @app.post("/api/ai/setup")
+    async def api_setup(request: Request):
+        from backend.setup_ai import configure
+        if (request.headers.get("x-paper-action") != "setup" or
+                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+            raise HTTPException(403, "请从本机 Paper 页面连接。")
+        return await run_in_threadpool(configure)
 
     @app.post("/api/ocr")
     async def api_read_page(request: Request):

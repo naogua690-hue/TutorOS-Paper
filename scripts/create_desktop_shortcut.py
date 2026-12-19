@@ -11,8 +11,8 @@ SHORTCUT_PATH = Path(r"C:\Users\89250\Desktop\TutorOS Paper.lnk")
 TARGET_PATH = Path(r"C:\Users\89250\Documents\ChatGPT\TutorOS\.venv\Scripts\pythonw.exe")
 MAIN_REPO = Path(r"C:\Users\89250\Documents\ChatGPT\TutorOS-Paper")
 ARGUMENTS = f'"{MAIN_REPO / "launch_paper.pyw"}"'
-ICON_LOCATION = f"{MAIN_REPO / 'assets' / 'tutoros-paper.ico'},0"
-DESCRIPTION = "TutorOS Paper 试卷编排工作区"
+ICON_LOCATION = f"{MAIN_REPO / 'assets' / 'tutoros-paper-v3.ico'},0"
+DESCRIPTION = "TutorOS Paper 备课手记"
 
 
 def _ps_quote(value: str) -> str:
@@ -28,6 +28,8 @@ def create_shortcut() -> None:
         raise ValueError(f"Refusing to write unexpected shortcut name: {SHORTCUT_PATH.name}")
 
     SHORTCUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    import shutil
+    shutil.copyfile(MAIN_REPO/"assets"/"tutoros-paper.ico", MAIN_REPO/"assets"/"tutoros-paper-v3.ico")
     ps_script = "\n".join(
         [
             "$ErrorActionPreference = 'Stop'",
@@ -47,7 +49,7 @@ def create_shortcut() -> None:
         ]
     )
     res = subprocess.run(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+        ["powershell", "-NoProfile", "-Command", ps_script],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -55,6 +57,10 @@ def create_shortcut() -> None:
     )
     print(f"Created shortcut: {SHORTCUT_PATH}")
     print(res.stdout.strip())
+    import ctypes
+    notify = ctypes.windll.shell32.SHChangeNotify
+    for path in (MAIN_REPO/"assets"/"tutoros-paper-v3.ico", SHORTCUT_PATH):
+        notify(0x2000, 0x5, ctypes.c_wchar_p(str(path)), None)
 
 
 if __name__ == "__main__":

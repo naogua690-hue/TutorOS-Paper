@@ -1,6 +1,5 @@
 """Optional desktop bridge. No database, credentials in the browser or automatic retries."""
-import sys
-from pathlib import Path
+from backend.setup_ai import modules, settings
 from threading import Lock
 
 from fastapi import HTTPException
@@ -8,27 +7,22 @@ from backend.structured import SYSTEM, unpack
 
 _busy = Lock()
 _render_lock = Lock()
-_root = Path(__file__).resolve().parents[2] / "TutorOS"
 
 
 def client():
-    if not (_root / "tutoros" / "llm.py").is_file():
-        return None
-    if str(_root) not in sys.path:
-        sys.path.append(str(_root))
-    from tutoros.llm import DeepSeekClient, load_settings
-    settings = load_settings(_root)
-    return DeepSeekClient(settings) if settings else None
+    _, llm = modules()
+    config, _ = settings()
+    return llm.DeepSeekClient(config) if config else None
 
 
 def status():
     try:
-        ai = client()
-        if ai:
-            return {"available": True, "model": ai.settings.model}
+        config, source = settings()
+        if config:
+            return {"available":True, "model":config.model, "source":source}
+        return {"available":False, "reason":"missing"}
     except Exception:
-        pass
-    return {"available": False}
+        return {"available":False, "reason":"configuration"}
 
 
 def generate(prompt):
@@ -42,7 +36,7 @@ def generate(prompt):
             raise HTTPException(503, "未连接本机 AI，可以复制提示词继续。")
         reply = ai.chat([{"role": "system", "content": SYSTEM},
                          {"role": "user", "content": prompt}],
-                        purpose="paper_generation", json_mode=True, max_tokens=min(ai.settings.max_tokens, 8192))
+                        purpose="paper_generation", reasoning=True, json_mode=True, max_tokens=min(ai.settings.max_tokens, 8192))
         if not reply.content.strip():
             raise HTTPException(502, "AI 没有返回试题，请保留要求并检查模型配置。")
         return {**unpack(reply.content), "model": reply.served_model or ai.settings.model,
