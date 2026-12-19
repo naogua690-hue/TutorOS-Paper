@@ -4,7 +4,7 @@ from backend.setup_ai import modules, settings
 from threading import Lock
 
 from fastapi import HTTPException
-from backend.structured import SYSTEM, detect_requested_count, unpack
+from backend.structured import SYSTEM, detect_requested_count, extract_teacher_requirement, unpack
 
 _busy = Lock()
 _render_lock = Lock()
@@ -47,7 +47,7 @@ def status():
         return {"available":False, "reason":"configuration"}
 
 
-def generate(prompt, task="generate", mode="", limits=None, subject_id=None):
+def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw_requirement=None):
     from backend.design import design_system, instructions, parse_reply
     system = SYSTEM
     if task == "plan":
@@ -65,8 +65,9 @@ def generate(prompt, task="generate", mode="", limits=None, subject_id=None):
             raise HTTPException(503, "未连接本机 AI，可以复制提示词继续。")
         use_reasoning = needs_reasoning(subject_id, prompt, task)
         effective_limits = dict(limits) if isinstance(limits, dict) else {}
+        source_req = raw_requirement if isinstance(raw_requirement, str) and raw_requirement.strip() else extract_teacher_requirement(prompt)
         if task == "generate" and not effective_limits.get("count"):
-            inferred_count = detect_requested_count(prompt)
+            inferred_count = detect_requested_count(source_req)
             if inferred_count:
                 effective_limits["count"] = inferred_count
         reply = ai.chat([{"role": "system", "content": system},
@@ -76,7 +77,7 @@ def generate(prompt, task="generate", mode="", limits=None, subject_id=None):
                         max_tokens=min(ai.settings.max_tokens, 8192 if task=="generate" else 4096))
         if not reply.content.strip():
             raise HTTPException(502, "AI 没有返回试题，请保留要求并检查模型配置。")
-        result = unpack(reply.content, effective_limits or None) if task=="generate" else parse_reply(reply.content, task=="author")
+        result = unpack(reply.content, effective_limits or None, raw_requirement=source_req) if task=="generate" else parse_reply(reply.content, task=="author")
         return {**result, "model": reply.served_model or ai.settings.model,
                 "tokens": reply.prompt_tokens + reply.completion_tokens if reply.usage_known else None,
                 "truncated": reply.finish_reason == "length"}

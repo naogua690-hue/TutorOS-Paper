@@ -96,31 +96,64 @@ export const teachingModes = {
 export const outputGuide = [
   "【四、严格输出协议】",
   "只输出纯文本，不要代码围栏、不要开场白或总结。",
-  "首行写“标题：卷名”。每大题另起一行写“大题：名称 | 题型代码 | 每题分值”，下一行写“说明：作答要求”。",
-  "全卷从 1. 连续编号；每道题的题干、答案：、解析：各起一行，续行缩进两个空格。若有选项，逐行用字母和句点标注。",
-  "共享材料才用单独的“材料：”“材料结束”包住原文，相关题后写“组结束”。多空答案用 | 分隔，公式用 $ 包围。",
+  "首行写“标题：卷名”。每大题另起一行写“大题：名称 | 中文题型名 | 每题分值”，下一行写“说明：作答要求”。",
+  "常用中文题型名：选择题、阅读理解、完形填空、语法填空、选词填空、填空题、计算题、简答题、解答题、书面表达、看词写句、任务型阅读（不确定填 综合）。",
+  "全卷从 1. 连续编号；每道题的题干、答案：、解析：各起一行，续行缩进两个空格；写作题另起一行写“评分：要点1；要点2”。若有选项，逐行用字母和句点标注。",
+  "共享材料或语篇填空用单独的“材料：”“材料结束”包住原文，相关题后写“组结束”。多空答案用 | 分隔，公式用 $ 包围。",
   "信息不足以确定考点或要求变式却缺原题时，只发一个简明问题，等老师答复后再输出试题。"
 ].join("\n");
 
-function formatAnchor(context: string[]): string {
+const AUTONOMOUS_WRITING_RE = /自己写|造句|写句子|写\s*[一二两三四五六七八九十\d]+\s*句|漏掉?助动词|补全整句|看词写句|仿写/;
+const PASSAGE_TASK_RE = /\d+\s*篇.{0,8}(?:语法填空|短文填空|完形|阅读)|短文填空|语法填空|阅读理解|完形填空|passage|cloze/i;
+
+function formatAnchor(context: string[], requirement = ""): string {
   if (context.includes("学科：英语")) {
+    const combined = requirement + "\n" + context.join("\n");
+    if (AUTONOMOUS_WRITING_RE.test(combined) && !PASSAGE_TASK_RE.test(combined)) {
+      return [
+        "【三、极简好题示范锚点】",
+        "以下仅示范格式与半开放看词写句结构（严禁照抄例句、人名或情境）：",
+        "标题：看词写句小练",
+        "大题：看词写句 | 看词写句 | 3",
+        "说明：根据提示词写出一句完整的英语。",
+        "1. Tom / go to the library / every Saturday → ____",
+        "答案：Tom goes to the library every Saturday.",
+        "解析：主语 Tom 为第三人称单数，一般现在时动词 go 变 goes；其余语意合理、结构完整的句子亦可得分。",
+      ].join("\n");
+    }
+    if (PASSAGE_TASK_RE.test(combined)) {
+      return [
+        "【三、极简好题示范锚点】",
+        "以下仅示范语篇包裹格式（语篇任务必须用材料块承载所有空/题，严禁拆成单句；严禁照抄例句）：",
+        "标题：校园日常阅读小练",
+        "大题：语法填空 | 语法填空 | 2",
+        "说明：阅读短文，在空白处填入适当内容。",
+        "材料：",
+        "Mia enjoys reading. Every Friday she (1)____ (go) to the quiet corner near the window and chooses a storybook.",
+        "材料结束",
+        "1. (1)",
+        "答案：goes",
+        "解析：描述周五固定习惯用一般现在时，主语 she 为第三人称单数，动词 go 变 goes。",
+        "组结束",
+      ].join("\n");
+    }
     return [
       "【三、极简好题示范锚点】",
-      "按以下结构与质量输出（仅为格式示范，不要照抄此题）：",
-      "标题：动词时态对比练习",
-      "大题：动词填空 | grammar | 2",
-      "说明：用括号内动词的适当形式填空。",
-      "1. When I ____ (arrive) at the station, my friend ____ (wait) for me at the gate.",
-      "答案：arrived | was waiting",
-      "解析：到达车站是短暂动作，用一般过去时；朋友当时正在等待，用过去进行时。",
+      "以下仅示范输出格式（无关考点极简例句，严禁照抄此题、人名或情境）：",
+      "标题：日常英语小练",
+      "大题：填空题 | 填空题 | 2",
+      "说明：根据句意填入合适的内容。",
+      "1. The library ____ (open) at 8:00 a.m. every weekday.",
+      "答案：opens",
+      "解析：描述日常固定时间用一般现在时，主语 the library 为单数，动词加 -s。",
     ].join("\n");
   }
   if (context.includes("学科：数学")) {
     return [
       "【三、极简好题示范锚点】",
-      "按以下结构与质量输出（仅为格式示范，不要照抄此题）：",
+      "以下仅示范输出格式（严禁照抄此题）：",
       "标题：一元一次方程小练",
-      "大题：填空题 | fill | 4",
+      "大题：填空题 | 填空题 | 4",
       "说明：直接写出结果。",
       "1. 解方程 $2x - 3 = 7$，得 $x =$ ____。",
       "答案：5",
@@ -130,9 +163,9 @@ function formatAnchor(context: string[]): string {
   if (context.includes("学科：语文")) {
     return [
       "【三、极简好题示范锚点】",
-      "按以下结构与质量输出（仅为格式示范，不要照抄此题）：",
+      "以下仅示范输出格式（严禁照抄此题）：",
       "标题：古诗文默写小练",
-      "大题：填空题 | fill | 2",
+      "大题：填空题 | 填空题 | 2",
       "说明：补写空缺处的名句。",
       "1. 海内存知己，____。（王勃《送杜少府之任蜀州》）",
       "答案：天涯若比邻",
@@ -141,9 +174,9 @@ function formatAnchor(context: string[]): string {
   }
   return [
     "【三、极简好题示范锚点】",
-    "按以下结构与质量输出（仅为格式示范，不要照抄此题）：",
+    "以下仅示范输出格式（严禁照抄此题）：",
     "标题：随堂巩固练习",
-    "大题：填空题 | fill | 2",
+    "大题：填空题 | 填空题 | 2",
     "说明：根据题意完成填空。",
     "1. （完整清晰的题干，空位用 ____ 标记）",
     "答案：（与解析一致的最终答案）",
@@ -154,14 +187,14 @@ function formatAnchor(context: string[]): string {
 function subjectRedlines(context: string[]): string[] {
   const rules = [
     "【二、学科实操硬红线】",
-    "1. 题量硬约束：指定 N 道题就严格输出 N 个独立小题，连续编号 1. ~ N.，严禁把 1 道题膨胀成多句多空的大题组，严禁另加题。",
+    "1. 题量硬约束：要求 N 道独立单题就严格输出 N 个独立小题（连续编号 1. ~ N.），不拼大组也不另加题；要求共享材料的连贯短文/语篇任务时，用“材料：”“材料结束”包裹 1 篇完整材料承载全部空/题，严禁拆成互不相关的单句。",
     "2. 题面纯净：学生题面只保留作答所需内容，严禁把答案、解析或解题步骤写进题干。",
-    "3. 核对一致：每题答案须与解析结论完全一致；选择题须保证唯一正确且选项彼此独立。",
+    "3. 核对一致：每题答案须与解析结论完全一致；选择题须保证唯一正确且选项彼此独立；各题分值合计须与总分一致。",
   ];
   if (context.includes("学科：英语")) {
     rules.push(
-      "4. 英语硬红线：题干必须是完整、自然的英文语境；严禁在学生题面或大题说明中写中文教学提示（如“提示：圈主语→想be动词”或直接点名目标时态）。",
-      "5. 语篇与填空：短文阅读与完形必须写足连贯自然的完整语篇，严禁写成提纲式短段；语法填空允许填完整动词短语，教师未要求时严禁擅自加“每空一词”。",
+      "4. 英语硬红线：题干须为完整自然的英文语境；严禁在卷头标题（隐性诊断类需求用中性主题标题，不直呼语法名）、大题说明或学生题干中出现中文教学提示或英文语法点名（如 Use the past continuous tense.），且不得在同题干另一分句中直接印出目标结构答案示范。",
+      "5. 语篇与写作：要求 1 篇 N 空语法填空/完形须用“材料：”“材料结束”包裹 1 篇连贯短文且恰好 N 个空，未要求时严禁擅自加“每空一词”；写作大题说明与题干不逐字重复，且须在教师版给出简明评分要点（评分：要点1；要点2）；常见可接受缩写（如 wasn't watching）应在解析中注明。",
     );
   }
   if (context.includes("学科：数学")) {
@@ -199,12 +232,12 @@ export function teachingBrief(requirement: string, context: string[], reference 
     "",
     ...subjectRedlines(cleanContext),
     "",
-    formatAnchor(cleanContext),
+    formatAnchor(cleanContext, requirement),
   ].filter((line): line is string => typeof line === "string").join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export function externalPrompt(brief: string) {
-  return brief + "\n\n" + outputGuide.replace("题型代码", "中文题型名，不确定填 general");
+  return brief + "\n\n" + outputGuide;
 }
 
 export function preciseBrief(options: AiPromptOptions) {
@@ -226,16 +259,16 @@ export function buildAiQuestionPrompt(options: AiPromptOptions): string {
   const specs:AiPromptSectionSpec[]=options.mode==="blueprint"?options.sections??[]:
     options.sectionType&&options.questionCount?[{sectionType:options.sectionType,count:options.questionCount}]:[];
   if(!specs.length)return externalPrompt(brief);
-  const lines=[brief,outputGuide];
+  const lines=[brief,"",outputGuide];
   if(options.topic)lines.push("标题："+(options.grade||"")+getSubjectLabel(options.subjectId)+options.topic+"练习卷");
-  let n=1;
   for(const spec of specs){
     const type=spec.sectionType;
-    lines.push("大题："+cleanSectionLabel(type,spec.title)+" | "+type+" | "+(spec.scoreEach??defaultScoreForType(type)));
-    if(type==="word_bank")lines.push("材料：","备选词：<词表>","<正文>","材料结束");
-    lines.push(n+". （主题干，按实际题型作答）");
-    if(type==="word_bank")lines.push("组结束");
-    n+=spec.count;
+    const typeLabel=cleanSectionLabel(type);
+    const titleLabel=cleanSectionLabel(type,spec.title);
+    const score=spec.scoreEach??defaultScoreForType(type);
+    lines.push("大题："+titleLabel+" | "+typeLabel+" | "+score+"（共 "+spec.count+" 题）");
+    if(type==="word_bank")lines.push("材料：","备选词：<词表>","<连贯短文>","材料结束","组结束");
+    else if(type==="reading"||type==="cloze"||type==="grammar")lines.push("材料：","<连贯短文>","材料结束","组结束");
   }
   return lines.join("\n");
 }

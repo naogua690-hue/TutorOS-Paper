@@ -31,7 +31,7 @@ def rich_text(paragraph, text, *, bold=False, blank_width=None, blank_widths=Non
             idx = blank_cursor[0]
             blank_cursor[0] = idx + 1
             if idx < len(blank_widths):
-                return "_" * max(5, min(18, int(blank_widths[idx])))
+                return "_" * max(5, min(32, int(blank_widths[idx])))
         return "_" * blank_width
 
     def plain(value, *, dotted=False):

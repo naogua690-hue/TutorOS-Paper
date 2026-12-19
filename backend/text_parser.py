@@ -44,7 +44,15 @@ _SECTION_TYPE_ALIASES = {
     "写作": "writing",
     "书面表达": "writing",
     "作文": "writing",
+    "短写作": "writing",
+    "看词写句": "writing",
+    "造句": "writing",
+    "写句子": "writing",
+    "句型转换": "short_answer",
+    "改错": "short_answer",
+    "短文改错": "short_answer",
     "任务型阅读": "task_reading",
+    "综合": "general",
 }
 
 _TITLE_RE = re.compile(r"^标题\s*[:：]\s*(.*)$")
@@ -58,6 +66,8 @@ _OPTION_RE = re.compile(r"^([A-H])\s*[.．、]\s*(.*)$")
 _POINTS_RE = re.compile(r"^分值\s*[:：]\s*(.*)$")
 _ANSWER_RE = re.compile(r"^答案\s*[:：]\s*(.*)$")
 _EXPLANATION_RE = re.compile(r"^解析\s*[:：]\s*(.*)$")
+_RUBRIC_RE = re.compile(r"^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$")
+_FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*$")
 
 
 def _split_answers(raw_val: str) -> list[str]:
@@ -255,6 +265,11 @@ def parse_paste_text(
 
         stripped = line.strip()
         if not stripped:
+            active_target = None
+            i += 1
+            continue
+
+        if _FENCE_RE.match(stripped):
             active_target = None
             i += 1
             continue
@@ -491,6 +506,19 @@ def parse_paste_text(
                 current_q_fields.add("explanation")
                 current_question["span"]["end"] = end
                 active_target = "explanation"
+            i += 1
+            continue
+
+        # 10b. Rubric: 评分： / 评分标准： / 评分要点：
+        m = _RUBRIC_RE.match(stripped)
+        if m:
+            if current_question is None:
+                add_unparsed(start, end, "无归属的评分字段")
+            else:
+                items = [s.strip() for s in re.split(r"[|；;]+", m.group(1)) if s.strip()]
+                current_question["rubric"].extend(items)
+                current_question["span"]["end"] = end
+            active_target = None
             i += 1
             continue
 

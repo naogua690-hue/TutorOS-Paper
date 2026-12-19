@@ -25,6 +25,8 @@ def test_dynamic_writing_lines_and_section_break():
     assert answer_area({"stem": "写三句英语，分别说明昨晚七点、八点、九点在做什么。"}, "writing", eng) == ("lines", 4)
     assert answer_area({"stem": "写 3 句话介绍你的周末。"}, "writing", eng) == ("lines", 4)
     assert answer_area({"stem": "Write 3 sentences about your hobby."}, "writing", eng) == ("lines", 4)
+    assert answer_area({"stem": "Write five sentences about what you did last night."}, "writing", eng) == ("lines", 6)
+    assert answer_area({"stem": "Write TWELVE short sentences."}, "writing", eng) == ("lines", 10)
     assert answer_area({"stem": "请写一段话，描述你上周经历的一件事。", "points_value": 4}, "writing", eng) == ("lines", 5)
     area, lines = answer_area({"stem": "Write an email of about 80 words."}, "writing", eng)
     assert area == "lines" and 10 <= lines <= 14
@@ -32,20 +34,22 @@ def test_dynamic_writing_lines_and_section_break():
     assert answer_area({"stem": "写一篇不少于 600 字的记叙文。"}, "writing", zh)[0] == "essay_grid"
 
     assert not section_break("writing", {"stem": "写三句话。"}, eng, True)
+    assert not section_break("writing", {"stem": "Write five sentences about last night.", "points_value": 10}, eng, True)
     assert not section_break("writing", {"stem": "写一段话。", "points_value": 4}, eng, True)
     assert section_break("writing", {"stem": "Write about 100 words."}, eng, True)
 
 
-def test_dynamic_blank_widths_and_clue_binding(tmp_path):
+def test_uniform_blank_widths_and_clue_binding(tmp_path):
     raw = (
         "标题：时态对比\n"
-        "大题：动词填空 | grammar | 2\n"
+        "大题：动词填空 | 语法填空 | 2\n"
         "说明：用括号内动词的适当形式填空。\n"
         "1. He ____ (ring) me, but I ____ (not answer) the phone.\n"
         "答案：rang | didn't answer/did not answer\n"
         "解析：测试。\n"
     )
     doc = parse_paste_text(raw, subject_id="english")["draft"]
+    doc["meta"]["minutes"] = 15
     stu_mat = to_material(doc, audience="student")
     q = stu_mat["paper"]["sections"][0]["groups"][0]["questions"][0]
     # Never leak answer strings into student material.
@@ -53,7 +57,8 @@ def test_dynamic_blank_widths_and_clue_binding(tmp_path):
     assert "didn't" not in json.dumps(stu_mat, ensure_ascii=False)
     widths = q["payload"]["blank_widths"]
     assert len(widths) == 2
-    assert widths[0] < widths[1]
+    assert widths[0] == widths[1]
+    assert 12 <= widths[0] <= 16
 
     # Clue binding glues blank + (clue) with non-breaking space.
     bound = _bind_blank_clues("so he __________ (not answer) my call.")
@@ -65,13 +70,16 @@ def test_dynamic_blank_widths_and_clue_binding(tmp_path):
         assert "didn't" not in xml
         assert ("_" * widths[0]) + "\u00a0(ring)" in xml
         assert ("_" * widths[1]) + "\u00a0(not\u00a0answer)" in xml
+        footer_xml = "".join(zf.read(n).decode("utf-8") for n in zf.namelist() if n.startswith("word/footer"))
+        assert "页 / 共" in footer_xml
 
-    # Header and identity live in separate centered paragraphs.
+    # Header and identity live in separate centered paragraphs, showing duration when set.
     parsed_docx = Document(io.BytesIO(docx_bytes))
     assert parsed_docx.paragraphs[0].style.style_id == "TOSHeader"
     assert parsed_docx.paragraphs[0].text == "时态对比"
     assert parsed_docx.paragraphs[1].style.style_id == "TOSIdentity"
     assert "姓名：" in parsed_docx.paragraphs[1].text
+    assert "时长：15\u00a0分钟" in parsed_docx.paragraphs[1].text
     assert "得分：" in parsed_docx.paragraphs[1].text
 
     # Typst bridge keeps blank + (clue) inside a single #box[...] and spreads identity bar evenly.
@@ -83,7 +91,75 @@ def test_dynamic_blank_widths_and_clue_binding(tmp_path):
     assert '#box[#text("' + ("_" * widths[1]) + '")#text("\u00a0(not\u00a0answer)")]' in compiled.typst_code
     assert "#h(1fr)" in compiled.typst_code
     assert "姓名：________" in compiled.typst_code
+    assert "时长：15" in compiled.typst_code
     assert "得分：____/" in compiled.typst_code
+
+
+def test_uniform_choice_columns_teacher_bold_and_redundant_direction():
+    raw = (
+        "标题：阅读与填空\n"
+        "大题：阅读理解 | 阅读理解 | 2\n"
+        "说明：阅读理解\n"
+        "材料：\n"
+        "Tom visited the science museum last Sunday and learned a lot about trains.\n"
+        "材料结束\n"
+        "1. Where did Tom go?\n"
+        "A. To the city science museum near the park\n"
+        "B. To the zoo\n"
+        "C. To school\n"
+        "D. To a farm\n"
+        "答案：A\n"
+        "解析：原文提到博物馆。\n"
+        "2. When did he go?\n"
+        "A. Monday\n"
+        "B. Sunday\n"
+        "C. Friday\n"
+        "D. Tuesday\n"
+        "答案：B\n"
+        "解析：原文提到周日。\n"
+        "组结束\n"
+        "大题：动词填空 | 语法填空 | 2\n"
+        "说明：用括号内动词的适当形式填空。\n"
+        "3. She ____ (read) a book.\n"
+        "答案：was reading\n"
+        "解析：测试。\n"
+        "4. They ____ (watch) a film.\n"
+        "答案：were watching\n"
+        "解析：测试。\n"
+        "大题：书面表达 | 书面表达 | 10\n"
+        "说明：Write five sentences about what you did last night.\n"
+        "5. Write five sentences about what you did last night.\n"
+        "答案：I read a book last night.\n"
+        "解析：注意过去时。\n"
+        "评分：内容完整；语法正确\n"
+    )
+    doc = parse_paste_text(raw, subject_id="english")["draft"]
+    assert doc["sections"][2]["groups"][0]["questions"][0]["rubric"] == ["内容完整", "语法正确"]
+
+    stu_mat = to_material(doc, audience="student")
+    stu_docx = render_word_bytes(stu_mat, "student")
+    stu_doc = Document(io.BytesIO(stu_docx))
+    # All choice questions in the reading group stay 1-column (no TOSChoices table jump).
+    assert not any(getattr(t.style, "style_id", "") == "TOSChoices" for t in stu_doc.tables)
+    # Redundant directions (equal to title or equal to single writing stem) are skipped.
+    dir_texts = [p.text for p in stu_doc.paragraphs if getattr(p.style, "style_id", "") == "TOSDirection"]
+    assert "阅读理解" not in dir_texts
+    assert "Write five sentences about what you did last night." not in dir_texts
+    # No page_break_before on short 5-sentence writing section.
+    sec_headings = [p for p in stu_doc.paragraphs if getattr(p.style, "style_id", "") == "TOSSection"]
+    assert not any(p.paragraph_format.page_break_before for p in sec_headings)
+    # Duration not set -> omitted from identity bar.
+    assert "时长" not in stu_doc.paragraphs[1].text
+
+    tea_mat = to_material(doc, audience="teacher")
+    tea_docx = render_word_bytes(tea_mat, "teacher")
+    tea_doc = Document(io.BytesIO(tea_docx))
+    ans_paras = [p for p in tea_doc.paragraphs if getattr(p.style, "style_id", "") == "TOSAnswer"]
+    # Q3 (11 chars) and Q4 (13 chars) must BOTH be bold (no <12 char random split).
+    q3_ans = next(p for p in ans_paras if "was reading" in p.text)
+    q4_ans = next(p for p in ans_paras if "were watching" in p.text)
+    assert any(r.bold and "was reading" in r.text for r in q3_ans.runs)
+    assert any(r.bold and "were watching" in r.text for r in q4_ans.runs)
 
 
 def test_reasoning_routing_for_stem_vs_humanities(tmp_path, monkeypatch):
@@ -110,8 +186,21 @@ def test_reasoning_routing_for_stem_vs_humanities(tmp_path, monkeypatch):
 
 def test_local_anti_leak_and_count_mismatch_warnings():
     assert detect_requested_count("初二语法，共输出 6 题") == 6
+    assert detect_requested_count("初二英语，一般过去时与过去进行时对比专项训练，6 题。") == 6
     assert detect_requested_count("给六道题专门练练") == 6
+    assert detect_requested_count("想用四道小练习看看他能不能慢慢自己写对。") == 4
+    assert detect_requested_count("1 篇阅读（3 题）+ 1 篇语法填空（5 空）+ 1 道短写作（写 5 句话）。") == 9
     assert detect_requested_count("15 分钟小练习") is None
+    # Must NEVER match template redline text ("严禁把 1 道题...")!
+    assembled_prompt = (
+        "【一、需求锁定】\n"
+        "【本次教师原话，最高优先】初二英语，一般过去时与过去进行时对比专项训练，6 题。\n\n"
+        "【二、学科实操硬红线】\n"
+        "1. 题量硬约束：严禁把 1 道题膨胀成多句多空的大题组。\n\n"
+        "【四、严格输出协议】\n"
+    )
+    assert detect_requested_count(assembled_prompt) == 6
+    assert detect_requested_count("【二、学科实操硬红线】\n严禁把 1 道题膨胀成多句多空的大题组。") is None
 
     issues = lint_student_question(1, "提示：圈主语→想be动词。\nI ___ ___ TV. (watch)", "fill")
     assert any("提示" in msg for msg in issues)
@@ -119,7 +208,19 @@ def test_local_anti_leak_and_count_mismatch_warnings():
     tense_issues = lint_student_question(2, "用一般过去时填空：She ____ home.", "grammar")
     assert any("时态" in msg for msg in tense_issues)
 
-    # Writing task asking students to use a tense must not falsely trigger tense-leak warning.
+    en_tense_issues = lint_student_question(
+        3, "Write five sentences about last night.", "writing",
+        "Write five sentences about last night. Use the past continuous tense.",
+    )
+    assert any("英文时态" in msg for msg in en_tense_issues)
+    assert any("高度重复" in msg for msg in en_tense_issues)
+
+    copy_issues = lint_student_question(
+        4, "When I ____ (arrive) at the station, my friend ____ (wait) for me at the gate.", "grammar"
+    )
+    assert any("照抄" in msg for msg in copy_issues)
+
+    # Writing task asking students to use a Chinese tense must not falsely trigger tense-leak warning.
     writing_issues = lint_student_question(3, "请用一般过去时和过去进行时写三句话。", "writing")
     assert writing_issues == []
 
@@ -127,7 +228,7 @@ def test_local_anti_leak_and_count_mismatch_warnings():
     assert any("合并为一题" in msg for msg in inflated)
 
     payload = {
-        "title": "英语小测",
+        "title": "过去进行时专项练习",
         "target": {"count": 4},
         "sections": [
             {
@@ -140,8 +241,29 @@ def test_local_anti_leak_and_count_mismatch_warnings():
             }
         ],
     }
-    res = unpack(json.dumps(payload))
+    res = unpack(json.dumps(payload), raw_requirement="自己写昨晚在干什么，四道小练习")
     assert "warning" in res
-    assert "提示" in res["warning"]
-    assert "合并为一题" in res["warning"]
-    assert "目标为 4 题，实际为 1 题" in res["warning"]
+    assert isinstance(res["warnings"], list)
+    assert any("卷头标题" in w for w in res["warnings"])
+    assert any("提示" in w for w in res["warnings"])
+    assert any("合并为一题" in w for w in res["warnings"])
+    assert any("目标为 4 题，实际为 1 题" in w for w in res["warnings"])
+
+    wrapped_passage = {
+        "title": "阅读小练",
+        "target": {"count": 1, "points": 2},
+        "sections": [
+            {
+                "name": "语法填空",
+                "type": "grammar",
+                "points": 2,
+                "passage": "材料：\nMia (1)____ (go) to school every day.\n材料结束",
+                "questions": [{"stem": "(1)", "answer": "goes", "explanation": "三单。"}],
+            }
+        ],
+    }
+    unpacked_p = unpack(json.dumps(wrapped_passage))
+    parsed_p = parse_paste_text(unpacked_p["text"], subject_id="english")
+    assert parsed_p["summary"]["unparsed_count"] == 0
+    assert "材料：" not in parsed_p["draft"]["sections"][0]["groups"][0]["passage_body"]
+    assert "材料结束" not in parsed_p["draft"]["sections"][0]["groups"][0]["passage_body"]

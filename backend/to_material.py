@@ -49,20 +49,39 @@ def _normalize_section_type_for_print(section_type: str) -> str:
     return section_type
 
 
-def _blank_width_for_answer(ans: str) -> int:
-    """Bucket answer span into comfortable handwriting width without leaking exact char count."""
+def _best_answer_len(ans: str) -> int:
     parts = [p.strip() for p in re.split(r"\s*/\s*", str(ans or "")) if p.strip()]
-    best = max((len(p) for p in parts), default=len(str(ans or "").strip()))
-    if best <= 5:
-        return 7
-    if best <= 9:
-        return 10
-    if best <= 13:
-        return 13
-    return min(18, best + 2)
+    return max((len(p) for p in parts), default=len(str(ans or "").strip()))
 
 
-def _blank_widths_for_question(q: dict[str, Any]) -> list[int]:
+def _is_sentence_blank(ans: str) -> bool:
+    parts = [p.strip() for p in re.split(r"\s*/\s*", str(ans or "")) if p.strip()]
+    best_text = max(parts, key=len, default=str(ans or "").strip())
+    words = len(best_text.split())
+    return len(best_text) >= 26 or (words >= 5 and bool(re.search(r"[.?!。？！]$", best_text)))
+
+
+def _section_uniform_blank_width(sec: dict[str, Any]) -> int:
+    """Compute one comfortable uniform width for all short word/phrase blanks in a section."""
+    short_lens: list[int] = []
+    for grp in sec.get("groups", []):
+        for q in grp.get("questions", []):
+            if q.get("options"):
+                continue
+            for raw in q.get("answers") or []:
+                for part in str(raw).split("|"):
+                    token = part.strip()
+                    if token and not _is_sentence_blank(token):
+                        short_lens.append(_best_answer_len(token))
+    max_short = max(short_lens, default=0)
+    if max_short <= 10:
+        return 12
+    if max_short <= 15:
+        return 14
+    return 16
+
+
+def _blank_widths_for_question(q: dict[str, Any], uniform_width: int) -> list[int]:
     if q.get("options"):
         return []
     answers = q.get("answers") or []
@@ -71,8 +90,13 @@ def _blank_widths_for_question(q: dict[str, Any]) -> list[int]:
     widths: list[int] = []
     for raw in answers:
         for part in str(raw).split("|"):
-            if part.strip():
-                widths.append(_blank_width_for_answer(part))
+            token = part.strip()
+            if not token:
+                continue
+            if _is_sentence_blank(token):
+                widths.append(min(32, max(20, _best_answer_len(token) + 2)))
+            else:
+                widths.append(uniform_width)
     return widths
 
 
@@ -87,6 +111,7 @@ def _project_question(
     audience: str,
     is_first_in_group: bool,
     shared_images: list[dict[str, Any]],
+    uniform_blank_width: int = 12,
 ) -> tuple[dict[str, Any], Decimal]:
     pts, _ = effective_question_score(q, sec)
     score_dec = pts if pts is not None else Decimal("0")
@@ -152,7 +177,7 @@ def _project_question(
             area_kind = "working" if subject_id in _MATH_BRANCH_SUBJECTS else "lines"
             payload["answer_area"] = {"kind": area_kind, "lines": lines}
 
-    blank_widths = _blank_widths_for_question(q)
+    blank_widths = _blank_widths_for_question(q, uniform_blank_width)
     if blank_widths:
         payload["blank_widths"] = blank_widths
 
@@ -245,6 +270,7 @@ def to_material(doc: dict[str, Any], audience: str = "student") -> dict[str, Any
 
     for sec_idx, sec in enumerate(doc.get("sections", [])):
         sec_type = _normalize_section_type_for_print(sec.get("section_type") or "general")
+        uniform_blank_width = _section_uniform_blank_width(sec)
         score_each = sec.get("score_each")
         if score_each is None:
             score_each = 0
@@ -291,6 +317,7 @@ def to_material(doc: dict[str, Any], audience: str = "student") -> dict[str, Any
                     audience=audience,
                     is_first_in_group=(idx_in_grp == 0),
                     shared_images=shared_images,
+                    uniform_blank_width=uniform_blank_width,
                 )
                 total_score += q_score
                 grp_questions.append(proj_q)
@@ -322,4 +349,7 @@ def to_material(doc: dict[str, Any], audience: str = "student") -> dict[str, Any
     }
     if use_math_branch:
         material["math_items"] = math_items
+    minutes = meta.get("minutes")
+    if isinstance(minutes, int) and not isinstance(minutes, bool) and 0 < minutes <= 600:
+        material["minutes"] = minutes
     return material

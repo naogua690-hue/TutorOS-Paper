@@ -73,7 +73,15 @@ const SECTION_TYPE_ALIASES: Record<string, string> = {
   写作: "writing",
   书面表达: "writing",
   作文: "writing",
+  短写作: "writing",
+  看词写句: "writing",
+  造句: "writing",
+  写句子: "writing",
+  句型转换: "short_answer",
+  改错: "short_answer",
+  短文改错: "short_answer",
   任务型阅读: "task_reading",
+  综合: "general",
 };
 
 const TITLE_RE = /^标题\s*[:：]\s*(.*)$/;
@@ -87,6 +95,8 @@ const OPTION_RE = /^([A-H])\s*[.．、]\s*(.*)$/;
 const POINTS_RE = /^分值\s*[:：]\s*(.*)$/;
 const ANSWER_RE = /^答案\s*[:：]\s*(.*)$/;
 const EXPLANATION_RE = /^解析\s*[:：]\s*(.*)$/;
+const RUBRIC_RE = /^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$/;
+const FENCE_RE = /^```[a-zA-Z0-9_-]*\s*$/;
 
 function splitAnswers(rawVal: string): string[] {
   const parts: string[] = [];
@@ -282,6 +292,12 @@ export function parsePasteTextOffline(
 
     const stripped = line.trim();
     if (!stripped) {
+      activeTarget = null;
+      i += 1;
+      continue;
+    }
+
+    if (FENCE_RE.test(stripped)) {
       activeTarget = null;
       i += 1;
       continue;
@@ -528,6 +544,23 @@ export function parsePasteTextOffline(
         if (currentQuestion.span) currentQuestion.span.end = end;
         activeTarget = "explanation";
       }
+      i += 1;
+      continue;
+    }
+
+    m = RUBRIC_RE.exec(stripped);
+    if (m) {
+      if (currentQuestion === null) {
+        addUnparsed(start, end, "无归属的评分字段");
+      } else {
+        const items = m[1]
+          .split(/[|；;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        currentQuestion.rubric.push(...items);
+        if (currentQuestion.span) currentQuestion.span.end = end;
+      }
+      activeTarget = null;
       i += 1;
       continue;
     }

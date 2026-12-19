@@ -9,7 +9,8 @@ test("six distinct teaching tasks, no automatic reading or choice",()=>{
   for(const goal of goals){
     const prompt=externalPrompt(teachingBrief("初二语法，六道填空",["学科：英语",goal]))
     assert.ok(prompt.includes(goal)&&prompt.includes("六道填空"))
-    assert.doesNotMatch(prompt,/180|260|阅读理解|A\. |代入每个结果/)
+    const withoutProtocolList=prompt.split("【四、严格输出协议】")[0]??prompt
+    assert.doesNotMatch(withoutProtocolList,/180|260|阅读理解|A\. |代入每个结果/)
     assert.match(prompt,/【一、需求锁定】/)
     assert.match(prompt,/【二、学科实操硬红线】/)
     assert.match(prompt,/【三、极简好题示范锚点】/)

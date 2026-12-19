@@ -140,6 +140,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             body.get("prompt"),
             limits=body.get("limits"),
             subject_id=body.get("subject_id"),
+            raw_requirement=body.get("raw_requirement"),
         )
 
     @app.post("/api/design/{task}")

@@ -171,6 +171,29 @@ def _choice_columns(options: list[str]) -> int:
     return 4 if limit <= 13 else 2 if limit <= 32 else 1
 
 
+def _group_choice_columns(questions: list[dict]) -> int | None:
+    cols = [_choice_columns(q["options"]) for q in questions if q.get("options")]
+    return min(cols) if cols else None
+
+
+def _norm_dup(text: str) -> str:
+    return re.sub(r"[\s。，,；;：:、.．!?？！]+", "", str(text or "")).lower()
+
+
+def _is_redundant_direction(direction: str, title: str, questions: list[dict]) -> bool:
+    nd = _norm_dup(direction)
+    if not nd:
+        return True
+    nt = _norm_dup(re.sub(r"^[一二三四五六七八九十百]+[、.．]\s*", "", str(title or "")))
+    if nt and nd == nt:
+        return True
+    if len(questions) == 1:
+        ns = _norm_dup(questions[0].get("stem") or "")
+        if ns and (nd == ns or (min(len(nd), len(ns)) >= 12 and (ns in nd or nd in ns))):
+            return True
+    return False
+
+
 def _choice_grid(doc, options: list[str], columns: int, profile: dict) -> None:
     grid = doc.add_table(rows=4 // columns, cols=columns, style="TOSChoices")
     grid.autofit = False
@@ -314,7 +337,7 @@ def _picture(p, image_resolver: ImageResolver | None, block: dict) -> None:
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
 
-def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", subsequent=False, keep_next_question=False):
+def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", subsequent=False, keep_next_question=False, forced_columns: int | None = None):
     payload = q.get("payload") or {}
     stem, parts = _question_parts(paper_text(q["stem"]), payload.get("subparts", []))
     options = q.get("options")
@@ -373,7 +396,11 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         chain.append(p)
     if subsequent and area == "essay_grid" and chain:
         chain[0].paragraph_format.page_break_before = True
-    columns = _choice_columns(options) if options else 1
+    columns = (
+        forced_columns
+        if (options and forced_columns in (1, 2, 4) and len(options) == 4 and not any("\n" in o for o in options))
+        else (_choice_columns(options) if options else 1)
+    )
     if options and columns == 1:
         for i, opt in enumerate(options):
             p = doc.add_paragraph(style="TOSOption")
@@ -451,7 +478,7 @@ def _teacher(doc, no, q, score, profile, quick):
             idx = ord(answers[0]) - 65
             if 0 <= idx < len(q["options"]):
                 content += "　" + q["options"][idx]
-        rich_text(p, _native(content, profile), bold=len(content) < 12)
+        rich_text(p, _native(content, profile), bold=(q.get("qtype") != "writing"))
     explanation = re.sub(r"(?:【|\[)?题库\s*#\s*\d+(?:】|\])?", "", q.get("explanation") or "").strip()
     explanation = _teacher_text(explanation)
     answer_text = "；".join(answers)
@@ -545,12 +572,21 @@ def render_word_bytes(
         edge.set(qn("w:" + key), value)
     border.append(edge)
     meta_p._p.get_or_add_pPr().append(border)
+    minutes = material.get("minutes")
+    has_minutes = isinstance(minutes, int) and not isinstance(minutes, bool) and 0 < minutes <= 600
     if student:
-        identity = f"姓名：{name or '________'}　　班级：______　　日期：________　　得分：____/{total:g}\u00a0分"
+        parts = [f"姓名：{name or '________'}", "班级：______", "日期：________"]
+        if has_minutes:
+            parts.append(f"时长：{minutes}\u00a0分钟")
+        parts.append(f"得分：____/{total:g}\u00a0分")
+        identity = "　　".join(parts)
         run = meta_p.add_run(identity)
         run.font.size, run.bold = Pt(10), False
     else:
-        run = meta_p.add_run(f"{'教师速讲版' if audience == 'teacher_quick' else '教师解析版'} · 共 {total:g} 分")
+        label = f"{'教师速讲版' if audience == 'teacher_quick' else '教师解析版'} · 共 {total:g} 分"
+        if has_minutes:
+            label += f" · 建议时长 {minutes} 分钟"
+        run = meta_p.add_run(label)
         run.font.size, run.bold = Pt(11), False
 
     no = section_no = 0
@@ -573,12 +609,14 @@ def render_word_bytes(
         points = heading.add_run(f"（{score_note}共 {sum(scores):g} 分）")
         points.bold, points.font.size = False, Pt(profile["direction_pt"])
         points._r.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), "宋体")
-        if student and direction:
+        if student and direction and not _is_redundant_direction(direction, section["title"], rows):
             doc.add_paragraph(direction, "TOSDirection").paragraph_format.keep_with_next = True
 
+        section_choice_cols = _group_choice_columns(rows)
         for index, group in enumerate(bundles):
             questions = group["questions"]
             passage = group.get("passage_body")
+            group_choice_cols = _group_choice_columns(questions) if passage else section_choice_cols
             shared = passage_payload(questions[0]) if student else {}
             keep_reading_group = bool(
                 student
@@ -640,6 +678,7 @@ def render_word_bytes(
                         direction=direction or "",
                         subsequent=subsequent,
                         keep_next_question=keep_reading_group and qi < len(questions) - 1,
+                        forced_columns=group_choice_cols,
                     )
 
     stream = BytesIO()

@@ -100,7 +100,7 @@ class _Writer:
             elif isinstance(n, s.BlankSlot):
                 if self.printed:
                     # An inline box stays on the baseline and never wraps inside a cloze number or away from its clue.
-                    body = "___" + n.index + "___" if n.index else "_" * min(18, max(4, round(n.width_mm/3.6)))
+                    body = "___" + n.index + "___" if n.index else "_" * min(32, max(4, round(n.width_mm/3.6)))
                     blank_typ = f"#text({string(body)})"
                     if idx + 1 < len(nodes) and isinstance(nodes[idx + 1], s.TextRun):
                         nxt = nodes[idx + 1]

@@ -40,12 +40,20 @@ def essay_cell_mm(stem, direction, profile, rows=ESSAY_ROWS):
 
 
 _CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_EN_NUM = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+}
+_NUM_TOKEN = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[一二两三四五六七八九十\d]{1,2})"
 
 
 def _parse_count(token):
     token = (token or "").strip()
     if token.isdigit():
         return int(token)
+    low = token.lower()
+    if low in _EN_NUM:
+        return _EN_NUM[low]
     if token in _CN_NUM:
         return _CN_NUM[token]
     if token.startswith("十") and len(token) == 2 and token[1] in _CN_NUM:
@@ -72,7 +80,10 @@ def _writing_lines(q, stem, profile):
         return "lines", max(3, ceil(limit / 10) + 1)
     if profile.get("numbered_paragraphs") and re.search(r"微写作|片段写作|小练笔", combined):
         return "lines", 6
-    sent_pat = r"(?:写|仿写|造|写出|编写|造出)\s*([一二两三四五六七八九十\d]{1,2})\s*(?:个?句子|句|条)|([一二两三四五六七八九十\d]{1,2})\s*(?:English\s+)?sentences?"
+    sent_pat = (
+        rf"(?:写|仿写|造|写出|编写|造出)\s*({_NUM_TOKEN})\s*(?:个?句子|句|条)"
+        rf"|({_NUM_TOKEN})\s*(?:English\s+|complete\s+|short\s+)?sentences?"
+    )
     for text in (stem, combined):
         m = re.search(sent_pat, text, re.I)
         if m:
@@ -143,7 +154,7 @@ def part_lines(parts, lines):
 def section_break(kind, first, profile, previous):
     area, lines = answer_area(first, kind, profile)
     return previous and (kind == "cloze" or area == "essay_grid" or
-                         (kind == "writing" and area == "lines" and lines >= 8))
+                         (kind == "writing" and area == "lines" and lines >= 10))
 
 
 def print_instruction(base, kind):

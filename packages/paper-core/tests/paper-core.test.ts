@@ -193,8 +193,10 @@ test("assignUnparsedBlockToGroup moves block cleanly and buildAiQuestionPrompt p
     difficulty: "中等",
   });
   assert.match(prompt, /标题：九年级数学二次函数练习卷/);
-  assert.match(prompt, /大题：选择题 \| choice \| 3/);
+  assert.match(prompt, /大题：选择题 \| 选择题 \| 3（共 4 题）/);
   assert.match(prompt, /共输出 4 题/);
+  assert.doesNotMatch(prompt, /（主题干/);
+  assert.match(prompt, /\n\n【四、严格输出协议】/);
 
   const wbPrompt = buildAiQuestionPrompt({
     mode: "single",
@@ -210,6 +212,7 @@ test("assignUnparsedBlockToGroup moves block cleanly and buildAiQuestionPrompt p
   assert.match(wbPrompt, /材料结束/);
   assert.match(wbPrompt, /组结束/);
   assert.match(wbPrompt, /贴近浙江中考风格/);
+  assert.doesNotMatch(wbPrompt, /arrive at the station/);
 
   const bpPrompt = buildAiQuestionPrompt({
     mode: "blueprint",
@@ -221,9 +224,9 @@ test("assignUnparsedBlockToGroup moves block cleanly and buildAiQuestionPrompt p
     ],
   });
   assert.match(bpPrompt, /共 6 题/);
-  assert.match(bpPrompt, /大题：选择题 \| choice \| 4/);
-  assert.match(bpPrompt, /大题：解答题 \| solution \| 10/);
-  assert.match(bpPrompt, /5\. （主题干/);
+  assert.match(bpPrompt, /大题：选择题 \| 选择题 \| 4（共 4 题）/);
+  assert.match(bpPrompt, /大题：解答题 \| 解答题 \| 10（共 2 题）/);
+  assert.doesNotMatch(bpPrompt, /（主题干/);
 
   const adaptPrompt = buildAiQuestionPrompt({
     mode: "adapt",
@@ -413,7 +416,8 @@ test("snapshotToTypstSource renders 2x2 option grid, grade metadata, and student
 
   const studentTyp = snapshotToTypstSource(projectDocumentForAudience(doc, "student"));
   assert.match(studentTyp, /年级：九年级/);
-  assert.match(studentTyp, /#grid\(columns: \(1fr, 1fr\),/);
+  assert.match(studentTyp, /#grid\(columns: \(1fr, 1fr, 1fr, 1fr\),/);
+  assert.match(studentTyp, /第 #counter\(page\)\.display\(\) 页 \/ 共 #counter\(page\)\.final\(\)\.first\(\) 页/);
   const studentLineCount = (studentTyp.match(/#line\(length: 100%, stroke: 0\.4pt \+ gray\)/g) ?? []).length;
   // solution default 4 + explicit 0 + writing default 8 = 12
   assert.equal(studentLineCount, 12);
@@ -719,5 +723,34 @@ test("No subject silently supplies a task, reading length, difficulty or questio
     const prompt=buildAiQuestionPrompt({subjectId,topic:"巩固本单元"})
     assert.match(prompt,/巩固本单元/)
     assert.doesNotMatch(prompt,/180|260|中等|A\. |干扰项|共输出 5|分点表述/)
+    assert.doesNotMatch(prompt,/arrive at the station/)
+    assert.match(prompt,/\n\n【四、严格输出协议】/)
   }
+})
+
+test("English prompt anchors route by intent and parsePasteTextOffline supports fences, Chinese types, and rubric",()=>{
+  const selfWrite=buildAiQuestionPrompt({subjectId:"english",extraRequirements:"自己写昨天晚上在干什么却总漏掉助动词，四道小练习"})
+  assert.match(selfWrite,/看词写句 \| 看词写句/)
+  assert.doesNotMatch(selfWrite,/arrive at the station/)
+
+  const passage=buildAiQuestionPrompt({subjectId:"english",extraRequirements:"1 篇阅读（3 题）+ 1 篇语法填空（5 空）+ 1 道短写作"})
+  assert.match(passage,/语法填空 \| 语法填空/)
+  assert.match(passage,/材料：[\s\S]*材料结束[\s\S]*组结束/)
+  assert.doesNotMatch(passage,/arrive at the station/)
+
+  const pasted=[
+    "```text",
+    "标题：校园小练",
+    "大题：看词写句 | 看词写句 | 3",
+    "说明：根据提示写句子。",
+    "1. Emma / read / yesterday evening",
+    "答案：Emma was reading yesterday evening.",
+    "解析：合理即可。",
+    "评分：时态正确；主谓一致",
+    "```",
+  ].join("\n")
+  const parsed=parsePasteTextOffline(pasted,{subject_id:"english"})
+  assert.equal(parsed.summary.unparsed_count,0)
+  assert.equal(parsed.draft.sections[0].section_type,"writing")
+  assert.deepEqual(parsed.draft.sections[0].groups[0].questions[0].rubric,["时态正确","主谓一致"])
 })

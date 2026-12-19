@@ -83,7 +83,7 @@ def setup_document(names, target_date, duration_minutes, *, exam_layout: bool = 
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
     if exam_layout:
         footer.add_run("第 ")
-    fields = (("PAGE", " 页，共 " if unified else " 页 / 共 "), ("NUMPAGES", " 页"))
+    fields = (("PAGE", " 页 / 共 "), ("NUMPAGES", " 页"))
     for code, tail in fields if exam_layout else (("PAGE", ""),):
         field = OxmlElement("w:fldSimple")
         field.set(qn("w:instr"), code)

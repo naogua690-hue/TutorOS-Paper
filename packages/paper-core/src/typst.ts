@@ -83,11 +83,24 @@ export function snapshotToTypstSource(
   if (snapshot.meta.grade) {
     metaParts.push(`年级：${escTypst(snapshot.meta.grade)}`);
   }
+  if (typeof snapshot.meta.minutes === "number" && snapshot.meta.minutes > 0) {
+    metaParts.push(`建议时长：${snapshot.meta.minutes} 分钟`);
+  }
   metaParts.push(`总分：${snapshot.total_score} 分`);
   metaParts.push(snapshot.audience === "student" ? "学生卷" : "教师解析版");
 
+  const identityParts = [
+    "#box[姓名：________]",
+    "#box[班级：______]",
+    "#box[日期：________]",
+    ...(typeof snapshot.meta.minutes === "number" && snapshot.meta.minutes > 0
+      ? [`#box[时长：${snapshot.meta.minutes} 分钟]`]
+      : []),
+    `#box[得分：____/${snapshot.total_score} 分]`,
+  ];
+
   const lines: string[] = [
-    '#set page(paper: "a4", margin: (x: 18mm, y: 18mm))',
+    '#set page(paper: "a4", margin: (x: 18mm, y: 18mm), footer: align(center)[#context [第 #counter(page).display() 页 / 共 #counter(page).final().first() 页]])',
     '#set text(font: ("SimSun", "Noto Serif CJK SC", "Times New Roman"), size: 10.5pt, lang: "zh")',
     '#set par(leading: 0.72em)',
     "",
@@ -95,20 +108,57 @@ export function snapshotToTypstSource(
     ...(snapshot.audience === "student"
       ? [
           `#align(center)[#text(size: 9.5pt)[${metaParts.join(" · ")}]]`,
-          `#block(width: 100%, above: 2pt, below: 4pt)[#text(size: 9.5pt)[#box[姓名：________]#h(1fr)#box[班级：______]#h(1fr)#box[日期：________]#h(1fr)#box[得分：____/${snapshot.total_score} 分]]]`,
+          `#block(width: 100%, above: 2pt, below: 4pt)[#text(size: 9.5pt)[${identityParts.join("#h(1fr)")}]]`,
         ]
       : [`#align(center)[#text(size: 9.5pt)[${metaParts.join(" · ")}]]`]),
     "#line(length: 100%, stroke: 0.6pt)",
     "",
   ];
 
+  const normDup = (t: string) => t.replace(/[\s。，,；;：:、.．!?？！]+/g, "").toLowerCase();
+  const isRedundantDir = (dir: string, heading: string, qs: { stem: string }[]) => {
+    const nd = normDup(dir);
+    if (!nd) return true;
+    const nh = normDup(heading.replace(/^[一二三四五六七八九十百]+[、.．]\s*/, "").replace(/（[^）]*分）$/, ""));
+    if (nh && nd === nh) return true;
+    if (qs.length === 1) {
+      const ns = normDup(qs[0].stem || "");
+      if (ns && (nd === ns || (Math.min(nd.length, ns.length) >= 12 && (ns.includes(nd) || nd.includes(ns))))) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const choiceCols = (options: { text: string }[]): number => {
+    if (options.length !== 4 || options.some((o) => o.text.includes("\n"))) return 1;
+    const span = (s: string) => {
+      const plain = s.replace(/\\(?:frac|mathrm|text)|[$}{]/g, "");
+      let w = 0;
+      for (const ch of plain) w += ch.charCodeAt(0) < 128 ? 1 : 2;
+      return w;
+    };
+    const limit = Math.max(...options.map((o) => span(o.text)));
+    return limit <= 13 ? 4 : limit <= 32 ? 2 : 1;
+  };
+  const groupChoiceCols = (qs: { options?: { text: string }[] }[]): number | null => {
+    const cols = qs.filter((q) => q.options && q.options.length > 0).map((q) => choiceCols(q.options!));
+    return cols.length > 0 ? Math.min(...cols) : null;
+  };
+
   let qNo = 0;
   for (const sec of snapshot.sections) {
+    const allSecQs = sec.groups.flatMap((g) => g.questions);
+    const secChoiceCols = groupChoiceCols(allSecQs);
     lines.push(`#text(size: 11.5pt, weight: "bold")[${escTypst(sec.display_heading)}]`);
-    if (snapshot.audience === "student" && sec.student_direction) {
+    if (
+      snapshot.audience === "student" &&
+      sec.student_direction &&
+      !isRedundantDir(sec.student_direction, sec.display_heading, allSecQs)
+    ) {
       lines.push(`#text(size: 9.5pt)[${escTypst(sec.student_direction)}]`);
     }
     for (const grp of sec.groups) {
+      const grpChoiceCols = grp.passage_body ? groupChoiceCols(grp.questions) : secChoiceCols;
       if (grp.word_bank && grp.word_bank.length > 0) {
         const bankText = grp.word_bank.map((w) => escTypst(w)).join("   ");
         lines.push(`#box(stroke: 0.5pt, inset: 6pt, width: 100%)[备选词：${bankText}]`);
@@ -132,12 +182,23 @@ export function snapshotToTypstSource(
         qNo += 1;
         lines.push(`${qNo}. ${richTextToTypst(q.stem)}`);
         if (q.options && q.options.length > 0) {
-          const cells = q.options
-            .map((opt) => `[${escTypst(opt.key)}. ${richTextToTypst(opt.text)}]`)
-            .join(", ");
-          lines.push(
-            `#pad(left: 1.2em)[#grid(columns: (1fr, 1fr), column-gutter: 12pt, row-gutter: 4pt, ${cells})]`
-          );
+          const cols =
+            grpChoiceCols && q.options.length === 4 && !q.options.some((o) => o.text.includes("\n"))
+              ? grpChoiceCols
+              : choiceCols(q.options);
+          if (cols === 1) {
+            for (const opt of q.options) {
+              lines.push(`#pad(left: 1.2em)[${escTypst(opt.key)}. ${richTextToTypst(opt.text)}]`);
+            }
+          } else {
+            const cells = q.options
+              .map((opt) => `[${escTypst(opt.key)}. ${richTextToTypst(opt.text)}]`)
+              .join(", ");
+            const colSpec = `(${Array.from({ length: cols }, () => "1fr").join(", ")})`;
+            lines.push(
+              `#pad(left: 1.2em)[#grid(columns: ${colSpec}, column-gutter: 12pt, row-gutter: 4pt, ${cells})]`
+            );
+          }
         }
         for (const m of q.media) {
           if (m.type === "image" && imagePathByAssetId[m.asset_id]) {
@@ -174,10 +235,18 @@ export function snapshotToTypstSource(
               if (limit >= 40) return Math.min(10, Math.max(6, Math.ceil(limit / 10) + 2));
               return Math.max(3, Math.ceil(limit / 10) + 1);
             }
-            const sents = combined.match(/(?:写|仿写|造)\s*([一二两三四五六七八九十\d]{1,2})\s*(?:个?句子|句)/);
+            const enNum: Record<string, number> = {
+              one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
+              seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+            };
+            const cnNum: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+            const numTok = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[一二两三四五六七八九十\\d]{1,2})";
+            const sentRe = new RegExp(`(?:写|仿写|造|写出|编写|造出)\\s*(${numTok})\\s*(?:个?句子|句|条)|(${numTok})\\s*(?:English\\s+|complete\\s+|short\\s+)?sentences?`, "i");
+            const sents = combined.match(sentRe);
             if (sents) {
-              const map: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
-              const n = /^\d+$/.test(sents[1]) ? Number(sents[1]) : (map[sents[1]] ?? 3);
+              const tok = (sents[1] || sents[2] || "").trim();
+              const low = tok.toLowerCase();
+              const n = /^\d+$/.test(tok) ? Number(tok) : (enNum[low] ?? cnNum[tok] ?? 3);
               return Math.max(2, Math.min(10, n + (n <= 5 ? 1 : 2)));
             }
             if (/写一段话|短段|小段|a\s+(?:short\s+)?paragraph/i.test(combined)) return 5;
