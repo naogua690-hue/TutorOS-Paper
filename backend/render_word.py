@@ -634,11 +634,11 @@ def render_word_bytes(
         if student and direction and not _is_redundant_direction(direction, section["title"], rows):
             doc.add_paragraph(direction, "TOSDirection").paragraph_format.keep_with_next = True
 
-        section_choice_cols = _group_choice_columns(rows)
+        section_choice_cols = _group_choice_columns(rows) if kind == "reading" else None
         for index, group in enumerate(bundles):
             questions = group["questions"]
             passage = group.get("passage_body")
-            group_choice_cols = _group_choice_columns(questions) if passage else section_choice_cols
+            group_choice_cols = _group_choice_columns(questions) if (kind == "reading" or passage) else section_choice_cols
             shared = passage_payload(questions[0]) if student else {}
             keep_reading_group = bool(
                 student

@@ -5,6 +5,7 @@ import {usePages} from "./capture"
 import {MethodDesk,type Method} from "./Design"
 import {useConnection} from "./Connection"
 import {RegionSpecDialog,type RegionSpecItem} from "./RegionSpecDialog"
+import {RegionPicker} from "./RegionPicker"
 import { teachingModes, teachingBrief, externalPrompt, regionSpecContextLine } from "../../../packages/paper-core/src/prompt"
 import { generateEntityId } from "../../../packages/paper-core/src/document"
 
@@ -20,10 +21,14 @@ const scenes = {
   考前复习:"考哪些内容？例如，八年级英语前三单元，重点练易错的时态。",
   综合试卷:"例如，初二数学期中卷，90 分钟，100 分，最后两题拉开差距。"
 }
-const chipGroups = [
-  { label: "年级", values: ["七年级", "八年级", "九年级"] },
-  { label: "学情", values: ["刚刚学完", "基础薄弱", "经常出错", "正常巩固", "想拔高"] },
-  { label: "时长", values: ["5分钟", "10分钟", "20分钟", "40分钟"] },
+const gradeStages: { key: "primary" | "junior" | "senior"; label: string; grades: string[] }[] = [
+  { key: "primary", label: "小学", grades: ["一年级", "二年级", "三年级", "四年级", "五年级", "六年级"] },
+  { key: "junior", label: "初中", grades: ["七年级", "八年级", "九年级"] },
+  { key: "senior", label: "高中", grades: ["高一", "高二", "高三"] },
+]
+const otherChipGroups = [
+  { idx: 1, label: "学情", values: ["刚刚学完", "基础薄弱", "经常出错", "正常巩固", "想拔高"] },
+  { idx: 2, label: "时长", values: ["5分钟", "10分钟", "20分钟", "40分钟"] },
 ]
 type Props={
   variant:string;current:boolean; offline:boolean; recent:PaperListItem[]; profile:PrintProfile
@@ -74,6 +79,7 @@ export function Start(p:Props){
   const [scene,setScene]=useState<keyof typeof scenes|undefined>(p.variant?"错题变式":undefined)
   const [ref,setRef]=useState(p.variant)
   const [chipsOpen,setChipsOpen]=useState(true)
+  const [gradeStage,setGradeStage]=useState<"primary"|"junior"|"senior">("junior")
   const [choices,setChoices]=useState(["","",""])
   const [subject,setSubject]=useState(p.initial==="home"?"":p.subject)
   const {model,panel}=useConnection(p.offline)
@@ -187,7 +193,7 @@ export function Start(p:Props){
   const showPrompt=()=>{setPrecise(brief);setAssistant(prompt);setCopied(false)}
   const selectedChipSummary=choices.filter(Boolean).join(" · ")
   const focus=<div className="focusFields">
-    <label>地区<input aria-label="地区" value={region} placeholder="如 浙江温州" onChange={e=>setRegion(e.target.value)}/></label>
+    <div className="fieldBox"><span className="fieldTitle">地区</span><RegionPicker value={region} onChange={setRegion} placeholder="选择或输入省市"/></div>
     <label>教材版本<input aria-label="教材版本" value={edition} placeholder="版本与册次" onChange={e=>{remember("edition."+kind,e.target.value);setEdition(e.target.value)}}/></label>
     <label>单元或考点<input aria-label="单元或考点" value={unit} placeholder="单元标题或知识点" onChange={e=>setUnit(e.target.value)}/></label>
   </div>
@@ -224,11 +230,23 @@ export function Start(p:Props){
             </button>
           </div>
           {chipsOpen&&<div className="padChips">
-            {chipGroups.map((g,i)=><div key={g.label} className="chipRow" role="group" aria-label={g.label}>
+            <div className="chipRow" role="group" aria-label="年级">
+              <span className="chipLabel">年级</span>
+              <div className="chipItems">
+                <span className="stageTabs" role="tablist" aria-label="学段">
+                  {gradeStages.map(st=><button type="button" key={st.key} role="tab" aria-selected={gradeStage===st.key}
+                    className={`stageTab${gradeStage===st.key?" is-active":""}`}
+                    onClick={()=>setGradeStage(st.key)}>{st.label}</button>)}
+                </span>
+                {(gradeStages.find(st=>st.key===gradeStage)?.grades??[]).map(v=><button type="button" key={v} className="quickChip" aria-pressed={choices[0]===v}
+                  onClick={()=>setChoices(prev=>[prev[0]===v?"":v,prev[1],prev[2]])}>{v}</button>)}
+              </div>
+            </div>
+            {otherChipGroups.map(g=><div key={g.label} className="chipRow" role="group" aria-label={g.label}>
               <span className="chipLabel">{g.label}</span>
               <div className="chipItems">
-                {g.values.map(v=><button type="button" key={v} className="quickChip" aria-pressed={choices[i]===v}
-                  onClick={()=>setChoices(prev=>prev.map((c,j)=>i===j?(c===v?"":v):c))}>{v}</button>)}
+                {g.values.map(v=><button type="button" key={v} className="quickChip" aria-pressed={choices[g.idx]===v}
+                  onClick={()=>setChoices(prev=>prev.map((c,j)=>g.idx===j?(c===v?"":v):c))}>{v}</button>)}
               </div>
             </div>)}
           </div>}

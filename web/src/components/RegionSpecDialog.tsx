@@ -47,13 +47,32 @@ export function RegionSpecDialog({
   const [feedback, setFeedback] = useState("")
   const [error, setError] = useState("")
 
-  const loadList = useCallback(async () => {
+  const loadList = useCallback(async (autoSelect?: { region: string; subjectId: string; grade: string }) => {
     if (offline) return
     try {
       const r = await fetch("/api/region-specs", { cache: "no-store" })
       if (!r.ok) return
       const data = await r.json()
-      setSpecs(Array.isArray(data.specs) ? data.specs : [])
+      const list: RegionSpecItem[] = Array.isArray(data.specs) ? data.specs : []
+      setSpecs(list)
+      if (autoSelect && list.length > 0) {
+        const reg = autoSelect.region.trim()
+        const exact = list.find(
+          (item) =>
+            reg &&
+            (item.region === reg || reg.includes(item.region) || item.region.includes(reg)) &&
+            item.subject_id === autoSelect.subjectId &&
+            (!autoSelect.grade || !item.grade || item.grade === autoSelect.grade)
+        )
+        if (exact) {
+          setEditingId(exact.id)
+          setName(exact.name)
+          setRegion(exact.region)
+          setSubjectId(exact.subject_id)
+          setGrade(exact.grade)
+          setSpecText(exact.spec_text)
+        }
+      }
     } catch {
       // Quietly handle unavailable server
     }
@@ -63,8 +82,9 @@ export function RegionSpecDialog({
     const dlg = dialogRef.current
     if (!dlg) return
     if (open) {
+      const nextSubj = defaultSubjectId && defaultSubjectId !== "general" ? defaultSubjectId : "english"
       setRegion(defaultRegion)
-      setSubjectId(defaultSubjectId && defaultSubjectId !== "general" ? defaultSubjectId : "english")
+      setSubjectId(nextSubj)
       setGrade(defaultGrade)
       setEditingId(null)
       setName("")
@@ -72,7 +92,7 @@ export function RegionSpecDialog({
       setSampleRaw("")
       setFeedback("")
       setError("")
-      void loadList()
+      void loadList({ region: defaultRegion, subjectId: nextSubj, grade: defaultGrade })
       if (!dlg.open) dlg.showModal()
     } else if (dlg.open) {
       dlg.close()
@@ -235,7 +255,7 @@ export function RegionSpecDialog({
         <div className="regionGrid">
           <label>
             地区
-            <input value={region} onChange={(e) => setRegion(e.target.value)} placeholder="如 浙江温州" />
+            <input value={region} onChange={(e) => setRegion(e.target.value)} placeholder="选择或输入省市" />
           </label>
           <label>
             学科
@@ -247,13 +267,13 @@ export function RegionSpecDialog({
           </label>
           <label>
             年级（留空通用）
-            <input value={grade} onChange={(e) => setGrade(e.target.value)} placeholder="如 八年级" />
+            <input value={grade} onChange={(e) => setGrade(e.target.value)} placeholder="如 八年级 / 高一" />
           </label>
         </div>
         <div className="regionMetaRow">
           <label>
             卡片名称
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="如 温州八年级英语常规卷" />
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="如 当地八年级英语常规卷" />
           </label>
         </div>
         <label>
@@ -287,9 +307,12 @@ export function RegionSpecDialog({
 
       {specs.length > 0 && (
         <div className="regionList">
-          <strong>已保存的规格卡（{specs.length}）</strong>
+          <div className="regionListHead">
+            <strong>已保存的规格卡（{specs.length}）</strong>
+            <span className="muted">点「编辑」即可载入上方修改</span>
+          </div>
           {specs.map((item) => (
-            <div key={item.id} className="methodRow regionItem">
+            <div key={item.id} className={`methodRow regionItem${editingId === item.id ? " is-editing" : ""}`}>
               <div>
                 <strong>{item.name}</strong>
                 <small>
