@@ -86,6 +86,17 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
+        repo_root = Path(__file__).resolve().parent.parent
+        for candidate in (
+            repo_root / "web" / "dist" / "favicon.ico",
+            repo_root / "assets" / "tutoros-paper.ico",
+        ):
+            if candidate.is_file():
+                return Response(
+                    content=candidate.read_bytes(),
+                    media_type="image/x-icon",
+                    headers={"Cache-Control": "public, max-age=86400"},
+                )
         return Response(status_code=204)
 
     @app.get("/api/health")

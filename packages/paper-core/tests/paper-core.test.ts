@@ -12,6 +12,7 @@ import {
   assignUnparsedBlockToGroup,
   buildAiQuestionPrompt,
   buildPaperBundle,
+  buildTypstPackage,
   canRedo,
   canUndo,
   collectReferencedAssetIds,
@@ -619,4 +620,96 @@ test("snapshotToTypstSource maps image asset paths when provided", () => {
   });
   assert.match(typ, new RegExp(`#image\\("assets/${grpAssetId}\\.png"`));
   assert.match(typ, new RegExp(`#image\\("assets/${qAssetId}\\.jpg"`));
+});
+
+test("buildTypstPackage outputs self-contained .typ.zip with images and plain .typ without images", async () => {
+  const grpAssetId = "6".repeat(64);
+  const qAssetId = "7".repeat(64);
+  const spAssetId = "8".repeat(64);
+  const missingAssetId = "9".repeat(64);
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x11, 0x22]);
+  const jpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x33, 0x44, 0x55]);
+
+  // Case 1: no images -> plain .typ
+  let plainDoc = createEmptyDraft("math", "无图试卷");
+  plainDoc = addSection(plainDoc, { title: "选择题", section_type: "choice", score_each: 3 });
+  const plainSnap = projectDocumentForAudience(plainDoc, "student");
+  const plainPkg = buildTypstPackage(plainSnap, "无图试卷-student.typ");
+  assert.equal(plainPkg.isZip, false);
+  assert.equal(plainPkg.filename, "无图试卷-student.typ");
+  assert.equal(plainPkg.mimeType, "text/plain;charset=utf-8");
+  assert.equal(plainPkg.assetCount, 0);
+  assert.deepEqual(plainPkg.missingAssetIds, []);
+  assert.equal(new TextDecoder().decode(plainPkg.bytes), plainPkg.typSource);
+
+  // Case 2: cached images + 1 missing image -> self-contained .typ.zip
+  let imgDoc = createEmptyDraft("math", "含图试卷");
+  imgDoc = addSection(imgDoc, { title: "解答题", section_type: "solution", score_each: 10 });
+  const sec = imgDoc.sections[0];
+  const grp = sec.groups[0];
+  const q = grp.questions[0];
+  imgDoc = {
+    ...imgDoc,
+    sections: [
+      {
+        ...sec,
+        groups: [
+          {
+            ...grp,
+            media: [{ type: "image", asset_id: grpAssetId, alt: "材料图" }],
+            questions: [
+              {
+                ...q,
+                stem: "结合图形作答",
+                media: [
+                  { type: "image", asset_id: qAssetId, alt: "题图" },
+                  { type: "image", asset_id: missingAssetId, alt: "缺图" },
+                ],
+                subparts: [
+                  {
+                    id: "sp_1",
+                    stem: "小问一",
+                    answers: ["略"],
+                    media: [{ type: "image", asset_id: spAssetId, alt: "小问图" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const imgSnap = projectDocumentForAudience(imgDoc, "student");
+  const zipPkg = buildTypstPackage(imgSnap, "含图试卷-student.typ", {
+    [grpAssetId]: { bytes: pngBytes, ext: "png" },
+    [qAssetId]: { bytes: jpgBytes, ext: "jpg" },
+    [spAssetId]: { bytes: pngBytes, ext: ".PNG" },
+  });
+  assert.equal(zipPkg.isZip, true);
+  assert.equal(zipPkg.filename, "含图试卷-student.typ.zip");
+  assert.equal(zipPkg.mimeType, "application/zip");
+  assert.equal(zipPkg.assetCount, 3);
+  assert.deepEqual(zipPkg.missingAssetIds, [missingAssetId]);
+
+  const entries = await parseZip(zipPkg.bytes);
+  assert.ok(entries["含图试卷-student.typ"]);
+  assert.deepEqual(entries[`assets/${grpAssetId}.png`], pngBytes);
+  assert.deepEqual(entries[`assets/${qAssetId}.jpg`], jpgBytes);
+  assert.deepEqual(entries[`assets/${spAssetId}.png`], pngBytes);
+  assert.equal(entries[`assets/${missingAssetId}.png`], undefined);
+
+  const typInsideZip = new TextDecoder().decode(entries["含图试卷-student.typ"]);
+  assert.match(typInsideZip, new RegExp(`#image\\("assets/${grpAssetId}\\.png"`));
+  assert.match(typInsideZip, new RegExp(`#image\\("assets/${qAssetId}\\.jpg"`));
+  assert.match(typInsideZip, new RegExp(`#image\\("assets/${spAssetId}\\.png"`));
+  assert.doesNotMatch(typInsideZip, new RegExp(missingAssetId));
+
+  // Case 3: only uncached image references -> plain .typ with missingAssetIds reported
+  const missingOnlyPkg = buildTypstPackage(imgSnap, "全缺图.typ", {});
+  assert.equal(missingOnlyPkg.isZip, false);
+  assert.equal(missingOnlyPkg.filename, "全缺图.typ");
+  assert.equal(missingOnlyPkg.assetCount, 0);
+  assert.equal(missingOnlyPkg.missingAssetIds.length, 4);
 });

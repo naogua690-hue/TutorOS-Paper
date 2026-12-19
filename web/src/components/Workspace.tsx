@@ -719,6 +719,7 @@ export function Workspace() {
   const handleOfflineMobileDocx = async () => {
     try {
       const assets: Record<string, { bytes: Uint8Array; ext?: string }> = {};
+      const missingAssetIds: string[] = [];
       const ids = collectReferencedAssetIds(doc as any);
       await Promise.all(
         ids.map(async (id) => {
@@ -734,11 +735,13 @@ export function Workspace() {
                 const ct = resp.headers.get("content-type") || "";
                 const ext = ct.includes("jpeg") ? "jpg" : ct.includes("webp") ? "webp" : "png";
                 assets[id] = { bytes: new Uint8Array(await resp.arrayBuffer()), ext };
+                return;
               }
             } catch {
-              // Ignore network errors when asset is not cached
+              // Record missing asset below
             }
           }
+          missingAssetIds.push(id);
         })
       );
       const snapshot = projectDocumentForAudience(doc as any, audience);
@@ -748,7 +751,13 @@ export function Workspace() {
         docxBytes,
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
       );
-      setToastMsg("已本地离线生成 Word (.docx)");
+      if (missingAssetIds.length > 0) {
+        setToastMsg(
+          `已本地离线生成 Word (.docx)，注意：${missingAssetIds.length} 张图片未缓存，未能嵌入`
+        );
+      } else {
+        setToastMsg("已本地离线生成 Word (.docx)");
+      }
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : "离线生成 Word 失败");
     }
@@ -1054,12 +1063,16 @@ export function Workspace() {
                 const snapshot = projectDocumentForAudience(doc as any, audience);
                 void exportTypstSourceFile(snapshot, `${doc.meta.title || "paper"}-${audience}.typ`)
                   .then((res) => {
-                    if (res.missingAssetIds.length > 0) {
+                    if (res.isZip && res.missingAssetIds.length > 0) {
                       setToastMsg(
-                        `已导出 .typ（${res.assetCount} 张图已映射，${res.missingAssetIds.length} 张未缓存）`
+                        `已导出 .typ.zip（含 ${res.assetCount} 张图片文件，另有 ${res.missingAssetIds.length} 张未缓存缺图）`
                       );
-                    } else if (res.assetCount > 0) {
-                      setToastMsg(`已导出 .typ（含 ${res.assetCount} 张图片路径映射）`);
+                    } else if (res.isZip) {
+                      setToastMsg(`已导出 .typ.zip（含 ${res.assetCount} 张图片文件）`);
+                    } else if (res.missingAssetIds.length > 0) {
+                      setToastMsg(
+                        `已导出 .typ（${res.missingAssetIds.length} 张图片未缓存，未打包图片）`
+                      );
                     } else {
                       setToastMsg("已导出 Typst 源码 (.typ)");
                     }

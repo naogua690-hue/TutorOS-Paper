@@ -1,4 +1,44 @@
-import type { FilteredPaperSnapshot } from "./types.ts";
+import type { FilteredPaperSnapshot, MediaItem } from "./types.ts";
+import { buildStoredZip, type ZipEntry } from "./zip.ts";
+
+export interface TypstAssetInput {
+  bytes: Uint8Array;
+  ext?: string;
+}
+
+export interface TypstPackageResult {
+  filename: string;
+  mimeType: string;
+  bytes: Uint8Array;
+  isZip: boolean;
+  typSource: string;
+  assetCount: number;
+  missingAssetIds: string[];
+}
+
+export function collectSnapshotAssetIds(snapshot: FilteredPaperSnapshot): string[] {
+  const ids = new Set<string>();
+  const scan = (items: MediaItem[] | undefined) => {
+    if (!items) return;
+    for (const m of items) {
+      if (m.type === "image" && m.asset_id) {
+        ids.add(m.asset_id);
+      }
+    }
+  };
+  for (const sec of snapshot.sections) {
+    for (const grp of sec.groups) {
+      scan(grp.media);
+      for (const q of grp.questions) {
+        scan(q.media);
+        for (const sp of q.subparts ?? []) {
+          scan(sp.media);
+        }
+      }
+    }
+  }
+  return Array.from(ids);
+}
 
 function escTypst(text: string): string {
   return text.replace(/([#*_`\\<>@[\]])/g, "\\$1");
@@ -108,6 +148,11 @@ export function snapshotToTypstSource(
         }
         q.subparts.forEach((part, idx) => {
           lines.push(`  (${idx + 1}) ${richTextToTypst(part.stem)}`);
+          for (const m of part.media ?? []) {
+            if (m.type === "image" && imagePathByAssetId[m.asset_id]) {
+              lines.push(`  #align(center)[#image("${imagePathByAssetId[m.asset_id]}", width: 64mm)]`);
+            }
+          }
           if (snapshot.audience !== "student" && part.answers && part.answers.length > 0) {
             lines.push(
               `  #text(fill: rgb("#1d4ed8"))[小问答案：${richTextToTypst(part.answers.join("；"))}]`
@@ -146,4 +191,68 @@ export function snapshotToTypstSource(
   }
 
   return lines.join("\n");
+}
+
+function normalizeTypFilename(filename: string): string {
+  const cleaned = filename.replace(/[\\/:*?"<>|]/g, "_").trim() || "paper";
+  if (cleaned.toLowerCase().endsWith(".typ.zip")) {
+    return cleaned.slice(0, -4);
+  }
+  if (cleaned.toLowerCase().endsWith(".typ")) {
+    return cleaned;
+  }
+  return `${cleaned}.typ`;
+}
+
+export function buildTypstPackage(
+  snapshot: FilteredPaperSnapshot,
+  filename: string,
+  assets: Record<string, TypstAssetInput | Uint8Array> = {}
+): TypstPackageResult {
+  const typFilename = normalizeTypFilename(filename);
+  const ids = collectSnapshotAssetIds(snapshot);
+  const imagePathByAssetId: Record<string, string> = {};
+  const assetEntries: ZipEntry[] = [];
+  const missingAssetIds: string[] = [];
+
+  for (const id of ids) {
+    const raw = assets[id];
+    if (!raw) {
+      missingAssetIds.push(id);
+      continue;
+    }
+    const bytes = raw instanceof Uint8Array ? raw : raw.bytes;
+    const ext = (raw instanceof Uint8Array ? "png" : raw.ext || "png")
+      .toLowerCase()
+      .replace(/^\./, "") || "png";
+    const relPath = `assets/${id}.${ext}`;
+    imagePathByAssetId[id] = relPath;
+    assetEntries.push({ name: relPath, data: bytes });
+  }
+
+  const typSource = snapshotToTypstSource(snapshot, imagePathByAssetId);
+  const typBytes = new TextEncoder().encode(typSource);
+
+  if (assetEntries.length > 0) {
+    const zipBytes = buildStoredZip([{ name: typFilename, data: typBytes }, ...assetEntries]);
+    return {
+      filename: `${typFilename}.zip`,
+      mimeType: "application/zip",
+      bytes: zipBytes,
+      isZip: true,
+      typSource,
+      assetCount: assetEntries.length,
+      missingAssetIds,
+    };
+  }
+
+  return {
+    filename: typFilename,
+    mimeType: "text/plain;charset=utf-8",
+    bytes: typBytes,
+    isZip: false,
+    typSource,
+    assetCount: 0,
+    missingAssetIds,
+  };
 }
