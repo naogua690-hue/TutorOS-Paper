@@ -34,7 +34,7 @@ export function ExportBar({
           disabled={disabled || exporting !== null}
           onClick={() => onExport("word")}
         >
-          {exporting === "word" ? "正在导出 Word..." : "下载当前版 Word"}
+          {exporting === "word" ? "正在导出 Word..." : "导出 Word"}
         </button>
         <button
           type="button"
@@ -42,7 +42,7 @@ export function ExportBar({
           disabled={disabled || exporting !== null}
           onClick={() => onExport("pdf")}
         >
-          {exporting === "pdf" ? "正在导出 PDF..." : "下载当前版 PDF"}
+          {exporting === "pdf" ? "正在导出 PDF..." : "导出 PDF"}
         </button>
         {disabled && (
           <span className="muted">保存当前修改后即可导出成品</span>
@@ -53,7 +53,7 @@ export function ExportBar({
         <span>·</span>
         <span>{presetLabel}</span>
         <span>·</span>
-        <span>r{revision}</span>
+        <span>版本 {revision}</span>
       </div>
     </footer>
   );

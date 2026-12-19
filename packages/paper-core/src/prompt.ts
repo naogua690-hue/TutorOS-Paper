@@ -72,7 +72,7 @@ function defaultScoreForType(sectionType: string): number {
   }
 }
 
-function getSubjectQualityRules(subjectId: string): string[] {
+export function getSubjectQualityRules(subjectId: string): string[] {
   if (["math", "physics", "chemistry", "zj_science"].includes(subjectId)) {
     return [
       "公式规范：行内公式用 $...$，独立公式用 $$...$$，不要使用 Unicode 乱码或未闭合花括号。",

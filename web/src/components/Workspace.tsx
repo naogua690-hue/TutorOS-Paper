@@ -43,7 +43,8 @@ import type { SyncRunResult } from "../syncClient";
 import { RuntimeModeContext } from "./AssetImage";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
-import { PasteImport } from "./PasteImport";
+import { Start, appendPaper } from "./Start";
+import "./paper.css"
 import { Preview } from "./Preview";
 
 const SyncDialog = lazy(() =>
@@ -66,9 +67,40 @@ export function Workspace() {
   const numbering = computeNumbering(doc);
   const [documentEpoch, setDocumentEpoch] = useState(0);
   const [outlineOpen, setOutlineOpen] = useState(true);
-  const [previewOpen, setPreviewOpen] = useState(true);
+  const [screen,setScreen]=useState<"home"|"add"|"paste"|"edit">("home")
+  const [recovery,setRecovery]=useState<PaperDocument|null>(()=>{
+    try{return JSON.parse(sessionStorage.getItem("paper.recovery")||"null")}catch{return null}
+  })
+  // A reload never writes into the original saved paper. Recovery opens a fresh draft.
+  useEffect(()=>{
+    function stash(){
+      if(!isDirty)return
+      try{sessionStorage.setItem("paper.recovery",JSON.stringify(snapshot))}catch{/* leave the normal unsaved warning active */}
+    }
+    window.addEventListener("pagehide",stash)
+    return ()=>window.removeEventListener("pagehide",stash)
+  },[snapshot,isDirty])
+  const [working,setWorking]=useState(false)
+  const [showKeys,setShowKeys]=useState(false)
+  const [files,setFiles]=useState(false)
+  const [mobilePane, setMobilePane] = useState<"outline" | "edit" | "preview">("edit");
+  const previewOpen=mobilePane==="preview"
+  const isHome=screen==="home"
+  const editing=screen==="edit"
+  function startBlank(id:string){
+    loadDocument(createEmptyDraft(id))
+    setIsPersisted(false)
+    setPdfUrl(prev=>{revokePdfUrl(prev);return null})
+  }
   const [exportRequest, setExportRequest] = useState<ExportFormat | null>(null);
   function loadDocument(next: PaperDocument, checks: CheckIssue[] = []) {
+    setScreen("edit")
+    setShowKeys(false)
+    setAudience("student")
+    setFiles(false)
+    setShowDraftMenu(false)
+    setShowRevisionMenu(false)
+    setPreviewMode("content")
     setDocumentEpoch(value => value + 1);
     setHistory(createHistory({ doc: next, issues: checks }));
     setClean(next);
@@ -117,7 +149,7 @@ export function Workspace() {
   const [showConflictDiff, setShowConflictDiff] = useState(false);
 
   // Mobile pane switcher
-  const [mobilePane, setMobilePane] = useState<"outline" | "edit" | "preview">("edit");
+
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("desktop");
   const [runtimeChecked, setRuntimeChecked] = useState(false);
 
@@ -150,13 +182,13 @@ export function Workspace() {
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
       if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
-        setShowDraftMenu(false);
+        setFiles(false);setShowDraftMenu(false);
         setShowRevisionMenu(false);
       }
     }
     function handleKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setShowDraftMenu(false);
+        setFiles(false);setShowDraftMenu(false);
         setShowRevisionMenu(false);
       }
     }
@@ -224,11 +256,11 @@ export function Workspace() {
   );
 
   useEffect(() => {
-    if (previewMode === "print" && isPersisted && !isDirty) {
+    if (editing && previewOpen && previewMode === "print" && isPersisted && !isDirty) {
       refreshPdfPreview(doc, audience);
     }
   }, [
-    previewMode,
+    editing, previewOpen, previewMode,
     audience,
     isPersisted,
     isDirty,
@@ -317,7 +349,7 @@ export function Workspace() {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
       const key = e.key.toLowerCase();
       if (key === "s") e.preventDefault();
-      if (saving || document.querySelector(".modal-backdrop, dialog[open]")) return;
+      if (!editing || saving || document.querySelector(".modal-backdrop, dialog[open]")) return;
       if (key === "s") return void handleSave();
       if (key !== "z" && key !== "y") return;
       if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
@@ -327,7 +359,7 @@ export function Workspace() {
     }
     window.addEventListener("keydown", handleSaveShortcut);
     return () => window.removeEventListener("keydown", handleSaveShortcut);
-  }, [handleSave, saving]);
+  }, [handleSave, saving,editing]);
 
   function runWithDirtyGuard(action: (saved?: PaperDocument) => void) {
     if (isDirty) {
@@ -524,7 +556,7 @@ export function Workspace() {
   const hasKnownSubject = SUBJECT_OPTIONS.some((s) => s.value === doc.meta.subject_id);
 
   const bundleInputRef = useRef<HTMLInputElement | null>(null);
-  const [showMobileEntry, setShowMobileEntry] = useState(true);
+
   const [draftSearch, setDraftSearch] = useState("");
   const [draftSubjectFilter, setDraftSubjectFilter] = useState("all");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -585,7 +617,7 @@ export function Workspace() {
           await refreshPaperList();
           loadDocument(saved.document as unknown as PaperDocument, []);
           setIsPersisted(true);
-          setShowMobileEntry(false);
+
           setMobilePane("edit");
           setPdfUrl((prev) => {
             revokePdfUrl(prev);
@@ -610,7 +642,7 @@ export function Workspace() {
         await refreshPaperList();
         loadDocument(created.document, created.checks.issues);
         setIsPersisted(true);
-        setShowMobileEntry(false);
+
         setMobilePane("edit");
         setPdfUrl((prev) => {
           revokePdfUrl(prev);
@@ -713,7 +745,7 @@ export function Workspace() {
         await refreshPaperList();
         loadDocument(saved.document as unknown as PaperDocument, []);
         setIsPersisted(true);
-        setShowMobileEntry(false);
+
         setToastMsg(
           conflictRenamed
             ? `检测到同 ID 草稿，已另存为「${saved.title}」`
@@ -725,7 +757,7 @@ export function Workspace() {
       await refreshPaperList();
       loadDocument(res.document, res.checks);
       setIsPersisted(true);
-      setShowMobileEntry(false);
+
       setToastMsg("已导入 .paper.zip 草稿");
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : "导入 .paper.zip 失败");
@@ -784,8 +816,8 @@ export function Workspace() {
   };
 
   const handleOfflinePrintPdf = useCallback(() => {
-    setShowMobileEntry(false);
-    setPreviewOpen(true);
+
+
     setMobilePane("preview");
     setPreviewMode("content");
     void import("../mobilePdf").then((m) => m.triggerOfflinePrintPdf());
@@ -854,15 +886,16 @@ export function Workspace() {
     <div className="app-shell" ref={el => { if (el) el.inert = saving; }}>
       {/* 顶栏 */}
       <header className="topbar">
-        <span className="brand">
-          <span className="brand-mark" aria-hidden="true">P</span>
-          TutorOS Paper
-        </span>
-
-        <div className="topbar-group" ref={menuContainerRef} style={{ position: "relative" }}>
-          <button type="button" className="btn btn-sm" onClick={handleToggleDraftMenu}>
-            打开草稿 ▾
-          </button>
+        {editing?<button className="homeBack" onClick={()=>runWithDirtyGuard(()=>{
+          setScreen("home");setMobilePane("edit");setPreviewMode("content");void refreshPaperList()
+          const empty=createEmptyDraft("math")
+          setHistory(createHistory({doc:empty,issues:[]}))
+          setClean(empty);setIsPersisted(false)
+          setPdfUrl(prev=>{revokePdfUrl(prev);return null})
+        })}>‹ 首页</button>:<span className="wordmark"><i>P</i> TutorOS Paper</span>}
+        <div className="fileAnchor" ref={menuContainerRef}>
+          <button disabled={working} onClick={()=>{setFiles(!files);setShowDraftMenu(false);setShowRevisionMenu(false)}}>文件 ▾</button>
+          <button disabled={working} onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>我的试卷</button>
           {showDraftMenu && (
             <div className="popover-menu popover-menu-wide">
               <div className="draft-filter-bar">
@@ -957,6 +990,14 @@ export function Workspace() {
             </div>
           )}
 
+          {files&&<div className="fileMenu">
+          {editing&&<>
+          <button className="btn" onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>打开草稿</button>
+          <select aria-label="试卷学科" value={doc.meta.subject_id} onChange={e=>handleDocChange(updateMeta(doc,{subject_id:e.target.value}))}>
+            {SUBJECT_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <button className="btn" disabled={!canUndo(history)} onClick={()=>setHistory(undoHistory(history))}>撤销</button>
+          <button className="btn" disabled={!canRedo(history)} onClick={()=>setHistory(redoHistory(history))}>重做</button></>}
           {isPersisted && (
             <div style={{ position: "relative" }}>
               <button type="button" className="btn btn-sm" onClick={handleToggleRevisionMenu}>
@@ -1016,7 +1057,7 @@ export function Workspace() {
             title="导出 .paper.zip 离线包"
             onClick={() => void handleExportBundle()}
           >
-            导出 .paper.zip
+            导出试卷文件
           </button>
 
           <button
@@ -1025,7 +1066,7 @@ export function Workspace() {
             title="导入 .paper.zip 离线包"
             onClick={() => bundleInputRef.current?.click()}
           >
-            导入 .paper.zip
+            打开试卷文件
           </button>
           <input
             ref={bundleInputRef}
@@ -1035,7 +1076,7 @@ export function Workspace() {
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = "";
-              if (file) void handleImportBundle(file);
+              if (file) runWithDirtyGuard(()=>void handleImportBundle(file));
             }}
           />
 
@@ -1043,12 +1084,13 @@ export function Workspace() {
             type="button"
             className="btn btn-sm"
             title="多端同步 · 可选（自建 Cloudflare 同步）"
-            onClick={() => setShowSyncDialog(true)}
+            onClick={() => {setFiles(false);setShowSyncDialog(true)}}
           >
             多端同步{syncConfig?.revoked ? " !" : ""}
           </button>
+          </div>}
         </div>
-
+        {editing&&<>
         <select
           className="select"
           aria-label="学科"
@@ -1083,7 +1125,7 @@ export function Workspace() {
         </div>
         <div className="topbar-group save-tools">
           <span className={`badge ${isDirty || !isPersisted ? "badge-dirty" : "badge-saved"}`}>
-            {isDirty || !isPersisted ? "未保存" : `已保存 r${doc.meta.revision}`}
+            {isDirty || !isPersisted ? "未保存" : `已保存`}
           </span>
 
           <button
@@ -1096,40 +1138,42 @@ export function Workspace() {
             {saving ? "保存中..." : "保存"}
           </button>
         </div>
+        <button className="stamp" disabled={!totalQuestions&&!previewOpen} onClick={()=>{
+          setMobilePane(previewOpen?"edit":"preview")
+          setPreviewMode(previewOpen||runtimeMode==="offline"?"content":"print")
+        }}>{previewOpen?"返回编辑":"预览与导出"}</button>
+        </>}
       </header>
 
       {(statusError || toastMsg) && <button className={`notice badge ${statusError ? "badge-error" : "badge-info"}`}
         onClick={() => { setStatusError(null); setToastMsg(null); }}>{statusError || toastMsg} ×</button>}
 
+      {!editing?<Start initial={screen} current={!isHome} subject={doc.meta.subject_id} profile={doc.meta.print_profile}
+        resume={isHome&&recovery?()=>{
+          startBlank(recovery.meta.subject_id)
+          handleDocChange(updateMeta(recovery,{title:recovery.meta.title+"（恢复副本）"}),[])
+          setRecovery(null)
+          try{sessionStorage.removeItem("paper.recovery")}catch{}
+        }:undefined}
+        working={setWorking} recent={paperList} offline={runtimeMode==="offline"} open={handleOpenPaper}
+        blank={startBlank} back={()=>setScreen("edit")}
+        done={(result,mode)=>{
+          try{sessionStorage.removeItem("paper.raw")}catch{}
+          const incoming=result.draft
+          const create=()=>{
+            startBlank(incoming.meta.subject_id)
+            handleDocChange(incoming,result.checks.issues)
+          }
+          if(mode==="new"){if(isHome)create();else runWithDirtyGuard(create)}
+          else {
+            handleDocChange(mode==="append"?appendPaper(doc,incoming):updateMeta(incoming,identity(doc.meta)),mode==="append"?issues:result.checks.issues)
+            setDocumentEpoch(v=>v+1);setScreen("edit");setMobilePane("edit")
+          }
+          showToast("已整理 "+result.summary.question_count+" 道题"+(result.summary.missing_answer_count?"，其中 "+result.summary.missing_answer_count+" 题缺答案":""))
+        }}/>:<>
       <div className="mobile-tabs">
-        <button
-          type="button"
-          className={`btn btn-sm ${showMobileEntry ? "btn-primary" : ""}`}
-          onClick={() => {
-            setShowMobileEntry((v) => !v);
-            void refreshPaperList();
-          }}
-        >
-          入口
-        </button>
-        <button className={`btn btn-sm ${mobilePane === "outline" && !showMobileEntry ? "btn-primary" : ""}`} onClick={() => { setShowMobileEntry(false); setMobilePane("outline"); }}>大纲</button>
-        <button
-          type="button"
-          className={`btn btn-sm ${mobilePane === "edit" && !showMobileEntry ? "btn-primary" : ""}`}
-          onClick={() => { setShowMobileEntry(false); setMobilePane("edit"); }}
-        >
-          编辑 ({totalQuestions} 题)
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${mobilePane === "preview" && !showMobileEntry ? "btn-primary" : ""}`}
-          onClick={() => { setShowMobileEntry(false); setMobilePane("preview"); }}
-        >
-          预览
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm"
+        <button type="button" className="btn btn-sm" onClick={()=>setMobilePane(mobilePane==="outline"?"edit":"outline")}>{mobilePane==="outline"?"回到试卷":"大纲"}</button>
+        <button type="button" className="btn btn-sm"
           onClick={() => void handleOfflineMobileDocx()}
         >
           离线 Word
@@ -1181,128 +1225,7 @@ export function Workspace() {
         )}
       </div>
 
-      {showMobileEntry && (
-        <section className="mobile-entry-card" aria-label="移动端双入口">
-          <div className="mobile-entry-actions">
-            <button
-              type="button"
-              className="btn btn-primary mobile-entry-btn"
-              onClick={() => {
-                setShowMobileEntry(false);
-                setMobilePane("edit");
-              }}
-            >
-              新建 / 粘贴出题
-            </button>
-            <button
-              type="button"
-              className="btn mobile-entry-btn"
-              onClick={() => void refreshPaperList()}
-            >
-              打开已有草稿 ({paperList.length})
-            </button>
-          </div>
-          {paperList.length > 0 && (
-            <>
-              <div className="draft-filter-bar">
-                <input
-                  type="search"
-                  className="input input-xs"
-                  placeholder="搜索标题..."
-                  value={draftSearch}
-                  onChange={(e) => setDraftSearch(e.target.value)}
-                />
-                <select
-                  className="select input-xs"
-                  aria-label="按学科筛选"
-                  value={draftSubjectFilter}
-                  onChange={(e) => setDraftSubjectFilter(e.target.value)}
-                >
-                  <option value="all">全部学科</option>
-                  {SUBJECT_OPTIONS.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="mobile-draft-list">
-                {filteredPaperList.length === 0 ? (
-                  <div className="muted" style={{ fontSize: 12, padding: "4px 2px" }}>
-                    无匹配草稿
-                  </div>
-                ) : (
-                  filteredPaperList.slice(0, 12).map((p) => {
-                    const confirming = confirmDeleteId === p.id;
-                    return (
-                      <div key={p.id} className="mobile-draft-row">
-                        <button
-                          type="button"
-                          className="mobile-draft-row-main"
-                          onClick={() => {
-                            void handleOpenPaper(p.id);
-                            setShowMobileEntry(false);
-                            setMobilePane("edit");
-                          }}
-                        >
-                          <span className="popover-item-title">{p.title || "未命名试卷"}</span>
-                          <span className="draft-row-meta">
-                            <span>{getSubjectLabel(p.subject_id)}</span>
-                            <span>r{p.revision}</span>
-                            {p.updated_at && <span>{formatDraftTime(p.updated_at)}</span>}
-                          </span>
-                        </button>
-                        <div className="draft-row-actions">
-                          {confirming ? (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-ghost-danger"
-                                onClick={() => void handleConfirmDeletePaper(p.id)}
-                              >
-                                确认删除
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-xs"
-                                onClick={() => setConfirmDeleteId(null)}
-                              >
-                                取消
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-xs"
-                                onClick={() => void handleDuplicatePaper(p.id)}
-                              >
-                                复制
-                              </button>
-                              {runtimeMode === "offline" && (
-                                <button
-                                  type="button"
-                                  className="btn btn-xs btn-ghost-danger"
-                                  onClick={() => setConfirmDeleteId(p.id)}
-                                >
-                                  删除
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </>
-          )}
-        </section>
-      )}
-
-      {/* 主工作区 */}
-      <main className={`workspace-main ${outlineOpen ? "" : "hide-outline"} ${previewOpen ? "" : "hide-preview"}`}>
+      <main className={`workspace-main ${outlineOpen ? "" : "hide-outline"} ${previewOpen ? "proof" : "compose"}`}>
         <aside className={`pane outline ${mobilePane !== "outline" ? "pane-hidden-mobile" : ""}`}>
           <button className="rail-toggle" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(!outlineOpen)}>
             {outlineOpen ? "‹ 收起大纲" : "› 展开大纲"}
@@ -1329,29 +1252,14 @@ export function Workspace() {
         <section
           className={`pane pane-left ${mobilePane !== "edit" ? "pane-hidden-mobile" : ""}`}
         >
+          <div className="editTools">
+            <button onClick={()=>setScreen("add")}>＋ AI 补题</button>
+            <button onClick={()=>setScreen("paste")}>粘贴试题</button>
+            <button onClick={appendSection}>添加大题</button>
+            <button aria-pressed={showKeys} onClick={()=>setShowKeys(!showKeys)}>{showKeys?"隐藏答案":"显示答案"}</button>
+          </div>
           <div className="pane-scroll document-scroll"><div className="document-flow">
-            <PasteImport
-              subjectId={doc.meta.subject_id}
-              preset={doc.meta.print_profile.preset}
-              showBindingLine={doc.meta.print_profile.show_binding_line}
-              grade={doc.meta.grade}
-              offlineMode={runtimeMode === "offline"}
-              onConfirmImport={(imported, importedIssues) => {
-                runWithDirtyGuard((saved = doc) => {
-                  setDocumentEpoch(value => value + 1);
-                  const nextMeta = {
-                    ...identity(saved.meta),
-                    ...(saved.meta.grade && !imported.meta.grade ? { grade: saved.meta.grade } : {}),
-                  };
-                  handleDocChange(updateMeta(imported, nextMeta), importedIssues);
-                  setMobilePane("edit");
-                  setHighlightedId(null);
-                  showToast("已导入到工作区，请检查后保存");
-                });
-              }}
-            />
-
-            <Editor key={documentEpoch}
+            <Editor key={documentEpoch} showKeys={showKeys}
               doc={doc}
               issues={issues}
               highlightedId={highlightedId}
@@ -1367,9 +1275,6 @@ export function Workspace() {
         <section
           className={`pane pane-right ${mobilePane !== "preview" ? "pane-hidden-mobile" : ""}`}
         >
-          <button className="rail-toggle" aria-expanded={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
-            {previewOpen ? "收起预览 ›" : "展开预览 ‹"}
-          </button>
           <Preview
             doc={doc}
             isDirty={isDirty || !isPersisted}
@@ -1387,9 +1292,12 @@ export function Workspace() {
           />
           <ExportBar audience={audience} preset={doc.meta.print_profile.preset}
             revision={doc.meta.revision} disabled={saving} exporting={exporting}
-            onExport={fmt => handleExport(fmt)} />
+            onExport={fmt => {
+              if(runtimeMode==="offline")return fmt==="word"?void handleOfflineMobileDocx():handleOfflinePrintPdf()
+              void handleExport(fmt)
+            }} />
         </section>
-      </main>
+      </main></>}
 
       {exportRequest && (
         <div className="modal-backdrop"><div className="modal">

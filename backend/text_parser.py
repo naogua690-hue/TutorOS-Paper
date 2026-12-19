@@ -217,9 +217,13 @@ def parse_paste_text(
     total_lines = len(lines)
     while i < total_lines:
         start, end, line = lines[i]
-        # Two-space continuation line (only when actively inside a field)
-        if line.startswith("  ") and active_target is not None:
-            cont = line[2:]
+        # A second speaker belongs to the active dialogue, never to an answer or option.
+        dialogue = (active_target == "stem" and current_question is not None
+                    and current_question["stem"].lstrip().startswith(("—", "–"))
+                    and line.lstrip().startswith(("—", "–"))
+                    and any(c.isalnum() for c in line))
+        if (line.startswith("  ") or dialogue) and active_target is not None:
+            cont = line[2:] if line.startswith("  ") else line
             if active_target == "stem" and current_question is not None:
                 current_question["stem"] = (
                     f"{current_question['stem']}\n{cont}" if current_question["stem"] else cont

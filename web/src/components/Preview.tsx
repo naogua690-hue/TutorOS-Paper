@@ -1,3 +1,4 @@
+import { Book } from "./Book"
 import { computeNumbering, resolveQuestionScore, resolvePassageBlanks } from "../../../packages/paper-core/src/numbering";
 import type {
   Audience,
@@ -358,7 +359,7 @@ export function Preview({
           <div style={{ height: "100%", display: "flex", flexDirection: "column", gap: 10 }}>
             {isDirty && (
               <div className="stale-banner">
-                <span>当前有未保存修改或版式变更，打印预览已标旧。</span>
+                <span>保存修改后可以查看最新排版。</span>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
@@ -369,16 +370,16 @@ export function Preview({
                 </button>
               </div>
             )}
-            {pdfLoading && <div className="muted">正在由 Typst 排版引擎生成打印预览 PDF...</div>}
+            {pdfLoading && <div className="muted">正在准备打印预览…</div>}
             {pdfError && <div className="issue-item error">{pdfError}</div>}
             {pdfUrl ? (
-              <iframe className="pdf-frame" src={pdfUrl} title="打印预览 PDF" />
+              !isDirty && !pdfLoading && !pdfError && <Book key={pdfUrl} doc={doc} audience={audience} url={pdfUrl}/>
             ) : (
               !pdfLoading &&
               !pdfError && (
                 <div className="empty-paper-hint">
                   <div className="empty-paper-title">尚未生成打印预览</div>
-                  <p className="muted">保存试卷后，将自动编译与导出一致的 Typst PDF 成品预览。</p>
+                  <p className="muted">保存后即可查看实际分页。</p>
                 </div>
               )
             )}

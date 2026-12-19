@@ -16,9 +16,10 @@ const DEFAULT_BLUEPRINT: AiPromptSectionSpec[] = [
   { sectionType: "solution", count: 2, scoreEach: 10 },
 ];
 
-export function PromptDialog({ subjectId, grade, onPaste }: {
+export function PromptDialog({ subjectId, grade, onUse, onPaste }: {
   subjectId: string;
   grade?: string;
+  onUse: (s:string,id:string)=>void;
   onPaste: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -80,10 +81,10 @@ export function PromptDialog({ subjectId, grade, onPaste }: {
         dialog.current?.showModal();
       }}
     >
-      AI 出题提示词
+      精细组卷
     </button>
-    <dialog ref={dialog} aria-label="AI 出题提示词" className="prompt-dialog">
-      <div className="modal-header">AI 出题提示词</div>
+    <dialog ref={dialog} aria-label="精细组卷" className="prompt-dialog">
+      <div className="modal-header">精细组卷</div>
       <div className="modal-body">
         <p>复制到常用 AI（DeepSeek / 豆包 / ChatGPT / Gemini）出题，再直接粘贴回工作区排版。</p>
 
@@ -198,7 +199,8 @@ export function PromptDialog({ subjectId, grade, onPaste }: {
         <span role="status">{feedback}</span>
         <button type="button" className="btn" onClick={() => dialog.current?.close()}>关闭</button>
         <button type="button" className="btn" onClick={() => { dialog.current?.close(); onPaste(); }}>去粘贴导入</button>
-        <button type="button" className="btn btn-primary" onClick={copy}>复制提示词</button>
+        <button type="button" className="btn btn-primary" onClick={()=>{dialog.current?.close();onUse(prompt,options.subjectId)}}>使用这份要求</button>
+        <button type="button" className="btn" onClick={copy}>复制提示词</button>
       </div>
     </dialog>
   </>;

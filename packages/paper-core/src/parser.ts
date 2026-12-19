@@ -246,8 +246,11 @@ export function parsePasteTextOffline(
   const totalLines = lines.length;
   while (i < totalLines) {
     const [start, end, line] = lines[i];
-    if (line.startsWith("  ") && activeTarget !== null) {
-      const cont = line.slice(2);
+    const dialogue = activeTarget === "stem" && currentQuestion !== null &&
+      /^[—–]/.test(currentQuestion.stem.trimStart()) && /^[—–]/.test(line.trimStart()) &&
+      /[\p{L}\p{N}]/u.test(line)
+    if ((line.startsWith("  ") || dialogue) && activeTarget !== null) {
+      const cont = line.startsWith("  ") ? line.slice(2) : line;
       if (activeTarget === "stem" && currentQuestion !== null) {
         currentQuestion.stem = currentQuestion.stem ? `${currentQuestion.stem}\n${cont}` : cont;
         if (currentQuestion.span) currentQuestion.span.end = end;

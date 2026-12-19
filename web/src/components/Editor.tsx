@@ -50,6 +50,7 @@ interface EditorProps {
   onAddSection: () => void;
   numbering: ReturnType<typeof computeNumbering>;
   onChange: (next: PaperDocument, checks?: CheckIssue[]) => void;
+  showKeys?:boolean;
   offlineMode?: boolean;
 }
 
@@ -191,6 +192,7 @@ export function Editor({
   numbering,
   onAddSection,
   onChange,
+  showKeys,
   offlineMode = false,
 }: EditorProps) {
   const [showSources, setShowSources] = useState(false);
@@ -354,7 +356,7 @@ export function Editor({
     <div>
       {/* 卷头可选字段 */}
       <div className="document-head" id={`entity-${doc.meta.id}`}>
-        <h1>{doc.meta.title || "未命名试卷"}</h1>
+        <h1><input aria-label="试卷标题" value={doc.meta.title} placeholder="未命名试卷" onChange={e=>onChange(edit.updateMeta(doc,{title:e.target.value}))}/></h1>
         <div className="field-row">
           <label className="inline-field">
             <span>年级</span>
@@ -384,9 +386,10 @@ export function Editor({
           <button
             type="button"
             className="btn btn-sm"
+            hidden={!doc.sources.length}
             onClick={() => setShowSources((v) => !v)}
           >
-            {showSources ? "收起原文" : `查阅原文 (${doc.sources.length})`}
+            {showSources ? "收起原文" : "查看原文"}
           </button>
         </div>
 
@@ -481,7 +484,7 @@ export function Editor({
 
       {!doc.sections.length && <div className="start-paper">
         <h2>从第一道大题开始</h2>
-        <p>已有试题？在上方粘贴导入，或加载示例查看排版。</p>
+        <p></p>
       </div>}
       {/* 大题与逐题编辑 */}
       {doc.sections.map((sec, sIdx) => {
@@ -517,7 +520,7 @@ export function Editor({
                 )}
                 {SECTION_TYPE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {opt.label}
+                    {opt.label.split(' (')[0]}
                   </option>
                 ))}
               </select>
@@ -540,7 +543,7 @@ export function Editor({
               <button
                 type="button"
                 className="btn btn-sm btn-ghost-danger"
-                onClick={() => onChange(edit.deleteSection(doc, sec.id))}
+                onClick={() => {if(confirm("删除整道大题和其中的所有小题？"))onChange(edit.deleteSection(doc, sec.id))}}
               >
                 删大题
               </button>
@@ -644,7 +647,7 @@ export function Editor({
                         <button
                           type="button"
                           className="btn btn-sm btn-ghost-danger"
-                          onClick={() => onChange(edit.deleteGroup(doc, sec.id, grp.id))}
+                          onClick={() => {if(confirm("删除这组材料及关联小题？"))onChange(edit.deleteGroup(doc, sec.id, grp.id))}}
                         >
                           删题组
                         </button>
@@ -740,6 +743,11 @@ export function Editor({
                             {part.points_value != null && `（${part.points_value} 分）`}{renderMedia(part.media)}</div>)}
                         </div>
                         <span className="muted">{resolveQuestionScore(q, sec)} 分</span>
+                        {showKeys&&<div className="teacherKey">
+                          <strong>答案　</strong><MathText text={q.answers.join("；")||"待补充"}/>
+                          {q.subparts.map((part,i)=><div key={part.id}>（{i+1}）<MathText text={part.answers.join("；")}/></div>)}
+                          {q.explanation&&<div><MathText text={q.explanation}/></div>}
+                        </div>}
                       </div>;
                     }
                     return (
@@ -1159,7 +1167,7 @@ export function Editor({
                   onHighlight(id);
                 }}
               >
-                + 新增题组（新共享材料）
+                ＋ 新增材料题组
               </button>
             </div>
           </div>

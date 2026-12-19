@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from backend import paper_ai
 from backend.diagrams import render_diagram
 from backend.draft_check import check_paper, plan_export
 from backend.render_pdf import render_locked_document
@@ -102,6 +103,18 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"ok": True, "service": "tutoros-paper", "phase": "p1"}
+
+    @app.get("/api/ai/status")
+    def api_ai_status():
+        return paper_ai.status()
+
+    @app.post("/api/ai/generate")
+    async def api_ai_generate(request: Request):
+        if (request.headers.get("x-paper-action") != "generate" or
+                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+            raise HTTPException(403, "请从本机出题页面操作。")
+        body = await read_strict_json_body(request)
+        return await run_in_threadpool(paper_ai.generate, body.get("prompt"))
 
     @app.post("/api/parse")
     async def api_parse(request: Request):
@@ -467,6 +480,11 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             )
         except (ValueError, RuntimeError, NotFoundError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        if is_preview and type(body.get("page_index")) is int:
+            image, count = await run_in_threadpool(paper_ai.page_image, rendered.content, body["page_index"])
+            return Response(content=image, media_type="image/png",
+                            headers={"X-Page-Count": str(count), "Cache-Control": "no-store"})
 
         disp = f"inline; filename*=UTF-8''{quote(rendered.filename, safe='')}" if is_preview else (
             f"attachment; filename*=UTF-8''{quote(rendered.filename, safe='')}"
