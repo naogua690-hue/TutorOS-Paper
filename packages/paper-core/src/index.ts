@@ -10,3 +10,4 @@ export * from "./ooxml.ts";
 export * from "./bundle.ts";
 export * from "./parser.ts";
 export * from "./typst.ts";
+export * from "./sync.ts";
