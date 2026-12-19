@@ -119,6 +119,7 @@ function formatAnchor(context: string[], requirement = ""): string {
         "1. Tom / go to the library / every Saturday → ____",
         "答案：Tom goes to the library every Saturday.",
         "解析：主语 Tom 为第三人称单数，一般现在时动词 go 变 goes；其余语意合理、结构完整的句子亦可得分。",
+        "评分：句子结构完整；谓语动词形式正确；时间状语恰当",
       ].join("\n");
     }
     if (PASSAGE_TASK_RE.test(combined)) {
@@ -194,7 +195,7 @@ function subjectRedlines(context: string[]): string[] {
   if (context.includes("学科：英语")) {
     rules.push(
       "4. 英语硬红线：题干须为完整自然的英文语境；严禁在卷头标题（隐性诊断类需求用中性主题标题，不直呼语法名）、大题说明或学生题干中出现中文教学提示或英文语法点名（如 Use the past continuous tense.），且不得在同题干另一分句中直接印出目标结构答案示范。",
-      "5. 语篇与写作：要求 1 篇 N 空语法填空/完形须用“材料：”“材料结束”包裹 1 篇连贯短文且恰好 N 个空，未要求时严禁擅自加“每空一词”；写作大题说明与题干不逐字重复，且须在教师版给出简明评分要点（评分：要点1；要点2）；常见可接受缩写（如 wasn't watching）应在解析中注明。",
+      "5. 语篇与写作：要求 1 篇 N 空语法填空/完形须用“材料：”“材料结束”包裹 1 篇连贯短文且恰好 N 个空，未要求时严禁擅自加“每空一词”；单题写作大题说明保持中性简短或留空，严禁印出 was doing / were doing 等目标结构且不得与题干要求对象冲突或逐字重复，教师版须给出简明评分要点（评分：要点1；要点2）；常见可接受缩写（如 wasn't watching）应在解析中注明。",
     );
   }
   if (context.includes("学科：数学")) {

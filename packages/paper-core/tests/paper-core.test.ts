@@ -731,6 +731,7 @@ test("No subject silently supplies a task, reading length, difficulty or questio
 test("English prompt anchors route by intent and parsePasteTextOffline supports fences, Chinese types, and rubric",()=>{
   const selfWrite=buildAiQuestionPrompt({subjectId:"english",extraRequirements:"自己写昨天晚上在干什么却总漏掉助动词，四道小练习"})
   assert.match(selfWrite,/看词写句 \| 看词写句/)
+  assert.match(selfWrite,/评分：句子结构完整/)
   assert.doesNotMatch(selfWrite,/arrive at the station/)
 
   const passage=buildAiQuestionPrompt({subjectId:"english",extraRequirements:"1 篇阅读（3 题）+ 1 篇语法填空（5 空）+ 1 道短写作"})

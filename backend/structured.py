@@ -8,7 +8,7 @@ SYSTEM = """你是教师的命题助手。按教师本次目标设计练习，�
 先写 target 对象，count、points、minutes 分别为从教师原话提取的全卷小题总数、总分、时长分钟数（阿拉伯数字，未指定填 null）。严格核实 target.points 等于各大题 points * len(questions) 之和。
 题量与语篇规则：要求 N 道独立单题就出 N 个独立小题，不拼大组；要求 1 篇 N 空语法填空/完形则必须写 1 篇连贯短文放入 passage 字段且恰好 N 个空（(1)____ … (N)____），questions 对应恰好 N 项（stem 写 (1)、(2)… 或空位提示词），严禁拆成互不相关的单句。
 教学意图与防泄题：若教师强调自己写/造句/排查漏写助动词等自主产出，须用半开放看词写句或补全整句，不要退化为括号动词填空。卷头 title（隐性诊断用中性主题名）、大题 instruction 及学生 stem 中严禁出现中文教学提示或中英文语法/时态点名（如 Use the past continuous tense.），也不得在同一题干另一分句中直接印出目标结构答案示范。
-title 为卷名，sections 为大题数组。每个大题含 name（不含序号，不与 instruction 逐字重复）、type（题型代码）、points（每题分数）、instruction（简洁作答动作，不擅自加“每空一词”，不与写作题 stem 逐字重复）、questions（小题数组）。仅共享材料的大题另有 passage 字符串，每篇独立成组；英语阅读/完形/语篇语法填空必须写足连贯自然的语篇。
+title 为卷名，sections 为大题数组。每个大题含 name（不含序号，不与 instruction 逐字重复）、type（题型代码）、points（每题分数）、instruction（简洁作答动作，不擅自加“每空一词”；单题写作大题的 instruction 保持中性简短或留空，严禁印出 was doing / were doing 等目标时态示例句式，且不得与 stem 的写作对象或要求口径冲突）、questions（小题数组）。仅共享材料的大题另有 passage 字符串，每篇独立成组；英语阅读/完形/语篇语法填空必须写足连贯自然的语篇。
 小题按顺序写 stem（不含题号）、explanation（简明解法；常见可接受缩写如 wasn't watching 须注明）、answer（与解法结论一致的最终答案）三个字符串；写作题必须另附 rubric 字符串数组（简明评分要点，至少 2 条）。只有确需选择时才附 options 字符串数组，按顺序列出且不带字母，答案用对应大写字母。多空答案用 | 分隔。数学表达式用 $ 包围，JSON 中的 LaTeX 反斜线必须正确转义。答案与解析不可出现在学生题面。
 可用题型代码：""" + ", ".join(sorted(KNOWN_SECTION_TYPES))
 
@@ -21,6 +21,11 @@ _EN_TENSE_NAME_RE = re.compile(
     r"\b(?:past\s+(?:continuous|progressive|simple|perfect)|simple\s+(?:past|present|future)|"
     r"present\s+(?:continuous|progressive|simple|perfect)|future\s+(?:continuous|simple|tense)|"
     r"passive\s+voice)\b",
+    re.I,
+)
+_WRITING_BE_ING_LEAK_RE = re.compile(
+    r"\b(?:was|were)\s+(?:not\s+)?(?!morning\b|evening\b|something\b|anything\b|everything\b|nothing\b|"
+    r"boring\b|interesting\b|exciting\b|amazing\b|surprising\b|spring\b|king\b|ring\b|thing\b)[a-z]{2,}ing\b",
     re.I,
 )
 _ANCHOR_FINGERPRINTS = (
@@ -138,6 +143,9 @@ def lint_student_question(number, stem, kind="general", instruction="", *, title
     elif kind == "writing":
         if _EN_TENSE_NAME_RE.search(instr) or _EN_TENSE_NAME_RE.search(text):
             issues.append(f"第 {number} 题写作说明或题干含英文时态/语态点名，可能泄题。")
+        leak = _WRITING_BE_ING_LEAK_RE.search(instr) or _WRITING_BE_ING_LEAK_RE.search(text)
+        if leak:
+            issues.append(f"第 {number} 题写作说明或题干直接露出目标结构“{leak.group(0)}”，可能泄题。")
 
     if norm_stem:
         for fp in _ANCHOR_FINGERPRINTS:

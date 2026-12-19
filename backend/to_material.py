@@ -215,13 +215,25 @@ def _project_question(
         projected["explanation"] = q.get("explanation") or ""
         rubric_lines = q.get("rubric") or []
         if rubric_lines:
-            step_pts = _num(score_dec / Decimal(len(rubric_lines))) if score_dec > 0 else 1
+            n = len(rubric_lines)
+            if score_dec > 0:
+                if score_dec == int(score_dec) and int(score_dec) >= n:
+                    unit = Decimal("1")
+                elif score_dec * 2 == int(score_dec * 2) and int(score_dec * 2) >= n:
+                    unit = Decimal("0.5")
+                else:
+                    unit = Decimal("0.1")
+                total_units = int(score_dec / unit)
+                base_units, rem = divmod(total_units, n)
+                step_pts_list = [_num((base_units + (1 if i < rem else 0)) * unit) for i in range(n)]
+            else:
+                step_pts_list = [1 for _ in rubric_lines]
             payload["rubric"] = {
-                "max_points": score_val if score_val > 0 else len(rubric_lines),
+                "max_points": score_val if score_val > 0 else n,
                 "methods": [
                     {
                         "name": "评分参考",
-                        "steps": [{"points": step_pts, "criterion": line} for line in rubric_lines],
+                        "steps": [{"points": pts, "criterion": line} for pts, line in zip(step_pts_list, rubric_lines)],
                     }
                 ],
             }

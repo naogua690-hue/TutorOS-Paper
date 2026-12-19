@@ -162,6 +162,78 @@ def test_uniform_choice_columns_teacher_bold_and_redundant_direction():
     assert any(r.bold and "were watching" in r.text for r in q4_ans.runs)
 
 
+def test_non_divisible_rubric_preserved_in_teacher_word_and_pdf():
+    from backend.render_pdf import render_locked_document
+    import pypdfium2 as pdfium
+
+    rubric_lines = [
+        "要点一：写出至少五句话并切合主题",
+        "要点二：动词时态与助动词使用准确",
+        "要点三：拼写标点规范行文连贯",
+    ]
+    for total_score in (4, 10):
+        raw = (
+            f"标题：主观题评分回归_{total_score}分\n"
+            f"大题：书面表达 | 书面表达 | {total_score}\n"
+            "1. Write five sentences about last weekend.\n"
+            "答案：Last weekend I visited the park.\n"
+            "解析：按内容与语言给分。\n"
+            "评分：" + "；".join(rubric_lines) + "\n"
+        )
+        doc = parse_paste_text(raw, subject_id="english")["draft"]
+        doc["meta"].update(id=f"rubric_{total_score}", revision=1, version_digest="a" * 64, updated_at="2026-12-19T00:00:00Z")
+        tea_mat = to_material(doc, audience="teacher")
+        steps = tea_mat["paper"]["sections"][0]["groups"][0]["questions"][0]["payload"]["rubric"]["methods"][0]["steps"]
+        from decimal import Decimal
+        assert sum(Decimal(str(s["points"])) for s in steps) == Decimal(str(total_score))
+        assert all(s["points"] > 0 for s in steps)
+
+        word_out = render_locked_document(doc, audience="teacher", fmt="word", preset="a4_1", show_binding_line=False)
+        tea_doc = Document(io.BytesIO(word_out.content))
+        word_text = "\n".join(p.text for p in tea_doc.paragraphs)
+        assert "score_warning" not in word_text
+        for line in rubric_lines:
+            assert line in word_text
+
+        pdf_out = render_locked_document(doc, audience="teacher", fmt="pdf", preset="a4_1", show_binding_line=False)
+        with pdfium.PdfDocument(pdf_out.content) as pdf:
+            pdf_text = ""
+            for i in range(len(pdf)):
+                page = pdf[i]
+                tp = page.get_textpage()
+                pdf_text += tp.get_text_range()
+                tp.close()
+                page.close()
+        for line in rubric_lines:
+            assert line in pdf_text
+
+
+def test_writing_be_ing_structure_leak_warning():
+    leaked = lint_student_question(
+        9,
+        "Write five sentences about your activities last night.",
+        "writing",
+        "Write what you and your family were doing last night.",
+    )
+    assert any("were doing" in msg for msg in leaked)
+
+    clean = lint_student_question(
+        9,
+        "Write five sentences about your activities last night.",
+        "writing",
+        "",
+    )
+    assert not any("露出目标结构" in msg for msg in clean)
+
+    adj_ok = lint_student_question(
+        10,
+        "Write three sentences about a trip that was boring.",
+        "writing",
+        "",
+    )
+    assert not any("露出目标结构" in msg for msg in adj_ok)
+
+
 def test_reasoning_routing_for_stem_vs_humanities(tmp_path, monkeypatch):
     for subj in ("math", "zj_science", "physics", "chemistry"):
         assert paper_ai.needs_reasoning(subj, "", "generate") is True
