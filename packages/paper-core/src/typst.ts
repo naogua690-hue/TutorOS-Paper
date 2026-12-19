@@ -1,3 +1,9 @@
+import {
+  isBinaryTfOptions,
+  isPassageInlineBlankOnly,
+  isTrueFalseQuestion,
+  normalizeTrueFalseStem,
+} from "./constants.ts";
 import type { FilteredPaperSnapshot, MediaItem } from "./types.ts";
 import { buildStoredZip, type ZipEntry } from "./zip.ts";
 
@@ -180,18 +186,33 @@ export function snapshotToTypstSource(
       }
       for (const q of grp.questions) {
         qNo += 1;
-        lines.push(`${qNo}. ${richTextToTypst(q.stem)}`);
-        if (q.options && q.options.length > 0) {
+        if (
+          snapshot.audience === "student" &&
+          grp.passage_body &&
+          ["translation", "grammar", "word_bank"].includes(sec.section_type) &&
+          isPassageInlineBlankOnly(q)
+        ) {
+          continue;
+        }
+        const isTf = isTrueFalseQuestion(q, sec.section_type);
+        const displayStem =
+          snapshot.audience === "student" && isTf
+            ? normalizeTrueFalseStem(q.stem)
+            : q.stem;
+        const displayOptions =
+          isTf && isBinaryTfOptions(q.options) ? [] : q.options;
+        lines.push(`${qNo}. ${richTextToTypst(displayStem)}`);
+        if (displayOptions && displayOptions.length > 0) {
           const cols =
-            grpChoiceCols && q.options.length === 4 && !q.options.some((o) => o.text.includes("\n"))
+            grpChoiceCols && displayOptions.length === 4 && !displayOptions.some((o) => o.text.includes("\n"))
               ? grpChoiceCols
-              : choiceCols(q.options);
+              : choiceCols(displayOptions);
           if (cols === 1) {
-            for (const opt of q.options) {
+            for (const opt of displayOptions) {
               lines.push(`#pad(left: 1.2em)[${escTypst(opt.key)}. ${richTextToTypst(opt.text)}]`);
             }
           } else {
-            const cells = q.options
+            const cells = displayOptions
               .map((opt) => `[${escTypst(opt.key)}. ${richTextToTypst(opt.text)}]`)
               .join(", ");
             const colSpec = `(${Array.from({ length: cols }, () => "1fr").join(", ")})`;

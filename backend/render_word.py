@@ -32,6 +32,9 @@ from backend.print_rules import (
     ESSAY_COLUMNS,
     answer_area,
     essay_cell_mm,
+    is_binary_tf_options,
+    is_true_false_question,
+    normalize_true_false_stem,
     part_lines,
     print_profile,
     section_break,
@@ -340,20 +343,25 @@ def _picture(p, image_resolver: ImageResolver | None, block: dict) -> None:
 def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", subsequent=False, keep_next_question=False, forced_columns: int | None = None):
     payload = q.get("payload") or {}
     stem, parts = _question_parts(paper_text(q["stem"]), payload.get("subparts", []))
-    options = q.get("options")
+    raw_options = q.get("options")
+    is_tf = is_true_false_question(q, kind)
+    options = [] if (is_tf and is_binary_tf_options(raw_options or [])) else raw_options
     if len(parts) == 1 and (options or kind == "fill"):
         if parts[0]["text"].strip() not in stem:
             stem += parts[0]["text"]
         parts = []
     if len(parts) == 1 and parts[0]["text"].strip() in stem:
         parts = []
-    area, lines = answer_area(q, kind, profile)
-    short = area in ("lines", "working") and kind != "writing"
+    eff_kind = "true_false" if is_tf else kind
+    area, lines = answer_area(q, eff_kind, profile)
+    short = area in ("lines", "working") and eff_kind != "writing"
     if profile.get("materials"):
         stem = re.sub(r"(?<!^)(?<!\n)(?=材料[一二三四五六七八九十\d]+[：:])", "\n", stem)
-    if kind == "choice" and not re.search(r"[（(][\s　]*[）)]|_{2,}|[?？:：]$", stem):
+    if is_tf:
+        stem = normalize_true_false_stem(stem)
+    elif kind == "choice" and not re.search(r"[（(][\s　]*[）)]|_{2,}|[?？:：]$", stem):
         stem += "（　　）"
-    if kind == "fill" and not parts and not re.search(r"_{2,}|[（(]\s+[）)]|\\underline", stem):
+    if not is_tf and kind == "fill" and not parts and not re.search(r"_{2,}|[（(]\s+[）)]|\\underline", stem):
         stem += "　________"
     head = f"{no}.\u00a0" if score is None else f"{no}.（{score:g} 分）"
     blank_widths = payload.get("blank_widths") if not options else None
@@ -516,6 +524,17 @@ def _sections(material: dict):
             yield s, material["paper"]["sections"][i]["groups"], material["chapters"][i]["blocks"][0]["student_direction"]
 
 
+_INLINE_BLANK_ONLY_STEM_RE = re.compile(
+    r"^(?:"
+    r"[（(\[]\s*\d+\s*[)）\]]\s*(?:_{2,}|＿{2,})?"
+    r"|第?\s*\d+\s*(?:空|题)?\s*[.．、]?"
+    r"|_{2,}\s*\d*\s*_{0,}"
+    r"|＿{2,}\s*\d*\s*＿{0,}"
+    r"|\[\[\s*\d+\s*\]\]"
+    r")$"
+)
+
+
 def _is_passage_inline_blank_only(q: dict) -> bool:
     """Only skip per-question student body when the question lives purely inside passage blanks."""
     stem = (q.get("stem") or "").strip()
@@ -523,7 +542,9 @@ def _is_passage_inline_blank_only(q: dict) -> bool:
     payload = q.get("payload") or {}
     subparts = payload.get("subparts") or []
     content = payload.get("content") or []
-    return not stem and not options and not subparts and not content
+    if options or subparts or content:
+        return False
+    return not stem or bool(_INLINE_BLANK_ONLY_STEM_RE.match(stem))
 
 
 def render_word_bytes(

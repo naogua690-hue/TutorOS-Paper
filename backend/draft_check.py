@@ -241,7 +241,7 @@ def check_paper(
                         for ans in answers:
                             if ans.strip() not in valid_keys:
                                 add_issue("error", "invalid_answer_key", qid, "answers", f"第 {q_no} 题答案“{ans}”不在选项 {sorted(valid_keys)} 中", q_no, grp_id)
-                elif q.get("qtype") == "choice":
+                elif q.get("qtype") == "choice" and sec_type != "true_false":
                     add_issue("error", "missing_options", qid, "options", f"第 {q_no} 题为选择题但缺少选项", q_no, grp_id)
 
                 # Math checks on stem, answers, explanation, subparts

@@ -21,6 +21,7 @@ export const SUBJECT_OPTIONS: SelectOption[] = [
 
 export const SECTION_TYPE_OPTIONS: SelectOption[] = [
   { value: "choice", label: "选择题 (choice)" },
+  { value: "true_false", label: "判断题 (true_false)" },
   { value: "fill", label: "填空题 (fill)" },
   { value: "calculation", label: "计算题 (calculation)" },
   { value: "solution", label: "解答题 (solution)" },
@@ -77,6 +78,92 @@ export function formatSectionHeading(indexZeroBased: number, title: string): str
   const numeral = getChineseSectionNumeral(indexZeroBased);
   const clean = stripLeadingSectionNumeral(title) || `大题 ${indexZeroBased + 1}`;
   return `${numeral}、${clean}`;
+}
+
+const TF_PAIRS: ReadonlySet<string>[] = [
+  new Set(["正确", "错误"]),
+  new Set(["对", "错"]),
+  new Set(["true", "false"]),
+  new Set(["t", "f"]),
+  new Set(["√", "×"]),
+  new Set(["✓", "✗"]),
+  new Set(["是", "否"]),
+];
+
+const TRAILING_EMPTY_PAREN_RE = /[\s\u3000]*[（(][\s\u3000]*[）)][\s\u3000]*$/;
+
+function normTfToken(text: string): string {
+  return String(text || "")
+    .replace(/[\s.。!！、，,；;()（）]+/g, "")
+    .toLowerCase();
+}
+
+export function isBinaryTfOptions(
+  options: Array<{ text: string } | string> | undefined
+): boolean {
+  if (!Array.isArray(options) || options.length !== 2) return false;
+  const pair = new Set(
+    options.map((o) => normTfToken(typeof o === "string" ? o : o.text))
+  );
+  if (pair.size !== 2) return false;
+  return TF_PAIRS.some((allowed) => {
+    for (const v of pair) {
+      if (!allowed.has(v)) return false;
+    }
+    return true;
+  });
+}
+
+export function mapTfAnswerFromOptions(
+  answer: string,
+  options: Array<{ text: string } | string> | undefined
+): string {
+  const ans = String(answer || "").trim();
+  const upper = ans.toUpperCase();
+  if ((upper === "A" || upper === "B") && options && isBinaryTfOptions(options)) {
+    const opt = options[upper === "A" ? 0 : 1];
+    const text = typeof opt === "string" ? opt : opt.text;
+    return String(text || "").trim() || ans;
+  }
+  return ans;
+}
+
+export function normalizeTrueFalseStem(stem: string): string {
+  const text = String(stem || "").trimEnd();
+  if (!text) return "（\u3000\u3000）";
+  const cleaned = text.replace(TRAILING_EMPTY_PAREN_RE, "").trimEnd();
+  return `${cleaned}（\u3000\u3000）`;
+}
+
+export function isTrueFalseQuestion(
+  q: { qtype?: string; options?: Array<{ text: string } | string> },
+  sectionType = ""
+): boolean {
+  return (
+    sectionType === "true_false" ||
+    q.qtype === "true_false" ||
+    isBinaryTfOptions(q.options)
+  );
+}
+
+const INLINE_BLANK_ONLY_STEM_RE =
+  /^(?:[（(\[]\s*\d+\s*[)）\]]\s*(?:_{2,}|＿{2,})?|第?\s*\d+\s*(?:空|题)?\s*[.．、]?|_{2,}\s*\d*\s*_{0,}|＿{2,}\s*\d*\s*＿{0,}|\[\[\s*\d+\s*\]\])$/;
+
+export function isPassageInlineBlankOnly(q: {
+  stem?: string;
+  options?: unknown[];
+  subparts?: unknown[];
+  media?: unknown[];
+}): boolean {
+  const stem = (q.stem || "").trim();
+  if (
+    (q.options && q.options.length > 0) ||
+    (q.subparts && q.subparts.length > 0) ||
+    (q.media && q.media.length > 0)
+  ) {
+    return false;
+  }
+  return !stem || INLINE_BLANK_ONLY_STEM_RE.test(stem);
 }
 
 export interface DiagramPreset {

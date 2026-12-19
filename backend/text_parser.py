@@ -7,6 +7,7 @@ from typing import Any
 
 KNOWN_SECTION_TYPES = {
     "choice",
+    "true_false",
     "reading",
     "cloze",
     "grammar",
@@ -25,6 +26,19 @@ _SECTION_TYPE_ALIASES = {
     "选择": "choice",
     "选择题": "choice",
     "单项选择": "choice",
+    "判断": "true_false",
+    "判断题": "true_false",
+    "是非": "true_false",
+    "是非题": "true_false",
+    "正误": "true_false",
+    "正误判断": "true_false",
+    "对错": "true_false",
+    "对错题": "true_false",
+    "true/false": "true_false",
+    "true-false": "true_false",
+    "true_false": "true_false",
+    "t/f": "true_false",
+    "tf": "true_false",
     "阅读": "reading",
     "阅读理解": "reading",
     "完形": "cloze",
@@ -128,16 +142,21 @@ def _normalize_section_type(raw_type: str, title: str) -> tuple[str, bool]:
         return lower, True
     if t in _SECTION_TYPE_ALIASES:
         return _SECTION_TYPE_ALIASES[t], True
+    if lower in _SECTION_TYPE_ALIASES:
+        return _SECTION_TYPE_ALIASES[lower], True
     return t, False
 
 
 def _default_qtype(section_type: str, has_options: bool) -> str:
+    if section_type == "true_false":
+        return "true_false"
     if has_options:
         return "choice"
     mapping = {
         "reading": "choice",
         "cloze": "choice",
         "choice": "choice",
+        "true_false": "true_false",
         "fill": "fill",
         "grammar": "fill",
         "word_bank": "fill",
@@ -217,8 +236,18 @@ def parse_paste_text(
     def finalize_question() -> None:
         nonlocal current_question, current_q_fields, active_target
         if current_question is not None:
+            from backend.print_rules import is_binary_tf_options, map_tf_answer_from_options
             sec_type = current_section["section_type"] if current_section else "general"
-            current_question["qtype"] = _default_qtype(sec_type, bool(current_question["options"]))
+            opts = current_question["options"]
+            if sec_type == "true_false" or is_binary_tf_options(opts):
+                if is_binary_tf_options(opts):
+                    current_question["answers"] = [
+                        map_tf_answer_from_options(a, opts) for a in current_question["answers"]
+                    ]
+                    current_question["options"] = []
+                current_question["qtype"] = "true_false"
+            else:
+                current_question["qtype"] = _default_qtype(sec_type, bool(opts))
         current_question = None
         current_q_fields = set()
         active_target = None

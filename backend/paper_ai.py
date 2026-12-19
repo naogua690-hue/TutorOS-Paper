@@ -1,6 +1,6 @@
 """Optional desktop bridge. No database, credentials in the browser or automatic retries."""
 import re
-from backend.setup_ai import modules, settings
+from backend.setup_ai import current_config_info, modules, settings
 from threading import Lock
 
 from fastapi import HTTPException
@@ -38,13 +38,7 @@ def client():
 
 
 def status():
-    try:
-        config, source = settings()
-        if config:
-            return {"available":True, "model":config.model, "source":source}
-        return {"available":False, "reason":"missing"}
-    except Exception:
-        return {"available":False, "reason":"configuration"}
+    return current_config_info()
 
 
 def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw_requirement=None):
@@ -63,7 +57,15 @@ def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw
         ai = client()
         if not ai:
             raise HTTPException(503, "未连接本机 AI，可以复制提示词继续。")
-        use_reasoning = needs_reasoning(subject_id, prompt, task)
+        prov = getattr(ai.settings, "provider", None)
+        base = getattr(ai.settings, "base_url", None)
+        is_non_deepseek = (
+            isinstance(prov, str)
+            and bool(prov)
+            and prov != "DeepSeek"
+            and not (isinstance(base, str) and "api.deepseek.com" in base.lower())
+        )
+        use_reasoning = False if is_non_deepseek else needs_reasoning(subject_id, prompt, task)
         effective_limits = dict(limits) if isinstance(limits, dict) else {}
         source_req = raw_requirement if isinstance(raw_requirement, str) and raw_requirement.strip() else extract_teacher_requirement(prompt)
         if task == "generate" and not effective_limits.get("count"):

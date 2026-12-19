@@ -49,6 +49,7 @@ function defaultScoreForType(sectionType: string): number {
   switch (sectionType) {
     case "choice":
       return 3;
+    case "true_false":
     case "reading":
       return 2;
     case "cloze":
@@ -97,7 +98,8 @@ export const outputGuide = [
   "【四、严格输出协议】",
   "只输出纯文本，不要代码围栏、不要开场白或总结。",
   "首行写“标题：卷名”。每大题另起一行写“大题：名称 | 中文题型名 | 每题分值”，下一行写“说明：作答要求”。",
-  "常用中文题型名：选择题、阅读理解、完形填空、语法填空、选词填空、填空题、计算题、简答题、解答题、书面表达、看词写句、任务型阅读（不确定填 综合）。",
+  "常用中文题型名：选择题、判断题、阅读理解、完形填空、语法填空、选词填空、填空题、计算题、简答题、解答题、书面表达、看词写句、任务型阅读（不确定填 综合）。",
+  "判断题使用“判断题”或 true_false，不要附带“正确/错误”二选一选项，答案直接写 正确/错误 或 √/×。",
   "全卷从 1. 连续编号；每道题的题干、答案：、解析：各起一行，续行缩进两个空格；写作题另起一行写“评分：要点1；要点2”。若有选项，逐行用字母和句点标注。",
   "共享材料或语篇填空用单独的“材料：”“材料结束”包住原文，相关题后写“组结束”。多空答案用 | 分隔，公式用 $ 包围。",
   "信息不足以确定考点或要求变式却缺原题时，只发一个简明问题，等老师答复后再输出试题。"
@@ -219,6 +221,37 @@ function subjectRedlines(context: string[]): string[] {
     );
   }
   return rules;
+}
+
+export function regionSpecContextLine(
+  region: string,
+  edition: string,
+  specText = ""
+): string {
+  const cleanSpec = (specText || "").trim();
+  if (cleanSpec) {
+    const clipped = cleanSpec.length > 480 ? cleanSpec.slice(0, 480).trimEnd() : cleanSpec;
+    return "【当地卷面规格参考（已套用规格卡）】\n" + clipped;
+  }
+  const cleanRegion = (region || "").trim();
+  const cleanEdition = (edition || "").trim();
+  if (cleanRegion || cleanEdition) {
+    const target = [cleanRegion, cleanEdition].filter(Boolean).join(" / ");
+    return `卷面习惯提示：请结合所填地区与教材（${target}），按当地现行常规卷面结构与题型习惯排列，不要自称真题。`;
+  }
+  return "";
+}
+
+export function buildRegionQueryPrompt(
+  region: string,
+  subjectLabel: string,
+  grade = ""
+): string {
+  const targetRegion = (region || "").trim() || "【填写地区】";
+  const targetSubject = (subjectLabel || "").trim() || "【填写学科】";
+  const targetGrade = (grade || "").trim();
+  const scope = targetGrade ? `${targetGrade}${targetSubject}` : targetSubject;
+  return `请用 5～8 行纯文本概括「${targetRegion}」现行「${scope}」常见试卷结构：大题顺序、题型与作答形式、常见题量/分值及教材范围。不要写开场白或多余解释，直接输出条目。`;
 }
 
 export function teachingBrief(requirement: string, context: string[], reference = "") {

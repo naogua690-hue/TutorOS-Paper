@@ -44,6 +44,7 @@ import { RuntimeModeContext } from "./AssetImage";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
 import { Start, appendPaper } from "./Start";
+import { RegionSpecDialog } from "./RegionSpecDialog";
 import "./paper.css"
 import { Preview } from "./Preview";
 
@@ -158,6 +159,7 @@ export function Workspace() {
   // Optional multi-device sync UI (strictly idle when unconfigured)
   const [showSyncDialog, setShowSyncDialog] = useState(false);
   const [syncConfig, setSyncConfig] = useState<LocalSyncConfig | null>(null);
+  const [showRegionDialog, setShowRegionDialog] = useState(false);
 
   useEffect(() => {
     void detectRuntimeMode().then((mode) => {
@@ -1052,7 +1054,7 @@ export function Workspace() {
               })
             }
           >
-            新建试卷
+            手动建卷
           </button>
 
           <button
@@ -1261,6 +1263,7 @@ export function Workspace() {
             <button onClick={()=>{setVariant("");setScreen("add")}}>＋ AI 补题</button>
             <button onClick={()=>setScreen("paste")}>粘贴试题</button>
             <button onClick={appendSection}>添加大题</button>
+            <button onClick={()=>setShowRegionDialog(true)}>存为地区模板</button>
             <button aria-pressed={showKeys} onClick={()=>setShowKeys(!showKeys)}>{showKeys?"隐藏答案":"显示答案"}</button>
           </div>
           <div className="pane-scroll document-scroll"><div className="document-flow">
@@ -1494,6 +1497,16 @@ export function Workspace() {
           />
         </Suspense>
       )}
+      <RegionSpecDialog
+        open={showRegionDialog}
+        offline={runtimeMode === "offline"}
+        defaultRegion={(() => { try { return sessionStorage.getItem("paper.region") || ""; } catch { return ""; } })()}
+        defaultSubjectId={doc.meta.subject_id}
+        defaultGrade={doc.meta.grade || ""}
+        currentDoc={doc}
+        onClose={() => setShowRegionDialog(false)}
+        onChanged={() => showToast("地区规格卡已更新")}
+      />
     </div>
     </RuntimeModeContext.Provider>
   );

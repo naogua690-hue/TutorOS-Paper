@@ -3,7 +3,14 @@
  * Guarantees zero answer/explanation/rubric leakage into student outputs.
  */
 
-import { formatSectionHeading, stripLeadingSectionNumeral } from "./constants.ts";
+import {
+  formatSectionHeading,
+  isBinaryTfOptions,
+  isTrueFalseQuestion,
+  mapTfAnswerFromOptions,
+  normalizeTrueFalseStem,
+  stripLeadingSectionNumeral,
+} from "./constants.ts";
 import { computeNumbering, resolvePassageBlanks } from "./numbering.ts";
 import type {
   Audience,
@@ -26,11 +33,13 @@ export function projectDocumentForAudience(
       const firstNo = qNo + 1;
       const questions: FilteredQuestion[] = grp.questions.map((q) => {
         qNo += 1;
+        const isTf = isTrueFalseQuestion(q, sec.section_type);
+        const stripOpts = isTf && isBinaryTfOptions(q.options);
         const base: FilteredQuestion = {
           id: q.id,
-          qtype: q.qtype,
-          stem: q.stem,
-          options: q.options.map((opt) => ({ key: opt.key, text: opt.text })),
+          qtype: isTf ? "true_false" : q.qtype,
+          stem: audience === "student" && isTf ? normalizeTrueFalseStem(q.stem) : q.stem,
+          options: stripOpts ? [] : q.options.map((opt) => ({ key: opt.key, text: opt.text })),
           media: q.media.map((m) =>
             m.type === "table"
               ? { type: "table", rows: m.rows.map((r) => [...r]) }
@@ -64,11 +73,15 @@ export function projectDocumentForAudience(
         }
 
         if (audience === "teacher") {
-          base.answers = [...q.answers];
+          base.answers = stripOpts
+            ? q.answers.map((a) => mapTfAnswerFromOptions(a, q.options))
+            : [...q.answers];
           base.explanation = q.explanation;
           base.rubric = [...q.rubric];
         } else if (audience === "teacher_quick") {
-          base.answers = [...q.answers];
+          base.answers = stripOpts
+            ? q.answers.map((a) => mapTfAnswerFromOptions(a, q.options))
+            : [...q.answers];
           base.rubric = [...q.rubric];
         }
         return base;

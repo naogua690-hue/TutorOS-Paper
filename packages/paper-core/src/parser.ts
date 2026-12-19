@@ -1,3 +1,7 @@
+import {
+  isBinaryTfOptions,
+  mapTfAnswerFromOptions,
+} from "./constants.ts";
 import type {
   OptionKey,
   PaperDocument,
@@ -36,6 +40,7 @@ export interface ParsePasteResult {
 
 const KNOWN_SECTION_TYPES = new Set([
   "choice",
+  "true_false",
   "reading",
   "cloze",
   "grammar",
@@ -54,6 +59,19 @@ const SECTION_TYPE_ALIASES: Record<string, string> = {
   选择: "choice",
   选择题: "choice",
   单项选择: "choice",
+  判断: "true_false",
+  判断题: "true_false",
+  是非: "true_false",
+  是非题: "true_false",
+  正误: "true_false",
+  正误判断: "true_false",
+  对错: "true_false",
+  对错题: "true_false",
+  "true/false": "true_false",
+  "true-false": "true_false",
+  true_false: "true_false",
+  "t/f": "true_false",
+  tf: "true_false",
   阅读: "reading",
   阅读理解: "reading",
   完形: "cloze",
@@ -155,15 +173,18 @@ function normalizeSectionType(rawType: string, title: string): [string, boolean]
   const lower = t.toLowerCase();
   if (KNOWN_SECTION_TYPES.has(lower)) return [lower, true];
   if (t in SECTION_TYPE_ALIASES) return [SECTION_TYPE_ALIASES[t], true];
+  if (lower in SECTION_TYPE_ALIASES) return [SECTION_TYPE_ALIASES[lower], true];
   return [t, false];
 }
 
 function defaultQtype(sectionType: string, hasOptions: boolean): string {
+  if (sectionType === "true_false") return "true_false";
   if (hasOptions) return "choice";
   const mapping: Record<string, string> = {
     reading: "choice",
     cloze: "choice",
     choice: "choice",
+    true_false: "true_false",
     fill: "fill",
     grammar: "fill",
     word_bank: "fill",
@@ -245,7 +266,18 @@ export function parsePasteTextOffline(
   function finalizeQuestion(): void {
     if (currentQuestion !== null) {
       const secType = currentSection ? currentSection.section_type : "general";
-      currentQuestion.qtype = defaultQtype(secType, currentQuestion.options.length > 0);
+      const opts = currentQuestion.options;
+      if (secType === "true_false" || isBinaryTfOptions(opts)) {
+        if (isBinaryTfOptions(opts)) {
+          currentQuestion.answers = currentQuestion.answers.map((a) =>
+            mapTfAnswerFromOptions(a, opts)
+          );
+          currentQuestion.options = [];
+        }
+        currentQuestion.qtype = "true_false";
+      } else {
+        currentQuestion.qtype = defaultQtype(secType, opts.length > 0);
+      }
     }
     currentQuestion = null;
     currentQFields = new Set<string>();

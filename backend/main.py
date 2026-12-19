@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from backend import paper_ai
 from backend.diagrams import render_diagram
 from backend.draft_check import check_paper, plan_export
+from backend.region_specs import RegionSpecStore, extract_spec_summary
 from backend.render_pdf import render_locked_document
 from backend.schema import SchemaValidationError, parse_strict_json, validate_paper_document
 from backend.store import ConflictError, NotFoundError, PaperStore
@@ -48,7 +49,9 @@ def _is_local_origin(origin_or_referer: str) -> bool:
 def create_app(data_dir: Path | str | None = None) -> FastAPI:
     app = FastAPI(title="TutorOS Paper", version="1.0.0-p1")
     store = PaperStore(data_dir=data_dir)
+    region_specs = RegionSpecStore(data_dir=store.root)
     app.state.store = store
+    app.state.region_specs = region_specs
 
     @app.middleware("http")
     async def local_security_guard(request: Request, call_next):
@@ -106,7 +109,48 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
     @app.get("/api/ai/status")
     def api_ai_status():
-        return JSONResponse(paper_ai.status(),headers={"Cache-Control":"no-store"})
+        return JSONResponse(paper_ai.status(), headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/ai/providers")
+    def api_ai_providers():
+        from backend.setup_ai import current_config_info, providers_catalog
+        return JSONResponse(
+            {"providers": providers_catalog(), "current": current_config_info()},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/ai/config")
+    async def api_ai_config(request: Request):
+        from backend.setup_ai import save_settings
+        if (request.headers.get("x-paper-action") != "config" or
+                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+            raise HTTPException(403, "请从本机 Paper 页面保存设置。")
+        body = await read_strict_json_body(request)
+        try:
+            info = await run_in_threadpool(
+                save_settings,
+                provider=str(body.get("provider") or "DeepSeek"),
+                base_url=str(body.get("base_url") or ""),
+                model=str(body.get("model") or ""),
+                api_key=body.get("api_key") if isinstance(body.get("api_key"), str) else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except Exception:
+            raise HTTPException(503, "未能保存设置，请检查本机配置目录。") from None
+        return JSONResponse(info, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/ai/reset")
+    async def api_ai_reset(request: Request):
+        from backend.setup_ai import reset_to_tutoros
+        if (request.headers.get("x-paper-action") != "reset" or
+                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+            raise HTTPException(403, "请从本机 Paper 页面操作。")
+        try:
+            info = await run_in_threadpool(reset_to_tutoros)
+        except ValueError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        return JSONResponse(info, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/ai/setup")
     async def api_setup(request: Request):
@@ -115,6 +159,58 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
                 request.headers.get("origin") != str(request.base_url).rstrip("/")):
             raise HTTPException(403, "请从本机 Paper 页面连接。")
         return await run_in_threadpool(configure)
+
+    @app.get("/api/region-specs")
+    def api_list_region_specs(
+        region: str | None = None,
+        subject_id: str | None = None,
+        grade: str | None = None,
+    ):
+        specs = region_specs.list_specs(region=region, subject_id=subject_id, grade=grade)
+        matched = (
+            region_specs.match_spec(region, subject_id, grade or "")
+            if region and subject_id
+            else None
+        )
+        return JSONResponse({"specs": specs, "matched": matched}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/region-specs")
+    async def api_create_region_spec(request: Request):
+        body = await read_strict_json_body(request)
+        try:
+            saved = region_specs.upsert_spec(body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"spec": saved}
+
+    @app.put("/api/region-specs/{spec_id}")
+    async def api_update_region_spec(spec_id: str, request: Request):
+        body = await read_strict_json_body(request)
+        try:
+            saved = region_specs.upsert_spec(body, spec_id=spec_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"spec": saved}
+
+    @app.delete("/api/region-specs/{spec_id}")
+    def api_delete_region_spec(spec_id: str):
+        deleted = region_specs.delete_spec(spec_id)
+        if not deleted:
+            raise HTTPException(404, "未找到该地区规格卡。")
+        return {"deleted": True, "id": spec_id}
+
+    @app.post("/api/region-specs/extract")
+    async def api_extract_region_spec(request: Request):
+        body = await read_strict_json_body(request)
+        try:
+            spec_text = extract_spec_summary(
+                document=body.get("document") if isinstance(body.get("document"), dict) else None,
+                raw_text=str(body.get("raw_text") or ""),
+                subject_id=str(body.get("subject_id") or "general"),
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"spec_text": spec_text}
 
     @app.post("/api/ocr")
     async def api_read_page(request: Request):

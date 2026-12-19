@@ -8,6 +8,12 @@ import type {
   PrintProfile,
 } from "../../../contracts/types";
 import { getSubjectLabel } from "../constants";
+import {
+  isBinaryTfOptions,
+  isPassageInlineBlankOnly,
+  isTrueFalseQuestion,
+  normalizeTrueFalseStem,
+} from "../../../packages/paper-core/src/constants";
 import { MathText } from "./MathText";
 import { AssetImage } from "./AssetImage";
 
@@ -265,6 +271,17 @@ export function Preview({
 
                         {grp.questions.map((q) => {
                           qCounter += 1;
+                          if (
+                            !isTeacher &&
+                            grp.passage_body &&
+                            ["translation", "grammar", "word_bank"].includes(sec.section_type) &&
+                            isPassageInlineBlankOnly(q)
+                          ) {
+                            return null;
+                          }
+                          const isTf = isTrueFalseQuestion(q, sec.section_type);
+                          const displayStem = !isTeacher && isTf ? normalizeTrueFalseStem(q.stem) : q.stem;
+                          const displayOptions = isTf && isBinaryTfOptions(q.options) ? [] : q.options;
                           const pts = resolveQuestionScore(q, sec);
                           const defaultAnswerLines =
                             sec.section_type === "solution"
@@ -283,14 +300,14 @@ export function Preview({
                                 {typeof pts === "number" && pts > 0 && (
                                   <span className="muted">({pts}分) </span>
                                 )}
-                                <MathText text={q.stem} />
+                                <MathText text={displayStem} />
                               </div>
 
                               {renderMedia(q.media)}
 
-                              {q.options.length > 0 && (
+                              {displayOptions.length > 0 && (
                                 <div className="preview-options">
-                                  {q.options.map((opt) => (
+                                  {displayOptions.map((opt) => (
                                     <div key={opt.key}>
                                       <strong>{opt.key}. </strong>
                                       <MathText text={opt.text} />

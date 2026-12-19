@@ -4,6 +4,12 @@
  * Runs identically in browser, Android Capacitor WebView, iOS WKWebView, and Node.
  */
 
+import {
+  isBinaryTfOptions,
+  isPassageInlineBlankOnly,
+  isTrueFalseQuestion,
+  normalizeTrueFalseStem,
+} from "./constants.ts";
 import type { FilteredPaperSnapshot, MediaItem } from "./types.ts";
 import { buildStoredZip, type ZipEntry } from "./zip.ts";
 
@@ -405,10 +411,25 @@ export function generateMobileDocx(
       renderMedia(grp.media);
       for (const q of grp.questions) {
         qNo += 1;
-        bodyBlocks.push(makeParagraph(`${qNo}. ${q.stem}`));
+        if (
+          snapshot.audience === "student" &&
+          grp.passage_body &&
+          ["translation", "grammar", "word_bank"].includes(sec.section_type) &&
+          isPassageInlineBlankOnly(q)
+        ) {
+          continue;
+        }
+        const isTf = isTrueFalseQuestion(q, sec.section_type);
+        const displayStem =
+          snapshot.audience === "student" && isTf
+            ? normalizeTrueFalseStem(q.stem)
+            : q.stem;
+        const displayOptions =
+          isTf && isBinaryTfOptions(q.options) ? [] : q.options;
+        bodyBlocks.push(makeParagraph(`${qNo}. ${displayStem}`));
         renderMedia(q.media);
-        if (q.options.length > 0) {
-          bodyBlocks.push(makeParagraph(q.options.map((o) => `${o.key}. ${o.text}`).join("   ")));
+        if (displayOptions.length > 0) {
+          bodyBlocks.push(makeParagraph(displayOptions.map((o) => `${o.key}. ${o.text}`).join("   ")));
         }
         q.subparts.forEach((part, idx) => {
           bodyBlocks.push(makeParagraph(`(${idx + 1}) ${part.stem}`));

@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from backend.draft_check import effective_question_score
+from backend.print_rules import is_binary_tf_options, is_true_false_question, map_tf_answer_from_options
 
 
 _SUBJECT_NAMES = {
@@ -181,14 +182,17 @@ def _project_question(
     if blank_widths:
         payload["blank_widths"] = blank_widths
 
-    options_texts = [o["text"] for o in (q.get("options") or [])]
+    raw_options = q.get("options") or []
+    is_tf = is_true_false_question(q, sec.get("section_type") or "")
+    strip_opts = is_tf and is_binary_tf_options(raw_options)
+    options_texts = [] if strip_opts else [o["text"] for o in raw_options]
 
     projected: dict[str, Any] = {
         "id": q["id"],
         "no": q_no,
         "section": sec_idx,
         "subject_id": subject_id,
-        "qtype": q.get("qtype") or "short_answer",
+        "qtype": "true_false" if is_tf else (q.get("qtype") or "short_answer"),
         "stem": stem,
         "options": options_texts,
         "points_value": score_val,
@@ -211,6 +215,8 @@ def _project_question(
         answers = list(q.get("answers") or [])
         if not answers and sub_answers:
             answers = sub_answers
+        if strip_opts:
+            answers = [map_tf_answer_from_options(a, raw_options) for a in answers]
         projected["answers"] = answers
         projected["explanation"] = q.get("explanation") or ""
         rubric_lines = q.get("rubric") or []

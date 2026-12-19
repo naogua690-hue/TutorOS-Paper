@@ -17,6 +17,11 @@ import { renderDiagram, uploadAsset } from "../api";
 import { saveLocalAsset } from "../localStore";
 import { AssetImage } from "./AssetImage";
 import { DIAGRAM_PRESETS, SECTION_TYPE_OPTIONS } from "../constants";
+import {
+  isBinaryTfOptions,
+  isTrueFalseQuestion,
+  normalizeTrueFalseStem,
+} from "../../../packages/paper-core/src/constants";
 
 const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
@@ -728,6 +733,9 @@ export function Editor({
                         setActive(q.id);
                         onHighlight(q.id);
                       };
+                      const isTf = isTrueFalseQuestion(q, sec.section_type);
+                      const readStem = isTf ? normalizeTrueFalseStem(q.stem) : (q.stem || "点击编辑题干");
+                      const readOptions = isTf && isBinaryTfOptions(q.options) ? [] : q.options;
                       return <div key={q.id} id={`entity-${q.id}`} role="button" tabIndex={0}
                         aria-label={`编辑第 ${displayNum} 题`} className={`question-read ${mark}`}
                         onClick={open} onKeyDown={e => {
@@ -735,10 +743,10 @@ export function Editor({
                         }}>
                         <strong>{displayNum}.</strong>
                         <div>
-                          <MathText text={q.stem || "点击编辑题干"} />
+                          <MathText text={readStem} />
                           {renderMedia(q.media)}
                           <div className="read-options">
-                            {q.options.map(o => <div key={o.key}>{o.key}. <MathText text={o.text} /></div>)}
+                            {readOptions.map(o => <div key={o.key}>{o.key}. <MathText text={o.text} /></div>)}
                           </div>
                           {q.subparts.map((part, n) => <div key={part.id}>（{n + 1}）<MathText text={part.stem} />
                             {part.points_value != null && `（${part.points_value} 分）`}{renderMedia(part.media)}</div>)}
@@ -940,7 +948,7 @@ export function Editor({
                         )}
 
                         <div className="field-row" style={{ marginTop: 6, marginBottom: 4 }}>
-                          {q.options.length < 8 && (
+                          {q.options.length < 8 && !isTrueFalseQuestion(q, sec.section_type) && (
                             <button
                               type="button"
                               className="btn btn-sm"
@@ -973,7 +981,7 @@ export function Editor({
                               className="input"
                               style={{ width: "100%" }}
                               value={q.answers.join("；")}
-                              placeholder="如 A 或 x = 2"
+                              placeholder={isTrueFalseQuestion(q, sec.section_type) ? "如 正确 / 错误 或 √ / ×" : "如 A 或 x = 2"}
                               onChange={(e) => {
                                 const raw = e.target.value;
                                 const arr = raw ? raw.split(/[；;]/) : [];

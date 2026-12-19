@@ -1,0 +1,340 @@
+import io
+import json
+import zipfile
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from docx import Document
+from fastapi.testclient import TestClient
+import pypdfium2 as pdfium
+
+from backend import paper_ai, setup_ai
+from backend.draft_check import check_paper
+from backend.main import create_app
+from backend.print_rules import is_binary_tf_options, normalize_true_false_stem
+from backend.region_specs import RegionSpecStore, extract_spec_summary
+from backend.render_pdf import render_locked_document
+from backend.render_word import _is_passage_inline_blank_only, render_word_bytes
+from backend.structured import SYSTEM, unpack
+from backend.text_parser import parse_paste_text
+from backend.to_material import to_material
+
+
+def _pdf_text(pdf_bytes: bytes) -> str:
+    text = ""
+    with pdfium.PdfDocument(pdf_bytes) as pdf:
+        for i in range(len(pdf)):
+            page = pdf[i]
+            tp = page.get_textpage()
+            text += tp.get_text_range()
+            tp.close()
+            page.close()
+    return text
+
+
+def test_true_false_parse_render_word_and_pdf():
+    assert is_binary_tf_options([{"key": "A", "text": "正确"}, {"key": "B", "text": "错误"}])
+    assert is_binary_tf_options(["对", "错"])
+    assert is_binary_tf_options(["T", "F"])
+    assert not is_binary_tf_options([{"key": "A", "text": "Yes"}, {"key": "B", "text": "No"}])
+    assert normalize_true_false_stem("地球绕着太阳转。") == "地球绕着太阳转。（\u3000\u3000）"
+    assert normalize_true_false_stem("水在 100℃ 沸腾。 (   ) ") == "水在 100℃ 沸腾。（\u3000\u3000）"
+    assert normalize_true_false_stem("三角形内角和是 180°。（\u3000\u3000）") == "三角形内角和是 180°。（\u3000\u3000）"
+
+    raw = (
+        "标题：科学判断小测\n"
+        "大题：判断正误 | 判断题 | 2\n"
+        "1. 声音可以在真空中传播。（  ）\n"
+        "A. 正确\n"
+        "B. 错误\n"
+        "答案：B\n"
+        "解析：声音需要介质传播。\n"
+        "2. 地球围绕太阳公转。\n"
+        "答案：√\n"
+        "解析：常识。\n"
+    )
+    parsed = parse_paste_text(raw, subject_id="zj_science")
+    doc = parsed["draft"]
+    qs = [q for g in doc["sections"][0]["groups"] for q in g["questions"]]
+    assert qs[0]["qtype"] == "true_false"
+    assert qs[0]["options"] == []
+    assert qs[0]["answers"] == ["错误"]
+    assert qs[1]["qtype"] == "true_false"
+    assert qs[1]["answers"] == ["√"]
+    assert check_paper(doc)["errors"] == []
+
+    # Also verify legacy anomalous choice doc with binary TF options renders cleanly.
+    doc["meta"].update(
+        id="tf_test",
+        revision=1,
+        version_digest="b" * 64,
+        updated_at="2026-12-19T00:00:00Z",
+    )
+    doc["sections"][0]["groups"][0]["questions"].append({
+        "id": "q_legacy_tf",
+        "qtype": "choice",
+        "stem": "光在同种均匀介质中沿直线传播。",
+        "options": [{"key": "A", "text": "正确"}, {"key": "B", "text": "错误"}],
+        "answers": ["A"],
+        "explanation": "几何光学基本原理。",
+        "subparts": [],
+        "rubric": [],
+        "media": [],
+    })
+
+    stu_word = render_locked_document(doc, audience="student", fmt="word", preset="a4_1", show_binding_line=False)
+    stu_doc = Document(io.BytesIO(stu_word.content))
+    stu_text = "\n".join(p.text for p in stu_doc.paragraphs)
+    assert "A. 正确" not in stu_text and "B. 错误" not in stu_text
+    assert "声音可以在真空中传播。（\u3000\u3000）" in stu_text
+    assert "地球围绕太阳公转。（\u3000\u3000）" in stu_text
+    assert "光在同种均匀介质中沿直线传播。（\u3000\u3000）" in stu_text
+
+    stu_pdf = render_locked_document(doc, audience="student", fmt="pdf", preset="a4_1", show_binding_line=False)
+    pdf_txt = _pdf_text(stu_pdf.content)
+    assert "正确" not in pdf_txt and "错误" not in pdf_txt
+    assert "（" in pdf_txt and "）" in pdf_txt
+
+    tea_word = render_locked_document(doc, audience="teacher", fmt="word", preset="a4_1", show_binding_line=False)
+    tea_text = "\n".join(p.text for p in Document(io.BytesIO(tea_word.content)).paragraphs)
+    assert "错误" in tea_text
+    assert "√" in tea_text
+    assert "正确" in tea_text
+    assert "声音需要介质传播。" in tea_text
+
+
+def test_structured_unpack_true_false_strips_options():
+    assert "true_false" in SYSTEM
+    payload = {
+        "title": "是非判断",
+        "target": {"count": 1, "points": 2},
+        "sections": [
+            {
+                "name": "判断题",
+                "type": "true_false",
+                "points": 2,
+                "questions": [
+                    {
+                        "stem": "所有的偶数都是合数。",
+                        "options": ["正确", "错误"],
+                        "answer": "B",
+                        "explanation": "2 是偶数也是质数。",
+                    }
+                ],
+            }
+        ],
+    }
+    res = unpack(json.dumps(payload))
+    assert "A. 正确" not in res["text"]
+    assert "B. 错误" not in res["text"]
+    assert "答案：错误" in res["text"]
+
+
+def test_grammar_passage_inline_blanks_no_duplicate_bare_rows():
+    assert _is_passage_inline_blank_only({"stem": ""})
+    assert _is_passage_inline_blank_only({"stem": "(1)"})
+    assert _is_passage_inline_blank_only({"stem": "（4）"})
+    assert _is_passage_inline_blank_only({"stem": "____"})
+    assert _is_passage_inline_blank_only({"stem": "(1)____"})
+    assert not _is_passage_inline_blank_only({"stem": "(1) (go)"})
+    assert not _is_passage_inline_blank_only({"stem": "She ____ (go) home."})
+    assert not _is_passage_inline_blank_only({"stem": "(1)", "options": ["a", "b"]})
+
+    raw = (
+        "标题：读写综合\n"
+        "大题：阅读理解 | reading | 2\n"
+        "材料：\n"
+        "Ben loves cycling to the park every Sunday.\n"
+        "材料结束\n"
+        "1. What does Ben love?\n"
+        "A. Cycling\nB. Swimming\nC. Running\nD. Singing\n"
+        "答案：A\n解析：第一句。\n"
+        "2. When does he go?\n"
+        "A. Friday\nB. Monday\nC. Sunday\nD. Tuesday\n"
+        "答案：C\n解析：第一句。\n"
+        "3. Where does he go?\n"
+        "A. Zoo\nB. Park\nC. School\nD. Mall\n"
+        "答案：B\n解析：第一句。\n"
+        "组结束\n"
+        "大题：语法填空 | grammar | 1\n"
+        "材料：\n"
+        "Yesterday Mia (1)____ (go) to the library and (2)____ (borrow) two books. "
+        "She (3)____ (read) one story, (4)____ (write) a note, and (5)____ (go) home happily.\n"
+        "材料结束\n"
+        "4. (1)\n答案：went\n解析：过去式。\n"
+        "5. (2)\n答案：borrowed\n解析：过去式。\n"
+        "6. (3)\n答案：read\n解析：过去式。\n"
+        "7. (4)\n答案：wrote\n解析：过去式。\n"
+        "8. (5)\n答案：went\n解析：过去式。\n"
+        "组结束\n"
+    )
+    doc = parse_paste_text(raw, subject_id="english")["draft"]
+    doc["meta"].update(
+        id="sample3_fix",
+        revision=1,
+        version_digest="c" * 64,
+        updated_at="2026-12-19T00:00:00Z",
+    )
+
+    stu_word = render_locked_document(doc, audience="student", fmt="word", preset="a4_1", show_binding_line=False)
+    stu_text = "\n".join(p.text for p in Document(io.BytesIO(stu_word.content)).paragraphs)
+    assert "(4)" in stu_text and "(8)" in stu_text
+    for bad in ("4. (1)", "5. (2)", "6. (3)", "7. (4)", "8. (5)", "4.\u00a0(1)", "5.\u00a0(2)"):
+        assert bad not in stu_text
+
+    stu_pdf = render_locked_document(doc, audience="student", fmt="pdf", preset="a4_1", show_binding_line=False)
+    pdf_txt = _pdf_text(stu_pdf.content)
+    for bad in ("4. (1)", "5. (2)", "6. (3)", "7. (4)", "8. (5)"):
+        assert bad not in pdf_txt
+
+    tea_word = render_locked_document(doc, audience="teacher", fmt="word", preset="a4_1", show_binding_line=False)
+    tea_text = "\n".join(p.text for p in Document(io.BytesIO(tea_word.content)).paragraphs)
+    for ans in ("went", "borrowed", "read", "wrote"):
+        assert ans in tea_text
+
+
+def test_custom_ai_settings_and_no_secret_leak(tmp_path, monkeypatch):
+    from pathlib import Path
+    monkeypatch.setenv("TUTOROS_PAPER_DATA_DIR", str(tmp_path))
+    tutor_candidate = Path.home() / "Documents" / "ChatGPT" / "TutorOS"
+    if tutor_candidate.is_dir():
+        monkeypatch.setattr(setup_ai, "TUTOR", tutor_candidate)
+    fake_store: dict = {}
+    api_mod, llm_mod = setup_ai.modules()
+
+    def fake_read(_path):
+        cfg = fake_store.get("cfg")
+        return cfg.text if cfg else None
+
+    def fake_save(_path, cfg):
+        fake_store["cfg"] = cfg
+
+    monkeypatch.setattr(api_mod, "read_credentials", fake_read)
+    monkeypatch.setattr(api_mod, "save_configuration", fake_save)
+
+    secret_key = "sk-test-secret-value-123456"
+    saved = setup_ai.save_settings(
+        provider="Custom",
+        base_url="https://example.org/v1/chat/completions",
+        model="my-custom-model",
+        api_key=secret_key,
+    )
+    assert saved["available"] is True
+    assert saved["model"] == "my-custom-model"
+    assert saved["base_url"] == "https://example.org/v1"
+    assert saved["provider"] == "Custom"
+    assert secret_key not in json.dumps(saved)
+
+    # Updating model without re-entering API key preserves stored key.
+    updated = setup_ai.save_settings(
+        provider="Custom",
+        base_url="https://example.org/v1",
+        model="my-custom-model-v2",
+        api_key="",
+    )
+    assert updated["model"] == "my-custom-model-v2"
+    assert fake_store["cfg"].text.api_key == secret_key
+    assert secret_key not in json.dumps(updated)
+
+    # API routes enforce same-origin + X-Paper-Action and never leak secret_key.
+    c = TestClient(create_app(tmp_path))
+    assert c.post("/api/ai/config", json={"provider": "Custom"}).status_code == 403
+    assert c.post("/api/ai/reset").status_code == 403
+    headers = {"Origin": "http://testserver", "X-Paper-Action": "config"}
+    r = c.post(
+        "/api/ai/config",
+        headers=headers,
+        json={"provider": "Custom", "base_url": "https://proxy.example/v1", "model": "proxy-llm"},
+    )
+    assert r.status_code == 200
+    assert r.json()["model"] == "proxy-llm"
+    assert secret_key not in r.text
+
+    status_r = c.get("/api/ai/status")
+    assert status_r.status_code == 200
+    assert status_r.json()["model"] == "proxy-llm"
+    assert secret_key not in status_r.text
+
+    # Non-DeepSeek custom endpoint must receive reasoning=False even for math!
+    fake_client = Mock()
+    fake_client.settings = llm_mod.LLMSettings(
+        api_key=secret_key,
+        base_url="https://proxy.example/v1",
+        model="proxy-llm",
+        provider="Custom",
+    )
+    fake_client.chat.return_value = SimpleNamespace(
+        content="测试卷", served_model="proxy-llm", usage_known=False, finish_reason="stop"
+    )
+    monkeypatch.setattr(paper_ai, "client", lambda: fake_client)
+    gen_r = c.post(
+        "/api/ai/generate",
+        headers={"Origin": "http://testserver", "X-Paper-Action": "generate"},
+        json={"prompt": "学科：数学\n练方程", "subject_id": "math"},
+    )
+    assert gen_r.status_code == 200
+    assert fake_client.chat.call_args.kwargs["reasoning"] is False
+
+
+def test_region_specs_crud_matching_and_extract(tmp_path):
+    store = RegionSpecStore(data_dir=tmp_path)
+    wild = store.upsert_spec({
+        "name": "示例地区通用英语卡",
+        "region": "示例市",
+        "subject_id": "english",
+        "grade": "",
+        "spec_text": "1. 阅读理解 2 篇\n2. 语法填空 1 篇\n3. 写作 1 篇",
+    })
+    assert store.match_spec("示例市", "english", "八年级")["id"] == wild["id"]
+
+    exact = store.upsert_spec({
+        "name": "示例地区八年级英语卡",
+        "region": "示例市",
+        "subject_id": "english",
+        "grade": "八年级",
+        "spec_text": "1. 完形填空\n2. 阅读理解\n3. 语法填空",
+    })
+    assert store.match_spec("示例市", "english", "八年级")["id"] == exact["id"]
+    assert store.match_spec("示例市", "english", "九年级")["id"] == wild["id"]
+    assert store.match_spec("其他市", "english", "八年级") is None
+
+    c = TestClient(create_app(tmp_path))
+    list_r = c.get("/api/region-specs", params={"region": "示例市", "subject_id": "english", "grade": "八年级"})
+    assert list_r.status_code == 200
+    assert list_r.json()["matched"]["id"] == exact["id"]
+
+    created = c.post("/api/region-specs", json={
+        "name": "测试卡片",
+        "region": "测试地区",
+        "subject_id": "math",
+        "grade": "七年级",
+        "spec_text": "1. 选择题 10 题\n2. 填空题 6 题\n3. 解答题 8 题",
+    })
+    assert created.status_code == 200
+    cid = created.json()["spec"]["id"]
+
+    upd = c.put(f"/api/region-specs/{cid}", json={
+        "name": "测试卡片v2",
+        "region": "测试地区",
+        "subject_id": "math",
+        "grade": "七年级",
+        "spec_text": "1. 选择题 8 题\n2. 填空题 6 题\n3. 解答题 6 题",
+    })
+    assert upd.status_code == 200
+    assert upd.json()["spec"]["name"] == "测试卡片v2"
+
+    ext = c.post("/api/region-specs/extract", json={
+        "raw_text": (
+            "标题：七年级数学期中\n"
+            "大题：选择题 | choice | 3\n1. 1+1=?\nA. 1\nB. 2\n答案：B\n解析：加法。\n"
+            "大题：判断题 | true_false | 2\n2. 0是自然数。\n答案：正确\n解析：定义。\n"
+        ),
+        "subject_id": "math",
+    })
+    assert ext.status_code == 200
+    spec_text = ext.json()["spec_text"]
+    assert "选择题" in spec_text and "判断题" in spec_text
+
+    assert c.delete(f"/api/region-specs/{cid}").status_code == 200
+    assert c.delete(f"/api/region-specs/{cid}").status_code == 404
+    assert extract_spec_summary(raw_text="一、听力\n二、阅读理解\n三、书面表达\n")

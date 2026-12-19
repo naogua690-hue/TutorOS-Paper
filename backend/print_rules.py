@@ -124,6 +124,60 @@ def _writing_lines(q, stem, profile):
     return "lines", profile["writing_lines"]
 
 
+_TF_PAIRS = (
+    frozenset({"正确", "错误"}),
+    frozenset({"对", "错"}),
+    frozenset({"true", "false"}),
+    frozenset({"t", "f"}),
+    frozenset({"√", "×"}),
+    frozenset({"✓", "✗"}),
+    frozenset({"是", "否"}),
+)
+_TRAILING_EMPTY_PAREN_RE = re.compile(r"[\s\u3000]*[（(][\s\u3000]*[）)][\s\u3000]*$")
+
+
+def _norm_tf_token(text: str) -> str:
+    return re.sub(r"[\s.。!！、，,；;()（）]+", "", str(text or "")).lower()
+
+
+def is_binary_tf_options(options) -> bool:
+    """Detect redundant binary true/false option pairs such as 正确/错误, 对/错, T/F."""
+    if not isinstance(options, list) or len(options) != 2:
+        return False
+    texts = [o.get("text", "") if isinstance(o, dict) else str(o) for o in options]
+    pair = frozenset(_norm_tf_token(t) for t in texts)
+    return pair in _TF_PAIRS
+
+
+def map_tf_answer_from_options(answer: str, options) -> str:
+    """If an answer refers to A/B of stripped binary TF options, map it to the option text."""
+    ans = str(answer or "").strip()
+    upper = ans.upper()
+    if upper in ("A", "B") and is_binary_tf_options(options):
+        idx = 0 if upper == "A" else 1
+        opt = options[idx]
+        text = opt.get("text", "") if isinstance(opt, dict) else str(opt)
+        return str(text).strip() or ans
+    return ans
+
+
+def normalize_true_false_stem(stem: str) -> str:
+    """Ensure a true/false question stem ends with a single clean blank （　　）."""
+    text = str(stem or "").rstrip()
+    if not text:
+        return "（\u3000\u3000）"
+    text = _TRAILING_EMPTY_PAREN_RE.sub("", text).rstrip()
+    return text + "（\u3000\u3000）"
+
+
+def is_true_false_question(q: dict, section_type: str = "") -> bool:
+    return (
+        section_type == "true_false"
+        or q.get("qtype") == "true_false"
+        or is_binary_tf_options(q.get("options") or [])
+    )
+
+
 def answer_area(q, kind, profile):
     """Resolve (kind, rows) once, before the native document and its PDF projection."""
     payload = q.get("payload") or {}
@@ -150,7 +204,7 @@ def answer_area(q, kind, profile):
         extra = 2 if re.search("分析|论述|证明|推导|说明理由|解释原因", actions) else 0
         return ("working" if working else "lines"), max(profile["solution_lines"], len(parts) * 2,
             min(30, ceil(score * 0.8) + extra), (payload.get("work_lines") or 0) if working else 0)
-    if kind in ("choice", "fill", "reading"):
+    if kind in ("choice", "fill", "reading", "true_false"):
         task = stem + "".join(p.get("text", "") for p in payload.get("subparts") or [])
         if re.search(r"(?:说明|简述|写出|解释|给出)(?:其|你的|判断的|计算|解题|推理|解答|主要|相关|的)*(?:原因|理由|过程|依据|步骤)", task):
             return "lines", 3
