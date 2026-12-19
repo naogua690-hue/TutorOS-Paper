@@ -218,9 +218,9 @@ def _project_question(
         if strip_opts:
             answers = [map_tf_answer_from_options(a, raw_options) for a in answers]
         projected["answers"] = answers
-        projected["explanation"] = q.get("explanation") or ""
+        projected["explanation"] = (q.get("explanation") or "") if audience == "teacher" else ""
         rubric_lines = q.get("rubric") or []
-        if rubric_lines:
+        if audience == "teacher" and rubric_lines:
             n = len(rubric_lines)
             if score_dec > 0:
                 if score_dec == int(score_dec) and int(score_dec) >= n:

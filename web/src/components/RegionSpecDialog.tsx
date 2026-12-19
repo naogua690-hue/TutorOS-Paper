@@ -1,3 +1,4 @@
+import { isBackdropClick } from "./dialogBackdrop"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { PaperDocument } from "../../../contracts/types"
 import { buildRegionQueryPrompt } from "../../../packages/paper-core/src/prompt"
@@ -158,7 +159,7 @@ export function RegionSpecDialog({
 
   async function saveSpec() {
     if (offline) {
-      setError("离线模式下暂不支持保存到本机规格卡。")
+      setError("离线模式下暂不支持保存到本机模板。")
       return
     }
     setBusy(true)
@@ -180,7 +181,7 @@ export function RegionSpecDialog({
       })
       const data = await r.json()
       if (!r.ok) throw Error(data.detail || "保存失败")
-      setFeedback(editingId ? "已更新地区规格卡。" : "已保存为本机地区规格卡。")
+      setFeedback(editingId ? "已更新地区模板。" : "已保存为本机地区模板。")
       setEditingId(data.spec?.id ?? null)
       await loadList()
       onChanged()
@@ -205,7 +206,7 @@ export function RegionSpecDialog({
       }
       await loadList()
       onChanged()
-      setFeedback("已删除该规格卡。")
+      setFeedback("已删除该模板。")
     } catch (e) {
       setError(e instanceof Error ? e.message : "删除失败")
     } finally {
@@ -217,15 +218,15 @@ export function RegionSpecDialog({
     <dialog
       ref={dialogRef}
       className="methodDesk regionDialog"
-      aria-label="地区规格卡"
+      aria-label="地区模板"
       onClose={onClose}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+      onClick={(e) => { if (isBackdropClick(e)) onClose() }}
     >
       <header>
-        <strong>地区规格卡</strong>
-        <button type="button" className="dialogClose" aria-label="关闭地区规格卡" title="关闭（Esc）" onClick={onClose}>×</button>
+        <strong>地区模板</strong>
+        <button type="button" className="dialogClose" aria-label="关闭地区模板" title="关闭（Esc）" onClick={onClose}>×</button>
       </header>
-      <p className="regionLead">本机复用，不预置任何省市考纲。命中同地区和学科时，出题自动参考以下 5～8 行卷面习惯。</p>
+      <p className="regionLead">模板保存在本机。选中相同地区和学科时，出题会自动参考你填写的卷面要求。</p>
 
       <div className="regionQuickBar">
         <button type="button" className="btn btn-sm" onClick={() => void copyQueryPrompt()}>
@@ -272,7 +273,7 @@ export function RegionSpecDialog({
         </div>
         <div className="regionMetaRow">
           <label>
-            卡片名称
+            模板名称
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="如 当地八年级英语常规卷" />
           </label>
         </div>
@@ -292,7 +293,7 @@ export function RegionSpecDialog({
             disabled={busy || offline || !region.trim() || !specText.trim()}
             onClick={() => void saveSpec()}
           >
-            {editingId ? "更新规格卡" : "保存规格卡"}
+            {editingId ? "更新模板" : "保存模板"}
           </button>
           {editingId && (
             <button type="button" className="btn btn-sm" onClick={() => { setEditingId(null); setName(""); setSpecText("") }}>
@@ -308,7 +309,7 @@ export function RegionSpecDialog({
       {specs.length > 0 && (
         <div className="regionList">
           <div className="regionListHead">
-            <strong>已保存的规格卡（{specs.length}）</strong>
+            <strong>已保存的模板（{specs.length}）</strong>
             <span className="muted">点「编辑」即可载入上方修改</span>
           </div>
           {specs.map((item) => (

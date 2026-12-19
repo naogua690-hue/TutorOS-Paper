@@ -1,3 +1,4 @@
+import { audienceNames } from "../../../packages/paper-core/src/paperDisplay";
 import { Book } from "./Book"
 import { computeNumbering, resolveQuestionScore, resolvePassageBlanks } from "../../../packages/paper-core/src/numbering";
 import type {
@@ -100,12 +101,7 @@ export function Preview({
   const { questionCount: count, totalScore, sections } = computeNumbering(doc);
   let qCounter = 0;
 
-  const audienceBadgeText =
-    audience === "student"
-      ? "学生卷"
-      : audience === "teacher_quick"
-        ? "教师简答版"
-        : "教师详析版";
+  const audienceBadgeText = audienceNames[audience];
 
   return (
     <>
@@ -134,6 +130,7 @@ export function Preview({
           </button>
         </div>
 
+        <small className="audienceHint">{audience === "student" ? "不含答案与解析" : audience === "teacher" ? "含答案与解析" : "仅含答案，不含解析"}</small>
         <div className="seg-group" role="group" aria-label="预览模式">
           <button
             type="button"

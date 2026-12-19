@@ -226,12 +226,13 @@ function subjectRedlines(context: string[]): string[] {
 export function regionSpecContextLine(
   region: string,
   edition: string,
-  specText = ""
+  specText = "",
+  templateLabel = "已套用规格卡"
 ): string {
   const cleanSpec = (specText || "").trim();
   if (cleanSpec) {
     const clipped = cleanSpec.length > 480 ? cleanSpec.slice(0, 480).trimEnd() : cleanSpec;
-    return "【当地卷面规格参考（已套用规格卡）】\n" + clipped;
+    return "【当地卷面规格参考（" + templateLabel + "）】\n" + clipped;
   }
   const cleanRegion = (region || "").trim();
   const cleanEdition = (edition || "").trim();

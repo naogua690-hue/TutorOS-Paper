@@ -1,8 +1,9 @@
+import { typedConditions } from "../../../packages/paper-core/src/paperDisplay"
 import { promptRequirement } from "../../../packages/paper-core/src/prompt"
 import { useRef, useState } from "react"
 import { getSubjectLabel } from "../constants"
 
-export type PromptDraft = { full:string; original:string; subject:string; summary:string }
+export type PromptDraft = { full:string; original:string; subject:string; summary:string; grade?:string; duration?:string }
 
 export function PromptReview({draft,change,paste,back}:{
   draft: PromptDraft; change:(next:PromptDraft)=>void; paste:()=>void; back:()=>void
@@ -14,7 +15,13 @@ export function PromptReview({draft,change,paste,back}:{
   const {full}=draft
   const requirement=promptRequirement(full)
   function edit(value:string){
-    change({...draft,full:value})
+    const typed=typedConditions(promptRequirement(value).value)
+    const grade=typed.grade||draft.grade
+    const duration=typed.duration||draft.duration
+    const summary=draft.summary?.split(" · ").map(item=>
+      item===draft.grade ? grade : item===draft.duration ? duration : item
+    ).filter(Boolean).join(" · ")
+    change({...draft,full:value,summary,grade,duration})
     setManual(false)
     setCopied("")
   }

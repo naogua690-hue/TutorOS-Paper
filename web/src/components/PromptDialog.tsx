@@ -11,7 +11,8 @@ import type {
 } from "../../../packages/paper-core/src/types";
 import { SECTION_TYPE_OPTIONS, SUBJECT_OPTIONS } from "../constants";
 
-export function PromptDialog({ subjectId, grade, context, pages, onUse, onPaste }: {
+export function PromptDialog({ conflict, subjectId, grade, context, pages, onUse, onPaste }: {
+  conflict: boolean;
   subjectId: string;
   grade?: string;
   context:string;
@@ -21,7 +22,7 @@ export function PromptDialog({ subjectId, grade, context, pages, onUse, onPaste 
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [options, setOptions] = useState<AiPromptOptions>({
-    mode: "single",
+    mode: "blueprint",
     subjectId,
     grade,
     topic: "",
@@ -61,6 +62,7 @@ export function PromptDialog({ subjectId, grade, context, pages, onUse, onPaste 
     <button
       type="button"
       className="btn btn-sm btn-subtle"
+      disabled={conflict}
       onClick={() => {
         change({subjectId,grade, sections: options.subjectId===subjectId?sections:[]});
         setOpened(true)
@@ -72,7 +74,7 @@ export function PromptDialog({ subjectId, grade, context, pages, onUse, onPaste 
     <dialog onClose={()=>setOpened(false)} ref={dialog} aria-label="精细组卷" className="prompt-dialog">
       <div className="modal-header">精细组卷</div>
       <div className="modal-body">
-        <p>只填需要指定的部分，其他交给 AI。</p>
+        <p>已带入首页要求，可在这里指定题型、题量和分值。</p>
 
         <div className="topbar-group" style={{ marginBottom: 10 }}>
           {([
@@ -92,9 +94,9 @@ export function PromptDialog({ subjectId, grade, context, pages, onUse, onPaste 
         </div>
 
         <div className="field-row">
-          <label>学科 <select className="select" value={options.subjectId} onChange={e => change({ subjectId: e.target.value })}>
+          {subjectId==="general" ? <label>学科 <select className="select" value={options.subjectId} onChange={e => change({ subjectId: e.target.value })}>
             {SUBJECT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label.split(' (')[0]}</option>)}
-          </select></label>
+          </select></label> : <span>{grade && grade+" · "}{SUBJECT_OPTIONS.find(o=>o.value===subjectId)?.label}</span>}
           {mode !== "blueprint" && (
             <>
               <label>题型 <select aria-label="题型" className="select" value={options.sectionType ?? ""} onChange={e => change({ sectionType: e.target.value })}>

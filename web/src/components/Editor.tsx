@@ -53,7 +53,7 @@ interface EditorProps {
   issues: CheckIssue[];
   highlightedId: string | null;
   onHighlight: (id: string) => void;
-  onAddSection: () => void;
+  onDelete: (doc: PaperDocument, number: number) => void;
   numbering: ReturnType<typeof computeNumbering>;
   onChange: (next: PaperDocument, checks?: CheckIssue[]) => void;
   onVariant?:(source:string)=>void;
@@ -197,7 +197,7 @@ export function Editor({
   highlightedId,
   onHighlight,
   numbering,
-  onAddSection,
+  onDelete,
   onChange,
   onVariant,showKeys,
   offlineMode = false,
@@ -582,11 +582,19 @@ export function Editor({
 
               return (
                 <div key={grp.id} id={`entity-${grp.id}`} className={`group-block ${highlightedId === grp.id ? "highlighted" : ""}`}>
+                  {edit.hasMaterial(grp) && sec.groups.length > 1 && <>
+                    {([-1, 1] as const).map(delta =>
+                      <button key={delta} className="btn btn-sm" disabled={!sec.groups[gIdx + delta]}
+                        onClick={() => { onChange(edit.moveGroup(doc, sec.id, grp.id, delta)); onHighlight(grp.id); }}>
+                        {delta < 0 ? "整组上移" : "整组下移"}
+                      </button>)}
+                  </>}
+                  {(edit.hasMaterial(grp) || showExtras || material === grp.id || /reading|cloze/.test(sec.section_type) || !grp.questions.length) &&
                   <button className="material-toggle" aria-expanded={material === grp.id}
                     onClick={() => setMaterial(material === grp.id ? null : grp.id)}>
                     {material === grp.id ? "收起材料" : grp.passage_body || grp.media.length || showExtras ? "编辑共享材料" : "+ 共享材料"}
                     {sec.groups.length > 1 && ` · 题组 ${gIdx + 1}`}
-                  </button>
+                  </button>}
                   {material !== grp.id ? <div className="passage">
                     <MathText text={resolvePassageBlanks(grp.passage_body, sec.section_type,
                       numbering.questionNoById[grp.questions[0]?.id] ?? 1, grp.questions.length)} />
@@ -802,7 +810,7 @@ export function Editor({
                             <button
                               type="button"
                               className="btn btn-sm"
-                              disabled={qIdx === 0}
+                              disabled={!edit.adjacentQuestion(sec, gIdx, qIdx, -1)}
                               onClick={() => move(-1)}
                             >
                               上移
@@ -810,7 +818,7 @@ export function Editor({
                             <button
                               type="button"
                               className="btn btn-sm"
-                              disabled={qIdx === grp.questions.length - 1}
+                              disabled={!edit.adjacentQuestion(sec, gIdx, qIdx, 1)}
                               onClick={() => move(1)}
                             >
                               下移
@@ -818,10 +826,19 @@ export function Editor({
                             <button
                               type="button"
                               className="btn btn-sm btn-ghost-danger"
-                              onClick={() => onChange(edit.deleteQuestion(doc, sec.id, grp.id, q.id))}
+                              onClick={() => onDelete(edit.deleteQuestion(doc, sec.id, grp.id, q.id), displayNum)}
                             >
                               删除
                             </button>
+                            <button className="btn btn-sm" onClick={() => {
+                              const next = edit.addQuestion(doc, sec.id, grp.id, undefined, qIdx);
+                              const id = next.sections[sIdx].groups[gIdx].questions[qIdx + 1].id;
+                              onChange(next);
+                              setActive(id);
+                              onHighlight(id);
+                            }}>在此题后加一题</button>
+                            {!edit.hasMaterial(grp) && !showExtras && !/reading|cloze/.test(sec.section_type) &&
+                              <button className="btn btn-sm" onClick={() => setMaterial(grp.id)}>为本组加材料</button>}
                           </div>
                         </div>
 
@@ -1156,7 +1173,7 @@ export function Editor({
                     );
                   })}
 
-                  <button
+                  {!grp.questions.length && <button
                     type="button"
                     className="btn btn-sm"
                     style={{ marginTop: 8 }}
@@ -1168,8 +1185,8 @@ export function Editor({
                       onHighlight(id);
                     }}
                   >
-                    + 新增题目
-                  </button>
+                    + 添加第一题
+                  </button>}
                 </div>
               );
             })}
@@ -1193,9 +1210,6 @@ export function Editor({
         );
       })}
 
-      <button type="button" className="btn btn-add-section" onClick={onAddSection}>
-        + 添加大题
-      </button>
     </div>
   );
 }

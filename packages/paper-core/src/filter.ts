@@ -82,7 +82,6 @@ export function projectDocumentForAudience(
           base.answers = stripOpts
             ? q.answers.map((a) => mapTfAnswerFromOptions(a, q.options))
             : [...q.answers];
-          base.rubric = [...q.rubric];
         }
         return base;
       });

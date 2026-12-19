@@ -138,8 +138,8 @@ export function SyncDialog({
     unconfigured: { label: "纯单机未配置", className: "badge-muted" },
     connected: { label: "已连接", className: "badge-saved" },
     syncing: { label: "同步中...", className: "badge-info" },
-    conflict_kept_both: { label: "冲突保留双份", className: "badge-dirty" },
-    revoked: { label: "已吊销", className: "badge-error" },
+    conflict_kept_both: { label: "已保留两份修改", className: "badge-dirty" },
+    revoked: { label: "已取消授权", className: "badge-error" },
     error: { label: "同步异常", className: "badge-error" },
   };
 
@@ -175,7 +175,7 @@ export function SyncDialog({
       if (res.bootstrapped) {
         setFeedback({
           kind: "ok",
-          text: `已初始化本机并生成配对码：${res.pairing_code}（可在其他设备输入以配对）`,
+          text: `已为本机生成配对码：${res.pairing_code}（可在其他设备输入以配对）`,
         });
       } else {
         setFeedback({
@@ -200,14 +200,14 @@ export function SyncDialog({
     setFeedback(null);
     try {
       const client = getDefaultSyncClient();
-      const res = await client.claimPairingCode(serverUrl, pairingInput, { deviceName });
+      await client.claimPairingCode(serverUrl, pairingInput, { deviceName });
       setPairingInput("");
       setPairingCode(null);
       await refreshLocalState();
       await refreshDevices();
       setFeedback({
         kind: "ok",
-        text: `设备配对成功（本机 ID：${res.device_id}），可点击「立即同步」拉取内容。`,
+        text: `设备配对成功，点击「立即同步」即可获取试卷。`,
       });
     } catch (err) {
       setFeedback({
@@ -260,17 +260,17 @@ export function SyncDialog({
       if (targetId === deviceId || nextCfg?.revoked) {
         setFeedback({
           kind: "warn",
-          text: "已吊销本机授权，自动同步已暂停。",
+          text: "已取消本机授权，自动同步已暂停。",
         });
         setDevices([]);
       } else {
-        setFeedback({ kind: "ok", text: `已吊销设备 ${targetId}` });
+        setFeedback({ kind: "ok", text: `已取消该设备的同步授权` });
         await refreshDevices();
       }
     } catch (err) {
       setFeedback({
         kind: "error",
-        text: err instanceof Error ? err.message : "吊销设备失败",
+        text: err instanceof Error ? err.message : "取消设备授权失败",
       });
     } finally {
       setBusy(null);
@@ -327,7 +327,7 @@ export function SyncDialog({
       <div className="modal sync-modal">
         <div className="modal-header sync-modal-header">
           <div>
-            <div className="sync-modal-title">多端同步 · 可选（自建 Cloudflare 同步）</div>
+            <div className="sync-modal-title">多端同步 · 需自备同步服务</div>
             <div className="muted">
               默认纯单机离线运行，零后台请求；仅在你主动配置并配对后才同步数据。
             </div>
@@ -348,7 +348,7 @@ export function SyncDialog({
                 </span>
               </div>
               <div className="sync-stat">
-                <span className="muted">待同步队列</span>
+                <span className="muted">等待同步</span>
                 <strong>{pendingCount} 项</strong>
               </div>
               <div className="sync-stat">
@@ -376,7 +376,6 @@ export function SyncDialog({
                 {lastResult.conflictCopies.map((c) => (
                   <div key={c.conflictCopyId} className="sync-conflict-item">
                     <strong>{c.conflictCopyTitle}</strong>
-                    <span className="muted">（ID: {c.conflictCopyId}）</span>
                   </div>
                 ))}
               </div>
@@ -406,7 +405,7 @@ export function SyncDialog({
                   disabled={busy !== null || !(configured ? config!.serverUrl : serverUrl).trim()}
                   onClick={() => void handleCheckHealth()}
                 >
-                  {busy === "health" ? "检查中..." : "检查连通"}
+                  {busy === "health" ? "检查中..." : "测试连接"}
                 </button>
               </div>
               {healthText && <span className="muted sync-health-ok">{healthText}</span>}
@@ -429,7 +428,7 @@ export function SyncDialog({
 
                 <div className="sync-pair-actions">
                   <div className="sync-pair-box">
-                    <div className="sync-subtitle">首台设备初始化</div>
+                    <div className="sync-subtitle">设置第一台设备</div>
                     <p className="muted">向空服务器注册本机并生成一次性配对码。</p>
                     <button
                       type="button"
@@ -525,7 +524,7 @@ export function SyncDialog({
               </div>
               {devices.length === 0 ? (
                 <div className="muted">
-                  {config?.revoked ? "本机已吊销，无法获取设备列表。" : "暂无设备记录或尚未加载。"}
+                  {config?.revoked ? "本机已取消授权，无法获取设备列表。" : "暂无设备记录或尚未加载。"}
                 </div>
               ) : (
                 <div className="sync-device-list">
@@ -537,10 +536,10 @@ export function SyncDialog({
                           <div className="sync-device-name">
                             <strong>{dev.name || "未命名设备"}</strong>
                             {isSelf && <span className="badge badge-info">本机</span>}
-                            {!dev.active && <span className="badge badge-error">已吊销</span>}
+                            {!dev.active && <span className="badge badge-error">已取消授权</span>}
                           </div>
                           <div className="muted sync-device-meta">
-                            <code>{dev.device_id}</code>
+                            <span>设备尾号 {dev.device_id.slice(-6)}</span>
                             <span>最近活跃：{formatTime(dev.last_seen_at)}</span>
                           </div>
                         </div>
@@ -551,7 +550,7 @@ export function SyncDialog({
                             disabled={busy !== null}
                             onClick={() => void handleRevokeDevice(dev.device_id)}
                           >
-                            {busy === `revoke:${dev.device_id}` ? "吊销中..." : "吊销"}
+                            {busy === `revoke:${dev.device_id}` ? "取消授权中..." : "取消授权"}
                           </button>
                         )}
                       </div>

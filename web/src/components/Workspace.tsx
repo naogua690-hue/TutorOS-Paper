@@ -1,3 +1,4 @@
+import { audienceNames, formatDraftTime } from "../../../packages/paper-core/src/paperDisplay";
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type {
   Audience,
@@ -133,6 +134,13 @@ export function Workspace() {
   const [showRevisionMenu, setShowRevisionMenu] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState<{doc: PaperDocument; number: number}>();
+  useEffect(() => {
+    if (!deleted) return;
+    if (deleted.doc !== snapshot) { setDeleted(undefined); return; }
+    const timer = window.setTimeout(() => setDeleted(undefined), 6500);
+    return () => clearTimeout(timer);
+  }, [deleted, snapshot]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -414,7 +422,7 @@ export function Workspace() {
         setStatusError(null);
         showToast(`已打开「${res.document.meta.title}」`);
       } catch (err) {
-        setStatusError(err instanceof Error ? err.message : "打开草稿失败");
+        setStatusError(err instanceof Error ? err.message : "打开试卷失败");
       }
     });
   }
@@ -483,7 +491,7 @@ export function Workspace() {
           revokePdfUrl(prev);
           return null;
         });
-        showToast(`已恢复到 r${rev.revision}（当前 r${res.document.meta.revision}）`);
+        showToast("已恢复所选历史稿");
       } catch (err) {
         if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
           setPendingAction(null);
@@ -577,17 +585,6 @@ export function Workspace() {
   const [draftSearch, setDraftSearch] = useState("");
   const [draftSubjectFilter, setDraftSubjectFilter] = useState("all");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  const formatDraftTime = (iso: string): string => {
-    if (!iso) return "";
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso.slice(0, 16).replace("T", " ");
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    const dd = String(d.getDate()).padStart(2, "0");
-    const hh = String(d.getHours()).padStart(2, "0");
-    const min = String(d.getMinutes()).padStart(2, "0");
-    return `${mm}-${dd} ${hh}:${min}`;
-  };
 
   const ensureUniqueLocalPaperId = async (): Promise<string> => {
     for (let i = 0; i < 8; i++) {
@@ -693,7 +690,7 @@ export function Workspace() {
 
   const handleExportBundle = async () => {
     if (!isPersisted || isDirty) {
-      setToastMsg("请先保存当前试卷再导出 .paper.zip");
+      setToastMsg("请先保存当前试卷再导出整卷备份文件");
       return;
     }
     try {
@@ -713,7 +710,7 @@ export function Workspace() {
         );
         const zipBytes = buildPaperBundle(doc as any, assets);
         await saveOrShareFile(`${doc.meta.title || "paper"}.paper.zip`, zipBytes, "application/zip");
-        setToastMsg("已导出 .paper.zip 离线包");
+        setToastMsg("已导出整卷备份文件");
         return;
       }
       const res = await exportPaperBundle(doc.meta.id);
@@ -723,9 +720,9 @@ export function Workspace() {
       a.download = res.filename;
       a.click();
       URL.revokeObjectURL(url);
-      setToastMsg("已导出 .paper.zip 离线包");
+      setToastMsg("已导出整卷备份文件");
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "导出 .paper.zip 失败");
+      setStatusError(err instanceof Error ? err.message : "导出整卷备份文件失败");
     }
   };
 
@@ -765,8 +762,8 @@ export function Workspace() {
 
         setToastMsg(
           conflictRenamed
-            ? `检测到同 ID 草稿，已另存为「${saved.title}」`
-            : "已导入 .paper.zip 草稿"
+            ? `这份试卷已存在，已另存为「${saved.title}」`
+            : "已导入整卷备份文件"
         );
         return;
       }
@@ -775,9 +772,9 @@ export function Workspace() {
       loadDocument(res.document, res.checks);
       setIsPersisted(true);
 
-      setToastMsg("已导入 .paper.zip 草稿");
+      setToastMsg("已导入整卷备份文件");
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "导入 .paper.zip 失败");
+      setStatusError("无法打开整卷备份，请确认是 Paper 导出的完整备份文件。");
     }
   };
 
@@ -816,7 +813,7 @@ export function Workspace() {
       const snapshot = projectDocumentForAudience(doc as any, audience);
       const docxBytes = generateMobileDocx(snapshot, assets);
       await saveOrShareFile(
-        `${doc.meta.title || "paper"}-${audience}.docx`,
+        `${doc.meta.title || "paper"}-${audienceNames[audience]}.docx`,
         docxBytes,
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
       );
@@ -939,7 +936,7 @@ export function Workspace() {
               </div>
               {filteredPaperList.length === 0 ? (
                 <div className="muted" style={{ padding: 10 }}>
-                  {paperList.length === 0 ? "暂无已保存草稿" : "无匹配草稿"}
+                  {paperList.length === 0 ? "暂无已保存的试卷" : "没有找到匹配的试卷"}
                 </div>
               ) : (
                 filteredPaperList.map((p) => {
@@ -955,7 +952,6 @@ export function Workspace() {
                         <span className="popover-item-title">{p.title || p.id}</span>
                         <span className="draft-row-meta">
                           <span>{getSubjectLabel(p.subject_id)}</span>
-                          <span>r{p.revision}</span>
                           {p.updated_at && <span>{formatDraftTime(p.updated_at)}</span>}
                         </span>
                       </button>
@@ -1008,13 +1004,7 @@ export function Workspace() {
           )}
 
           {files&&<div className="fileMenu">
-          {editing&&<>
-          <button className="btn" onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>打开草稿</button>
-          <select aria-label="试卷学科" value={doc.meta.subject_id} onChange={e=>handleDocChange(updateMeta(doc,{subject_id:e.target.value}))}>
-            {SUBJECT_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-          <button className="btn" disabled={!canUndo(history)} onClick={()=>setHistory(undoHistory(history))}>撤销</button>
-          <button className="btn" disabled={!canRedo(history)} onClick={()=>setHistory(redoHistory(history))}>重做</button></>}
+          {editing&&<button className="btn compactPapers" onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>我的试卷</button>}
           {isPersisted && (
             <div style={{ position: "relative" }}>
               <button type="button" className="btn btn-sm" onClick={handleToggleRevisionMenu}>
@@ -1036,11 +1026,11 @@ export function Workspace() {
                         onClick={() => handleRestoreRevision(rev)}
                       >
                         <span>
-                          版本 r{rev.revision}
+                          第 {rev.revision} 稿
                           {rev.revision === doc.meta.revision ? "（当前）" : ""}
                         </span>
                         <span className="muted">
-                          {rev.updated_at ? rev.updated_at.slice(11, 16) : ""}
+                          {rev.updated_at ? formatDraftTime(rev.updated_at) : ""}
                         </span>
                       </button>
                     ))
@@ -1071,19 +1061,19 @@ export function Workspace() {
             type="button"
             className="btn btn-sm"
             disabled={!isPersisted}
-            title="导出 .paper.zip 离线包"
+            title="导出整卷备份文件"
             onClick={() => void handleExportBundle()}
           >
-            导出试卷文件
+            导出整卷备份
           </button>
 
           <button
             type="button"
             className="btn btn-sm"
-            title="导入 .paper.zip 离线包"
+            title="导入整卷备份文件"
             onClick={() => bundleInputRef.current?.click()}
           >
-            打开试卷文件
+            打开整卷备份
           </button>
           <input
             ref={bundleInputRef}
@@ -1162,6 +1152,10 @@ export function Workspace() {
         </>}
       </header>
 
+      {deleted && deleted.doc === snapshot && <div role="status" className="deleteNotice">
+        已删除第 {deleted.number} 题
+        <button onClick={() => setHistory(prev => prev.present.doc === deleted.doc ? undoHistory(prev) : prev)}>撤销</button>
+      </div>}
       {(statusError || toastMsg) && <button className={`notice badge ${statusError ? "badge-error" : "badge-info"}`}
         onClick={() => { setStatusError(null); setToastMsg(null); }}>{statusError || toastMsg} ×</button>}
 
@@ -1196,8 +1190,9 @@ export function Workspace() {
         <button type="button" className="btn btn-sm"
           onClick={() => beforePrint(handleOfflineMobileDocx)}
         >
-          离线 Word
+          离线{audienceNames[audience]} Word
         </button>
+        {runtimeMode === "desktop" && <small>离线版在本机简排，正式打印请用预览中的下载。</small>}
         {runtimeMode === "offline" && (
           <>
             <button
@@ -1219,24 +1214,24 @@ export function Workspace() {
                   .then((res) => {
                     if (res.isZip && res.missingAssetIds.length > 0) {
                       setToastMsg(
-                        `已导出 .typ.zip（含 ${res.assetCount} 张图片文件，另有 ${res.missingAssetIds.length} 张未缓存缺图）`
+                        `已导出排版文件包（含 ${res.assetCount} 张图片文件，另有 ${res.missingAssetIds.length} 张未缓存缺图）`
                       );
                     } else if (res.isZip) {
-                      setToastMsg(`已导出 .typ.zip（含 ${res.assetCount} 张图片文件）`);
+                      setToastMsg(`已导出排版文件包（含 ${res.assetCount} 张图片文件）`);
                     } else if (res.missingAssetIds.length > 0) {
                       setToastMsg(
-                        `已导出 .typ（${res.missingAssetIds.length} 张图片未缓存，未打包图片）`
+                        `已导出排版文件（${res.missingAssetIds.length} 张图片未缓存，未打包图片）`
                       );
                     } else {
-                      setToastMsg("已导出 Typst 源码 (.typ)");
+                      setToastMsg("已导出排版文件");
                     }
                   })
                   .catch((err) => {
-                    setStatusError(err instanceof Error ? err.message : "导出 .typ 失败");
+                    setStatusError(err instanceof Error ? err.message : "导出排版文件 失败");
                   });
               })}
             >
-              导出 .typ
+              导出排版文件
             </button>
             <span className="badge badge-muted" title="当前处于纯本地离线模式">
               本地离线
@@ -1265,7 +1260,6 @@ export function Workspace() {
             ))}
           </nav>
           <footer>
-            <button className="btn btn-subtle" onClick={appendSection}>+ 添加大题</button>
             <strong>共 {totalQuestions} 题 · {numbering.totalScore} 分</strong>
           </footer>
         </aside>
@@ -1273,6 +1267,7 @@ export function Workspace() {
           className={`pane pane-left ${mobilePane !== "edit" ? "pane-hidden-mobile" : ""}`}
         >
           <div className="editTools">
+            <strong className="editTotal">{totalQuestions} 题 · {numbering.totalScore} 分</strong>
             <button onClick={()=>{setVariant("");setScreen("add")}}>＋ AI 补题</button>
             <button onClick={()=>setScreen("paste")}>粘贴试题</button>
             <button onClick={appendSection}>添加大题</button>
@@ -1286,7 +1281,10 @@ export function Workspace() {
               highlightedId={highlightedId}
               onHighlight={jump}
               numbering={numbering}
-              onAddSection={appendSection}
+              onDelete={(next, number) => {
+                handleDocChange(next);
+                setDeleted({ doc: next, number });
+              }}
               onChange={handleDocChange}
               offlineMode={runtimeMode === "offline"}
             />
@@ -1312,7 +1310,7 @@ export function Workspace() {
             pdfError={pdfError}
           />
           <ExportBar audience={audience} preset={doc.meta.print_profile.preset}
-            revision={doc.meta.revision} disabled={saving} exporting={exporting}
+            disabled={saving} exporting={exporting}
             compact={compactLayout}
             onCompactChange={runtimeMode === "offline" ? undefined : setCompactLayout}
             onExport={fmt => beforePrint(()=>{
@@ -1338,7 +1336,7 @@ export function Workspace() {
       {exportRequest && (
         <div className="modal-backdrop"><div className="modal">
           <div className="modal-header">保存后导出</div>
-          <div className="modal-body">当前试卷尚未保存，保存后将下载所选版本。</div>
+          <div className="modal-body">当前试卷尚未保存，保存后将下载{audienceNames[audience]} {exportRequest==="word"?"Word":"PDF"}。</div>
           <div className="modal-footer">
             <button className="btn" disabled={saving} onClick={() => setExportRequest(null)}>取消</button>
             <button className="btn btn-primary" disabled={saving} onClick={async () => {
@@ -1402,17 +1400,16 @@ export function Workspace() {
       {conflictCurrent && (
         <div className="modal-backdrop">
           <div className="modal">
-            <div className="modal-header">保存冲突（409 版本已更新）</div>
+            <div className="modal-header">另一窗口已更新试卷</div>
             <div className="modal-body">
               <p style={{ marginTop: 0 }}>
-                服务器上的试卷已更新至 <strong>r{conflictCurrent.meta.revision}</strong>
-                ，你的本地编辑已保留，请选择处理方式：
+                你的修改仍保留在本页。可另存为副本，或载入最新稿。
               </p>
               {showConflictDiff && (
                 <div className="conflict-diff-box">
-                  <div>本地卷名：{doc.meta.title}（r{doc.meta.revision}）</div>
-                  <div>最新卷名：{conflictCurrent.meta.title}（r{conflictCurrent.meta.revision}）</div>
-                  <div>最新更新时间：{conflictCurrent.meta.updated_at}</div>
+                  <div>本地卷名：{doc.meta.title}</div>
+                  <div>最新卷名：{conflictCurrent.meta.title}</div>
+                  <div>最新更新时间：{formatDraftTime(conflictCurrent.meta.updated_at)}</div>
                 </div>
               )}
             </div>
@@ -1531,7 +1528,7 @@ export function Workspace() {
         defaultGrade={doc.meta.grade || ""}
         currentDoc={doc}
         onClose={() => setShowRegionDialog(false)}
-        onChanged={() => showToast("地区规格卡已更新")}
+        onChanged={() => showToast("地区模板已更新")}
       />
     </div>
     </RuntimeModeContext.Provider>

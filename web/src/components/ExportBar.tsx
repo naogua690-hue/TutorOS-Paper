@@ -1,9 +1,9 @@
+import { audienceNames } from "../../../packages/paper-core/src/paperDisplay";
 import type { Audience, ExportFormat, PrintPreset } from "../../../contracts/types";
 
 interface ExportBarProps {
   audience: Audience;
   preset: PrintPreset;
-  revision: number;
   disabled: boolean;
   exporting: ExportFormat | null;
   compact?: boolean;
@@ -14,19 +14,13 @@ interface ExportBarProps {
 export function ExportBar({
   audience,
   preset,
-  revision,
   disabled,
   exporting,
   compact = false,
   onCompactChange,
   onExport,
 }: ExportBarProps) {
-  const audienceLabel =
-    audience === "student"
-      ? "学生卷"
-      : audience === "teacher_quick"
-        ? "教师简答版"
-        : "教师版";
+  const audienceLabel = audienceNames[audience];
   const presetLabel = preset === "b4_2" ? "B4 双栏" : "A4 单栏";
 
   return (
@@ -38,7 +32,7 @@ export function ExportBar({
           disabled={disabled || exporting !== null}
           onClick={() => onExport("word")}
         >
-          {exporting === "word" ? "正在导出 Word..." : "导出 Word"}
+          {exporting === "word" ? "正在导出 Word..." : `下载${audienceLabel} Word`}
         </button>
         <button
           type="button"
@@ -46,7 +40,7 @@ export function ExportBar({
           disabled={disabled || exporting !== null}
           onClick={() => onExport("pdf")}
         >
-          {exporting === "pdf" ? "正在导出 PDF..." : "导出 PDF"}
+          {exporting === "pdf" ? "正在导出 PDF..." : `下载${audienceLabel} PDF`}
         </button>
         {onCompactChange && (
           <label
@@ -71,8 +65,6 @@ export function ExportBar({
         <span>{audienceLabel}</span>
         <span>·</span>
         <span>{presetLabel}</span>
-        <span>·</span>
-        <span>版本 {revision}</span>
       </div>
     </footer>
   );

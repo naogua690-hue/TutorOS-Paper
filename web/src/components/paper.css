@@ -93,7 +93,8 @@
 }
 @media screen and (max-width:900px) {
 .workspace-main.compose,.workspace-main.compose.hide-outline {grid-template-columns:minmax(0,1fr)}
-.topbar:has(.homeBack) .select,.topbar .history-tools {display:none}
+.topbar:has(.homeBack) .select {width:74px}
+.topbar .history-tools {gap:2px}
 .topbar .fileAnchor>button:nth-child(2){display:block}
 .document-scroll {padding:12px}
 .document-flow {min-height:75vh;padding:0 20px 36px}
@@ -412,4 +413,35 @@
   .desk .entryPaths button:not(.btn) {font-size:14px;padding:10px 5px;white-space:normal}
   .entryPaths small {font-size:12px;padding:0 4px}
   .desk .promptActions button:not(.btn) {padding:10px 7px}
+}
+
+.bookRegion {flex:1;min-width:0;color:#665535;font-size:14px;overflow-wrap:anywhere}
+.bookRegion summary {cursor:pointer;padding:8px 0}
+.bookRegion summary span,.mobile-tabs small,.audienceHint {color:#645d4e;font-size:12px}
+.pad .contextRow {align-items:flex-start}
+.entryFeedback {color:#964020;text-align:left;margin:6px 0}
+.connectDialog .connectFields :is(input,select) {box-sizing:border-box;height:40px;line-height:22px;margin:0;font:inherit}
+.connectDialog .connectFields label {min-width:0}
+.editTotal {white-space:nowrap;color:var(--primary);font-size:14px}
+.deleteNotice {position:fixed;left:50%;bottom:10vh;transform:translateX(-50%);z-index:80;display:flex;align-items:center;gap:14px;background:#174b40;color:white;padding:5px 8px 5px 18px;border-radius:12px;box-shadow:0 6px 20px #16271730;white-space:nowrap}
+.deleteNotice button {min-height:44px;padding:0 15px;color:#fff2bf;background:none;border:0;cursor:pointer;font:inherit;font-weight:bold}
+@media(max-width:700px){
+  .pad .contextRow {grid-template-columns:80px minmax(0,1fr)}
+  .bookRegion[open] {grid-column:1/-1}
+  .bookRegion .focusFields {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .bookRegion .fieldBox {grid-column:1/-1}
+  .entryPaths small {text-wrap:balance}
+  .topbar:has(.homeBack) {flex-wrap:wrap}
+  .mobile-tabs small {width:100%;text-align:center}
+}
+
+@media(min-width:1101px), (min-width:621px) and (max-width:900px) {
+  .fileMenu .compactPapers {display:none}
+}
+@media(max-width:620px){
+  .topbar:has(.homeBack) .history-tools {order:2}
+  .topbar:has(.homeBack) .title-input {display:block;order:1;flex:1 1 50%;text-align:left}
+  .editTools {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center}
+  .editTools button {padding:7px 2px}
+  .editTotal {font-size:13px}
 }

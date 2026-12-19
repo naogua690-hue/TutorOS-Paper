@@ -167,6 +167,19 @@ def test_backend_to_material_and_word_pdf_exports(tmp_path: Path):
     ]
     assert any(q.get("answers") for q in tea_qs)
 
+    # Both Word and PDF use this material projection. Quick copies omit teaching notes.
+    quick = to_mat.to_material(eng_doc, audience="teacher_quick")
+    quick_qs = [
+        q for sec in quick["paper"]["sections"]
+        for group in sec["groups"] for q in group["questions"]
+    ]
+    assert [q["answers"] for q in quick_qs] == [q["answers"] for q in tea_qs]
+    assert all(not q["explanation"] and "rubric" not in q["payload"] for q in quick_qs)
+    quick_docx = render_word.render_word_bytes(quick, "teacher_quick")
+    with zipfile.ZipFile(io.BytesIO(quick_docx)) as zf:
+        quick_xml = zf.read("word/document.xml").decode("utf-8")
+        assert "简答版" in quick_xml and "教师速讲版" not in quick_xml
+
     # Word export (.docx) checks on math_sample (with native oMath)
     math_doc = json.loads((SAMPLES_DIR / "math_sample.json").read_text(encoding="utf-8"))
     # Strip image media for pure Word oMath check without needing PNG assets

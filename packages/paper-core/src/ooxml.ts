@@ -394,7 +394,7 @@ export function generateMobileDocx(
   const subtitle =
     snapshot.audience === "student"
       ? `总分：${snapshot.total_score} 分（学生卷）`
-      : `总分：${snapshot.total_score} 分（教师解析版）`;
+      : `总分：${snapshot.total_score} 分（${snapshot.audience === "teacher_quick" ? "简答版" : "教师版"}）`;
   bodyBlocks.push(makeParagraph(snapshot.meta.title, true, 30));
   bodyBlocks.push(makeParagraph(subtitle, false, 20));
 

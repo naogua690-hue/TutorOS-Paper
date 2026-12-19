@@ -93,7 +93,7 @@ export function snapshotToTypstSource(
     metaParts.push(`建议时长：${snapshot.meta.minutes} 分钟`);
   }
   metaParts.push(`总分：${snapshot.total_score} 分`);
-  metaParts.push(snapshot.audience === "student" ? "学生卷" : "教师解析版");
+  metaParts.push(snapshot.audience === "student" ? "学生卷" : snapshot.audience === "teacher_quick" ? "简答版" : "教师版");
 
   const identityParts = [
     "#box[姓名：________]",

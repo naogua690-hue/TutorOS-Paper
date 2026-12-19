@@ -1,3 +1,4 @@
+import { isBackdropClick } from "./dialogBackdrop"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 export interface AiProviderPreset {
@@ -254,7 +255,7 @@ export function useConnection(offline: boolean) {
         className="methodDesk connectDialog"
         aria-label="AI 接口与模型设置"
         onClose={() => setOpen(false)}
-        onClick={(e) => { if (e.target === e.currentTarget) setOpen(false) }}
+        onClick={e => { if (isBackdropClick(e)) setOpen(false) }}
       >
         <header>
           <strong>连接出题 AI</strong>
@@ -281,7 +282,7 @@ export function useConnection(offline: boolean) {
             </select>
           </label>
           <label>
-            接口地址
+            服务地址
             <input
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
@@ -305,7 +306,7 @@ export function useConnection(offline: boolean) {
             </datalist>
           </label>
           <label>
-            API Key
+            服务密钥
             <input
               type="password"
               value={apiKey}
@@ -314,7 +315,7 @@ export function useConnection(offline: boolean) {
               placeholder={
                 model
                   ? `留空沿用当前密钥（${source || "已配置"} ${maskedKey || ""}）`
-                  : "粘贴你的 API Key"
+                  : "粘贴你的服务密钥"
               }
               disabled={saving || offline}
             />

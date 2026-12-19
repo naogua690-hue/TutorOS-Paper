@@ -52,7 +52,7 @@ def filename(subject: str, title: str, audience: str, extension: str) -> str:
     label = {
         "student": "学生卷",
         "teacher": "教师版",
-        "teacher_quick": "教师速讲版",
+        "teacher_quick": "简答版",
         "error_notebook": "错题本",
     }.get(audience, "教师版")
     return f"{clean(subject) or '综合'}_{clean(title) or '练习'}_{label}.{extension}"
@@ -493,7 +493,7 @@ def _teacher(doc, no, q, score, profile, quick):
     if explanation and answer_text and (q.get("qtype") == "writing" or len(answer_text) >= 80):
         if "【参考范文】" in explanation and answer_text[:60] in explanation:
             explanation = re.sub(r"\n*【参考范文】[\s\S]*$", "", explanation).strip()
-    if explanation and explanation not in answers:
+    if not quick and explanation and explanation not in answers:
         if not multi and len("".join(answers)) < 280:
             p.paragraph_format.keep_with_next = True
         a = doc.add_paragraph(style="TOSAnalysis")
@@ -605,7 +605,7 @@ def render_word_bytes(
         run = meta_p.add_run(identity)
         run.font.size, run.bold = Pt(10), False
     else:
-        label = f"{'教师速讲版' if audience == 'teacher_quick' else '教师解析版'} · 共 {total:g} 分"
+        label = f"{'简答版' if audience == 'teacher_quick' else '教师版'} · 共 {total:g} 分"
         if has_minutes:
             label += f" · 建议时长 {minutes} 分钟"
         run = meta_p.add_run(label)

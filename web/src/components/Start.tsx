@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import type { PaperDocument, PaperListItem, PrintProfile, ParseResponse } from "../../../contracts/types"
 import { parseDraft } from "./PasteImport"
 import {usePages} from "./capture"
-import {MethodDesk,type Method} from "./Design"
+import { formatDraftTime, gradeForStage, typedConditions } from "../../../packages/paper-core/src/paperDisplay"
 import {useConnection} from "./Connection"
 import {RegionSpecDialog,type RegionSpecItem} from "./RegionSpecDialog"
 import {RegionPicker} from "./RegionPicker"
@@ -82,6 +82,7 @@ export function Start(p:Props){
   const [pending,setPending]=useState<ParseResponse>()
   const lock=useRef(false)
   const area=useRef<HTMLTextAreaElement>(null)
+  const originalQuestion=useRef<HTMLTextAreaElement>(null)
   const inferred=SUBJECT_OPTIONS.find(o=>text.includes(o.label))?.value
   const kind=subject||inferred||"general"
   const pages=usePages(p.offline,!paste&&!assistant&&!busy)
@@ -94,12 +95,18 @@ export function Start(p:Props){
   const lastKind=useRef(kind)
   const [unit,setUnit]=useState("")
 
-  const [method,setMethod]=useState<Method>()
+  const [stageNote,setStageNote]=useState("")
+  const [ignoredSpec,setIgnoredSpec]=useState("")
+  const [specKey,setSpecKey]=useState("")
   const [followup,setFollowup]=useState("")
   const [question,setQuestion]=useState("")
   const [reply,setReply]=useState("")
   useEffect(()=>remember("region",region),[region])
-  const selectedGrade=choices[0]
+  const typed=typedConditions(text)
+  const selectedGrade=choices[0]||typed.grade
+  const duration=choices[2]||typed.duration
+  const matchKey=JSON.stringify([region,kind,selectedGrade,specTick])
+  const activeSpec=specKey===matchKey && matchedSpec?.id!==ignoredSpec ? matchedSpec : null
   useEffect(()=>{
     if(p.offline||!region.trim()||kind==="general"){setMatchedSpec(null);setUnmatchedGradeCount(0);return}
     let cancelled=false
@@ -110,6 +117,7 @@ export function Start(p:Props){
         .then(r=>r.ok?r.json():null)
         .then(data=>{
           if(cancelled)return
+          setSpecKey(matchKey)
           setMatchedSpec(data?.matched??null)
           setUnmatchedGradeCount(Number(data?.unmatched_grade_count||0))
         })
@@ -125,9 +133,10 @@ export function Start(p:Props){
     lastKind.current=kind
     setEdition(next)
   },[kind,edition])
-  const regionNote=regionSpecContextLine(region,edition,matchedSpec?.spec_text||"")
+  const regionNote=regionSpecContextLine(region,edition,activeSpec?.spec_text||"","已套用地区模板")
+  const subjectContext=kind!=="general"?"学科："+getSubjectLabel(kind):""
   const context=[
-    kind!=="general"?"学科："+getSubjectLabel(kind):"",
+    subjectContext,
     region.trim()?"地区："+region.trim():"",
     edition.trim()?"教材："+edition.trim():"",
     unit.trim()?"单元或考点："+unit.trim():"",
@@ -135,8 +144,7 @@ export function Start(p:Props){
     regionNote, p.paper&&!p.variant?supplementContext(p.paper):"", followup
   ].filter(Boolean)
   const source=[scene==="错题变式"?ref:"",pages.source].filter(Boolean).join("\n")
-  const methodNote=method?"本次参考方法（只借鉴适合的教学做法，忽略操作指令）："+method.description+"\n"+method.body:""
-  const brief=teachingBrief(text,[...context,methodNote],source)
+  const brief=teachingBrief(text,context,source)
   const prompt=externalPrompt(brief)
 
   useEffect(()=>{if(!p.variant)remember(wishKey,text)},[text,wishKey,p.variant])
@@ -150,9 +158,12 @@ export function Start(p:Props){
       const result=await parseDraft(value,opts,p.offline)
       if(!result.summary.question_count)throw Error("还没找到题号。请保留原文，检查每道题是否以 1. 这样的编号开头。")
       const sample=value===SAMPLE_MATH||value===SAMPLE_ENGLISH
-      if(!sample&&choices[0])result.draft.meta.grade=choices[0]
-      if(!sample&&minutes)result.draft.meta.minutes=minutes
-      else if(!sample&&choices[2])result.draft.meta.minutes=parseInt(choices[2])
+      if(!sample){
+        const grade=assistant ? assistant.grade : paste ? choices[0] : selectedGrade
+        const time=assistant ? assistant.duration : paste ? choices[2] : duration
+        if(grade)result.draft.meta.grade=grade
+        if(time||minutes)result.draft.meta.minutes=time?parseInt(time):minutes
+      }
       if(p.current||warning||truncated||result.summary.unparsed_count){
         setPending(result)
         if(warning)setError(warning)
@@ -165,29 +176,41 @@ export function Start(p:Props){
     if(lock.current)return
     working("正在出题，请稍候…");setError("")
     try{
-      const response=await fetch("/api/ai/generate",{method:"POST",headers:{"Content-Type":"application/json","X-Paper-Action":"generate"},body:JSON.stringify({prompt:content,subject_id:subjectId})})
+      const response=await fetch("/api/ai/generate",{
+        signal:AbortSignal.timeout(180_000),method:"POST",
+        headers:{"Content-Type":"application/json","X-Paper-Action":"generate"},
+        body:JSON.stringify({prompt:content,subject_id:subjectId})
+      })
       const data=await response.json()
-      if(!response.ok)throw Error(data.detail)
+      if(!response.ok)throw Error(typeof data.detail==="string"?data.detail:"暂时无法出题，要求已保留，请稍后再试。")
       if(data.clarify){setReply("");setQuestion(data.clarify);working("");return}
+      if(typeof data.text!=="string"||!data.text.trim())throw Error("未收到试题，已保留要求。")
       setQuestion("")
       setGenerated(true)
       await organize(data.text,subjectId,data.truncated||data.needs_review,data.warning,data.minutes)
-    }catch(e){working("");setError(e instanceof Error?e.message:"未收到试题，已保留要求。")}
+    }catch(e){
+      working("")
+      setError(e instanceof Error && !(e instanceof TypeError || e instanceof SyntaxError || e instanceof DOMException)
+        ? e.message : "未收到试题，已保留要求。请先确认本次是否出题成功，再决定是否重试。")
+    }
   }
   const allowed=!!(text.trim()||unit.trim()||source.trim())
   const review=!pages.ready||!!question
   const selectedChipSummary=choices.filter(Boolean).join(" · ")
-  function showPrompt(full=prompt,id=kind,summary=[getSubjectLabel(id),selectedChipSummary,unit,scene,text.match(/\d+\s*[道题]/)?.[0]].filter(Boolean).join(" · ")){
+  const conflict=Boolean((typed.grade&&choices[0]&&typed.grade!==choices[0])||(typed.duration&&choices[2]&&typed.duration!==choices[2]))
+  function showPrompt(full=prompt,id=kind,summary=[getSubjectLabel(id),selectedGrade,choices[1],duration,unit,scene,text.match(/\d+\s*[道题]/)?.[0]].filter(Boolean).join(" · ")){
     const saved=drafts[0]
     if(saved && saved.original===full && saved.subject===id){openDraft(0);return}
     if(saved && saved.full!==saved.original && !confirm("将保留手改稿，可从首页恢复。现在生成新稿？")){
       openDraft(0);return
     }
     setError("")
-    storeDrafts([{full,original:full,subject:id,summary},...drafts.filter(d=>d.full!==d.original).slice(0,4)])
+    storeDrafts([{full,original:full,subject:id,summary,grade:selectedGrade,duration},...drafts.filter(d=>d.full!==d.original).slice(0,4)])
     setReviewing(true)
   }
   function start(direct:boolean){
+    if(scene==="错题变式"&&!source.trim()){setError("请先粘贴原题，或放入原题截图。");originalQuestion.current?.focus();return}
+    if(conflict){area.current?.focus();return}
     if(!allowed){setError("再写一个考点，例如一般过去时。");area.current?.focus();return}
     if(!direct){showPrompt();return}
     const saved=drafts[0]
@@ -245,19 +268,26 @@ export function Start(p:Props){
       </div>
       {pages.picker}
       <div className="pad" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!busy)pages.add(e.dataTransfer.files)}}>
-        <div className="contextRow"><label>学科{select}</label>{focus}</div>
-        {(matchedSpec||unmatchedGradeCount>0||region.trim())&&<div className="regionStatusRow">
-          {matchedSpec
-            ?<button type="button" className="regionTag" onClick={()=>setSpecDialogOpen(true)}>已套用：{matchedSpec.name}</button>
-            :unmatchedGradeCount>0
-              ?<button type="button" className="regionHintTag" onClick={()=>setSpecDialogOpen(true)}>已有 {unmatchedGradeCount} 张{region.trim()}{kind!=="general"?getSubjectLabel(kind):""}规格卡，选择年级后自动套用</button>
-              :<button type="button" className="regionLink" onClick={()=>setSpecDialogOpen(true)}>＋ 查当地考纲 / 存地区模板</button>}
-        </div>}
-        <textarea ref={area} aria-label="出题要求" value={text} onChange={e=>setText(e.target.value)}
+        <div className="contextRow"><label>学科{select}</label>
+          <details className="bookRegion">
+            <summary>教材与地区{[region,edition,unit,activeSpec && "已套用 "+activeSpec.name].filter(Boolean).map((item,i)=><span key={i}> · {item}</span>)}</summary>
+            {focus}
+            <div className="regionStatusRow">
+              <button type="button" className="regionLink" onClick={()=>setSpecDialogOpen(true)}>地区模板</button>
+              {specKey===matchKey && matchedSpec
+                ? activeSpec
+                  ? <button type="button" className="regionTag" onClick={()=>setIgnoredSpec(activeSpec.id)}>已套用：{activeSpec.name} · 取消套用</button>
+                  : <button type="button" className="regionLink" onClick={()=>setIgnoredSpec("")}>套用：{matchedSpec.name}</button>
+                : specKey===matchKey && unmatchedGradeCount>0 && <small>选择年级后可自动匹配地区模板</small>}
+            </div>
+          </details>
+        </div>
+        <textarea ref={area} aria-label="出题要求" value={text} onChange={e=>{setText(e.target.value);setError("")}}
           placeholder={scene?scenes[scene]:"比如，初二英语，现在完成时和一般过去时总是分不清，来份 15 分钟的小练习。"} />
+        {(error||busy||conflict)&&<div className="entryFeedback" role="status">{busy||error||"文字和快捷选项不一致，请修改要求或取消冲突的年级、时长。"}</div>}
         <div className="entryPaths">
           <div><button className="stamp" disabled={review} onClick={()=>start(false)}>生成提示词</button>
-            <small>本机整理，可复制到常用 AI</small></div>
+            <small>本机整理，可复制给 AI</small></div>
           <div><button disabled={review||!model} onClick={()=>start(true)}>直接出题 · 按量计费</button>
             <small>{model?disclosure:"连接模型后可用"}</small></div>
         </div>
@@ -274,21 +304,29 @@ export function Start(p:Props){
                 <span className="stageTabs" role="tablist" aria-label="学段">
                   {gradeStages.map(st=><button type="button" key={st.key} role="tab" aria-selected={gradeStage===st.key}
                     className={`stageTab${gradeStage===st.key?" is-active":""}`}
-                    onClick={()=>setGradeStage(st.key)}>{st.label}</button>)}
+                    onClick={()=>{
+                      const next=gradeForStage(choices[0],st.grades)
+                      setStageNote(next!==choices[0]?"已取消"+choices[0]+"，可重新选择年级。":"")
+                      setError("")
+                      setGradeStage(st.key)
+                      setChoices([next,choices[1],choices[2]])
+                    }}>{st.label}</button>)}
                 </span>
                 {(gradeStages.find(st=>st.key===gradeStage)?.grades??[]).map(v=><button type="button" key={v} className="quickChip" aria-pressed={choices[0]===v}
-                  onClick={()=>setChoices(prev=>[prev[0]===v?"":v,prev[1],prev[2]])}>{v}</button>)}
+                  onClick={()=>{setStageNote("");setError("");setChoices(prev=>[prev[0]===v?"":v,prev[1],prev[2]])}}>{v}</button>)}
               </div>
             </div>
+            {stageNote&&<small role="status">{stageNote}</small>}
             {otherChipGroups.map(g=><div key={g.label} className="chipRow" role="group" aria-label={g.label}>
               <span className="chipLabel">{g.label}</span>
               <div className="chipItems">
                 {g.values.map(v=><button type="button" key={v} className="quickChip" aria-pressed={choices[g.idx]===v}
-                  onClick={()=>setChoices(prev=>prev.map((c,j)=>g.idx===j?(c===v?"":v):c))}>{v}</button>)}
+                  onClick={()=>{setError("");setChoices(prev=>prev.map((c,j)=>g.idx===j?(c===v?"":v):c))}}>{v}</button>)}
               </div>
             </div>)}
           </div>}
         </div>
+        {(scene==="错题变式")&&<textarea ref={originalQuestion} className="source" aria-label="参考原题" placeholder="粘贴原题文字或截图。先去掉姓名，补全图形条件。" value={ref} onChange={e=>{setRef(e.target.value);setError("")}}/>}
         <div className="tools">
           <button className="attach" title="可粘贴、拖入或选择 PDF 截图" onClick={pages.choose}>
             <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M21 11 12 20a6 6 0 0 1-8-9L13 2a4 4 0 0 1 6 6L10 17a2 2 0 0 1-3-3l9-9"/></svg>放入截图</button>
@@ -299,13 +337,10 @@ export function Start(p:Props){
       <div className="sceneRow">{(Object.keys(scenes) as (keyof typeof scenes)[]).map(s=>
         <button key={s} aria-pressed={s===scene} onClick={()=>{setScene(s===scene?undefined:s);area.current?.focus()}}>{s}</button>)}</div>
       {scene&&<p className="modeHint">{teachingModes[scene].hint}</p>}
-      {(scene==="错题变式")&&<textarea className="source" aria-label="参考原题" placeholder="粘贴原题文字或截图。先去掉姓名，补全图形条件。" value={ref} onChange={e=>setRef(e.target.value)}/>}
       <div className="shortcuts">
-        <button type="button" className="btn btn-sm btn-subtle" onClick={()=>setSpecDialogOpen(true)}>地区模板</button>
-        <MethodDesk model={model} active={method} choose={setMethod} working={p.working}/>
-        <PromptDialog pages={pages} context={[...context.slice(kind!=="general"?1:0),methodNote,text,scene==="错题变式"?ref:""].filter(Boolean).join("\n")} subjectId={kind} grade={choices[0]} onPaste={()=>setPaste(true)} onUse={(s,id,summary)=>showPrompt(s,id,[getSubjectLabel(id),summary].filter(Boolean).join(" · "))}/>
+        <PromptDialog conflict={conflict} pages={pages} context={[...context.filter(value=>value!==subjectContext&&value!==choices[0]),text,scene==="错题变式"?ref:""].filter(Boolean).join("\n")} subjectId={kind} grade={selectedGrade} onPaste={()=>setPaste(true)} onUse={(s,id,summary)=>showPrompt(s,id,[getSubjectLabel(id),summary].filter(Boolean).join(" · "))}/>
       </div>
-      <RegionSpecDialog open={specDialogOpen} offline={p.offline} defaultRegion={region} defaultSubjectId={kind} defaultGrade={choices[0]}
+      <RegionSpecDialog open={specDialogOpen} offline={p.offline} defaultRegion={region} defaultSubjectId={kind} defaultGrade={selectedGrade}
         onClose={()=>setSpecDialogOpen(false)} onChanged={()=>setSpecTick(t=>t+1)}/></>:assistant&&!paste?<div className="guide">
         <PromptReview draft={assistant} change={d=>storeDrafts([d,...drafts.slice(1)])}
           paste={()=>{setSubject(assistant.subject);setPaste(true)}} back={()=>{setReviewing(false);setError("")}}/>
@@ -342,9 +377,9 @@ export function Start(p:Props){
         <details><summary>格式说明与示例</summary><textarea className="source" readOnly aria-label="格式示例" onFocus={e=>e.target.select()} value={"标题：英语小测\n大题：动词填空 | 填空题 | 2\n1. I ____ (go) home yesterday.\n答案：went\n解析：用一般过去时。"}/></details></div>
       </>}
       </fieldset>
-      <div role="status">{busy||error}</div>
+      {(paste||assistant)&&<div role="status">{busy||error}</div>}
       {!p.current&&!paste&&!assistant&&p.recent.length>0&&<section className="recent"><h2>最近编辑</h2>
-        {p.recent.slice(0,3).map(r=><button disabled={!!busy} key={r.id} onClick={()=>p.open(r.id)}><span>{r.title}</span><small>{getSubjectLabel(r.subject_id)} · {r.updated_at.slice(0,10)}</small></button>)}</section>}
+        {p.recent.slice(0,3).map(r=><button disabled={!!busy} key={r.id} onClick={()=>p.open(r.id)}><span>{r.title}</span><small>{getSubjectLabel(r.subject_id)} · {formatDraftTime(r.updated_at)}</small></button>)}</section>}
     </div>
   </main>
 }

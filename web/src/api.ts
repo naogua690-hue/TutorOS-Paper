@@ -47,7 +47,7 @@ async function parseErrorResponse(res: Response): Promise<never> {
   try {
     data = (await res.json()) as Record<string, unknown>;
   } catch {
-    throw new ApiError(res.status, `请求失败 (${res.status})`);
+    throw new ApiError(res.status, (res.status === 409 ? "试卷已在别处更新，请重新打开。" : "暂时无法完成操作，请稍后再试。"));
   }
 
   const code = typeof data.error_code === "string" ? data.error_code : undefined;
@@ -76,7 +76,7 @@ async function parseErrorResponse(res: Response): Promise<never> {
         ? detail
         : detail && typeof detail === "object" && "message" in detail && typeof (detail as { message: unknown }).message === "string"
           ? (detail as { message: string }).message
-          : `请求失败 (${res.status})`;
+          : (res.status === 409 ? "试卷已在别处更新，请重新打开。" : "暂时无法完成操作，请稍后再试。");
 
   throw new ApiError(res.status, msg, { error_code: code, detail: data });
 }

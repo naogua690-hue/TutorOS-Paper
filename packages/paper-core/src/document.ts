@@ -219,7 +219,8 @@ export function addQuestion(
   doc: PaperDocument,
   sectionId: string,
   groupId: string,
-  partial?: Partial<Omit<Question, "id">>
+  partial?: Partial<Omit<Question, "id">>,
+  after = Infinity
 ): PaperDocument {
   return {
     ...doc,
@@ -230,7 +231,9 @@ export function addQuestion(
         groups: sec.groups.map((grp) => {
           if (grp.id !== groupId) return grp;
           const q = { ...createEmptyQuestion(sec.section_type), ...partial };
-          return { ...grp, questions: [...grp.questions, q] };
+          const questions = [...grp.questions];
+          questions.splice(after + 1, 0, q);
+          return { ...grp, questions };
         }),
       };
     }),
@@ -288,33 +291,53 @@ export function deleteQuestion(
   };
 }
 
+export function hasMaterial(group: QuestionGroup): boolean {
+  return Boolean(group.passage_body.trim() || group.media.length ||
+    group.word_bank?.length || group.task_options?.length);
+}
+
+export function moveGroup(doc: PaperDocument, sectionId: string, groupId: string, delta: -1 | 1) {
+  const section = doc.sections.find(s => s.id === sectionId);
+  if (!section) return doc;
+  const groups = [...section.groups];
+  const index = groups.findIndex(g => g.id === groupId);
+  if (index < 0 || !groups[index + delta]) return doc;
+  groups.splice(index + delta, 0, ...groups.splice(index, 1));
+  return { ...doc, sections: doc.sections.map(s => s === section ? { ...s, groups } : s) };
+}
+
+// A material boundary can only be crossed by moving the whole group.
+export function adjacentQuestion(sec: PaperSection, groupIndex: number, index: number, delta: -1 | 1) {
+  const group = sec.groups[groupIndex];
+  if (!group?.questions[index]) return;
+  if (group.questions[index + delta]) return { group, index: index + delta };
+  if (hasMaterial(group)) return;
+  for (let i = groupIndex + delta; sec.groups[i]; i += delta) {
+    const next = sec.groups[i];
+    if (hasMaterial(next)) return;
+    if (next.questions.length) return { group: next, index: delta > 0 ? 0 : next.questions.length - 1 };
+  }
+}
+
 export function moveQuestion(
-  doc: PaperDocument,
-  sectionId: string,
-  groupId: string,
-  questionId: string,
-  delta: -1 | 1
+  doc: PaperDocument, sectionId: string, groupId: string, questionId: string, delta: -1 | 1
 ): PaperDocument {
-  return {
-    ...doc,
-    sections: doc.sections.map((sec) => {
-      if (sec.id !== sectionId) return sec;
-      return {
-        ...sec,
-        groups: sec.groups.map((grp) => {
-          if (grp.id !== groupId) return grp;
-          const idx = grp.questions.findIndex((q) => q.id === questionId);
-          if (idx === -1) return grp;
-          const target = idx + delta;
-          if (target < 0 || target >= grp.questions.length) return grp;
-          const next = [...grp.questions];
-          const [moved] = next.splice(idx, 1);
-          next.splice(target, 0, moved);
-          return { ...grp, questions: next };
-        }),
-      };
-    }),
-  };
+  const sec = doc.sections.find(s => s.id === sectionId);
+  if (!sec) return doc;
+  const gi = sec.groups.findIndex(g => g.id === groupId);
+  const from = sec.groups[gi];
+  if (!from) return doc;
+  const index = from.questions.findIndex(q => q.id === questionId);
+  const to = adjacentQuestion(sec, gi, index, delta);
+  if (!to) return doc;
+  const groups = sec.groups.map(group => {
+    if (group !== from && group !== to.group) return group;
+    const questions = [...group.questions];
+    if (group === from) questions[index] = to.group.questions[to.index];
+    if (group === to.group) questions[to.index] = from.questions[index];
+    return { ...group, questions };
+  });
+  return { ...doc, sections: doc.sections.map(s => s === sec ? { ...s, groups } : s) };
 }
 
 export function addOption(
