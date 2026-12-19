@@ -64,6 +64,12 @@ export function RegionPicker({
 
   useEffect(() => {
     if (!open) return
+    const found = CHINA_REGIONS.find((p) => value.startsWith(p.name))
+    if (found) setActiveProv(found.name)
+  }, [open, value])
+
+  useEffect(() => {
+    if (!open) return
     function onDown(e: MouseEvent) {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
         setOpen(false)
