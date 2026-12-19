@@ -107,9 +107,13 @@ export function Workspace() {
   // Mobile pane switcher
   const [mobilePane, setMobilePane] = useState<"outline" | "edit" | "preview">("edit");
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("desktop");
+  const [runtimeChecked, setRuntimeChecked] = useState(false);
 
   useEffect(() => {
-    void detectRuntimeMode().then(setRuntimeMode);
+    void detectRuntimeMode().then((mode) => {
+      setRuntimeMode(mode);
+      setRuntimeChecked(true);
+    });
   }, []);
 
   const showToast = useCallback((msg: string) => {
@@ -369,8 +373,9 @@ export function Workspace() {
   }, [runtimeMode]);
 
   useEffect(() => {
+    if (!runtimeChecked) return;
     void refreshPaperList();
-  }, [refreshPaperList]);
+  }, [runtimeChecked, refreshPaperList]);
 
   async function handleToggleDraftMenu() {
     setShowRevisionMenu(false);
