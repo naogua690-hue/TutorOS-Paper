@@ -806,13 +806,25 @@ export function Workspace() {
           }
         }
       }
-      if (res.status === "conflict_kept_both") {
+      if (showSyncDialog) {
+        setToastMsg(null);
+        setStatusError(null);
+      } else if (res.status === "conflict_kept_both") {
         setToastMsg(res.message);
       } else if (res.status === "revoked") {
         setStatusError(res.message);
       }
     },
-    [doc.meta.id, doc.meta.revision, doc.meta.version_digest, isDirty, isPersisted, refreshPaperList, runtimeMode]
+    [
+      doc.meta.id,
+      doc.meta.revision,
+      doc.meta.version_digest,
+      isDirty,
+      isPersisted,
+      refreshPaperList,
+      runtimeMode,
+      showSyncDialog,
+    ]
   );
 
   useEffect(() => {

@@ -1167,12 +1167,15 @@ textarea {
 .export-bar button { flex: 1; }
 .notice {
   position: fixed;
-  top: 65px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 110;
-  max-width: 90vw;
+  top: auto;
+  bottom: 18px;
+  right: 18px;
+  left: auto;
+  transform: none;
+  z-index: 55;
+  max-width: min(440px, calc(100vw - 36px));
   white-space: normal;
+  text-align: left;
   padding: 8px 14px;
   cursor: pointer;
   box-shadow: var(--shadow-paper);
