@@ -83,6 +83,8 @@ export function Start(p:Props){
   const lock=useRef(false)
   const area=useRef<HTMLTextAreaElement>(null)
   const originalQuestion=useRef<HTMLTextAreaElement>(null)
+  const stationeryRef=useRef<HTMLElement>(null)
+  const replyInputRef=useRef<HTMLInputElement>(null)
   const inferred=SUBJECT_OPTIONS.find(o=>text.includes(o.label))?.value
   const kind=subject||inferred||"general"
   const pages=usePages(p.offline,!paste&&!assistant&&!busy)
@@ -101,6 +103,13 @@ export function Start(p:Props){
   const [followup,setFollowup]=useState("")
   const [question,setQuestion]=useState("")
   const [reply,setReply]=useState("")
+  useEffect(()=>{
+    stationeryRef.current?.scrollTo({top:0,behavior:"auto"})
+    if(question&&!paste)replyInputRef.current?.focus({preventScroll:true})
+  },[question,paste])
+  useEffect(()=>{
+    if(p.current)stationeryRef.current?.scrollTo({top:0,behavior:"auto"})
+  },[p.current,p.initial])
   useEffect(()=>remember("region",region),[region])
   const typed=typedConditions(text)
   const selectedGrade=choices[0]||typed.grade
@@ -248,7 +257,7 @@ export function Start(p:Props){
     <option value="">{inferred?getSubjectLabel(inferred):"学科可选"}</option>
     {SUBJECT_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
   </select>
-  return <main className="stationery">
+  return <main ref={stationeryRef} className="stationery">
     <div className="desk">
       {p.current&&<button className="inkLink" disabled={!!busy} onClick={p.back}>‹ 返回试卷</button>}
       <h1>{paste?(generated?"核对本次出题":assistant?"粘贴 AI 生成的试题":"粘贴已有试题"):assistant?"出题要求已写好":p.current?"还想补充什么题？":"今天想出点什么题？"}</h1>
@@ -256,7 +265,7 @@ export function Start(p:Props){
       {p.resume&&<button disabled={!!busy} className="resume" onClick={p.resume}>恢复刷新前的未保存试卷 →</button>}
       <fieldset disabled={!!busy}>
       {question&&!paste&&<form className="clarify" onSubmit={e=>{e.preventDefault();submitReply()}}>
-        <label>{question}<input autoFocus aria-label="补充范围" value={reply} onChange={e=>setReply(e.target.value)} placeholder="写下补充要求，按回车提交"/></label>
+        <label>{question}<input ref={replyInputRef} aria-label="补充范围" value={reply} onChange={e=>setReply(e.target.value)} placeholder="写下补充要求，按回车提交"/></label>
         <button type="button" onClick={()=>{setQuestion("");setReply("")}}>取消</button>
         <button type="submit" className="stamp" disabled={!reply.trim()}>提交补充并出题</button>
         <div className="fine">按量计费 · {disclosure}</div>

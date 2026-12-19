@@ -7,10 +7,10 @@
 }
 .app-shell {background:radial-gradient(ellipse at 50% 4%,#fffdf6aa,transparent 75%),#edeae1}
 .app-shell:before,.pad:after {content:"";position:absolute;inset:0;pointer-events:none;opacity:.09;mix-blend-mode:multiply;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' width='160' height='160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.76' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23n)' d='M0 0h160v160H0z'/%3E%3C/svg%3E")}
-.topbar {background:#faf9f3dd;border-bottom:1px solid #63563722;flex-wrap:nowrap;min-height:58px;padding:8px 2.5vw;gap:12px;z-index:15;box-shadow:none}
+.topbar {background:#faf9f3dd;border-bottom:1px solid #63563722;flex-wrap:nowrap;flex-shrink:0;position:relative;min-height:58px;padding:8px 2.5vw;gap:12px;z-index:15;box-shadow:none}
 .wordmark {margin-right:auto;display:flex;align-items:center;gap:10px;font:600 21px Georgia,serif;letter-spacing:-.7px}
 .wordmark i {background:var(--primary);color:#fff9dd;width:28px;height:33px;text-align:center;line-height:33px;clip-path:polygon(0 0,72% 0,100% 24%,100% 100%,0 100%);border-radius:2px;box-shadow:inset 4px 0 #ffffff35}
-.stationery {flex:1;overflow:auto;position:relative}
+.stationery {flex:1;min-height:0;overflow:auto;position:relative;scroll-padding-top:20px;overscroll-behavior:contain}
 .desk {width:min(760px,90vw);margin:clamp(24px,8vh,110px) auto 52px;text-align:center}
 .desk h1 {font:700 clamp(29px,3.1vw,43px)/1.38 var(--book-font);letter-spacing:.04em;color:#213e40;margin:0 0 10px}
 .intro {color:#706c62;font-size:15px;margin:0 0 32px}
@@ -224,6 +224,7 @@
 .shortcuts .btn {font:inherit}
 .fine {font-size:13px;margin-top:16px}
 .desk .proofs,.clarify {display:block;margin:30px 0 0;background:#fffdf6;padding:20px;text-align:left;box-shadow:var(--paper-shadow)}
+.desk .clarify {margin:16px 0 20px}
 .proofs p {font-size:14px;color:#716e65;margin:6px 0 12px}
 .proofRow {display:grid;grid-template-columns:1fr 1fr;gap:14px;border-top:1px solid var(--border);padding-top:10px}
 .proofRow img {width:100%;max-height:230px;object-fit:contain}
@@ -292,8 +293,10 @@
 .desk button.dialogClose:not(.btn),.methodDesk header button.dialogClose:not(.btn),.connection button.dialogClose{border:0!important;box-shadow:none!important;outline:none;background:transparent!important;text-decoration:none!important;color:#6c5c39!important;font-size:22px;line-height:1;width:32px;height:32px;min-width:32px;border-radius:999px!important;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0!important;flex-shrink:0}
 .desk button.dialogClose:not(.btn):hover,.methodDesk header button.dialogClose:not(.btn):hover,.connection button.dialogClose:hover{background:#3656531a!important;color:#143d43!important;text-decoration:none!important}
 .desk button.dialogClose:focus-visible,.methodDesk header button.dialogClose:focus-visible,.connection button.dialogClose:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
-.connectFields{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:8px 0}
-.connectFields label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#5a4d32;margin-top:0}
+.connectFields{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:8px 0;align-items:start}
+.connectDialog .connectFields label,.connectDialog .connectKeyField{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#5a4d32;margin-top:0;min-width:0}
+.connectDialog .connectKeyField label{gap:0;margin-top:0}
+.connectKeyMeta{font-size:12px;line-height:1.4;color:#6a6049;overflow-wrap:anywhere}
 .connectFields input,.connectFields select{border:1px solid #d9cbb0;border-radius:5px;padding:7px 9px;background:#fffdf7;font-size:14px;color:#213e35;min-width:0;width:100%;margin-top:0}
 .connectFields input:focus,.connectFields select:focus{outline:1px solid var(--primary);border-color:var(--primary)}
 .connectActions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}

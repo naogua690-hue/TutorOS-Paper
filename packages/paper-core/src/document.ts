@@ -277,16 +277,22 @@ export function deleteQuestion(
     ...doc,
     sections: doc.sections.map((sec) => {
       if (sec.id !== sectionId) return sec;
-      return {
-        ...sec,
-        groups: sec.groups.map((grp) => {
+      const target = sec.groups.find((g) => g.id === groupId);
+      if (!target || !target.questions.some((q) => q.id === questionId)) return sec;
+      const groups = sec.groups
+        .map((grp) => {
           if (grp.id !== groupId) return grp;
           return {
             ...grp,
             questions: grp.questions.filter((q) => q.id !== questionId),
           };
-        }),
-      };
+        })
+        .filter((grp) => {
+          if (grp.id !== groupId) return true;
+          if (grp.questions.length > 0 || hasMaterial(grp)) return true;
+          return sec.groups.length <= 1;
+        });
+      return { ...sec, groups };
     }),
   };
 }

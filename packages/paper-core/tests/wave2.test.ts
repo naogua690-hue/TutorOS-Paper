@@ -1,6 +1,7 @@
 ﻿import test from "node:test"
 import assert from "node:assert/strict"
-import { addQuestion, createEmptyDraft, createEmptyGroup, createEmptySection, moveGroup, moveQuestion } from "../src/document.ts"
+import { addQuestion, createEmptyDraft, createEmptyGroup, createEmptySection, deleteQuestion, moveGroup, moveQuestion } from "../src/document.ts"
+import { computeNumbering } from "../src/numbering.ts"
 import { createHistory, pushHistory, undoHistory, redoHistory } from "../src/history.ts"
 import { formatDraftTime, gradeForStage, typedConditions } from "../src/paperDisplay.ts"
 import { projectDocumentForAudience } from "../src/filter.ts"
@@ -65,5 +66,52 @@ test("dates cross UTC midnight using the local calendar",()=>{
   } finally {
     if(before===undefined) delete process.env.TZ
     else process.env.TZ=before
+  }
+})
+
+test("deleting the sole question of an unshared group removes the empty group and undo restores it in place",()=>{
+  const {doc,sec,a,b,q,other}=fixture()
+  const beforeNumbering=computeNumbering(doc)
+  const deleted=deleteQuestion(doc,sec.id,a.id,q.id)
+  assert.equal(deleted.sections[0].groups.length,1)
+  assert.equal(deleted.sections[0].groups[0].id,b.id)
+  assert.equal(deleted.sections[0].groups[0].questions[0].id,other.id)
+  assert.equal(computeNumbering(deleted).questionNoById[other.id],1)
+
+  const history=pushHistory(createHistory(doc),deleted)
+  const undone=undoHistory(history).present
+  assert.equal(undone,doc)
+  assert.equal(undone.sections[0].groups.length,2)
+  assert.equal(undone.sections[0].groups[0].id,a.id)
+  assert.equal(undone.sections[0].groups[0].questions[0].id,q.id)
+  assert.equal(undone.sections[0].groups[0].questions[0].points_value,7)
+  assert.deepEqual(computeNumbering(undone),beforeNumbering)
+  assert.equal(redoHistory(undoHistory(history)).present,deleted)
+
+  // Deleting the last question of the only remaining group keeps that group so the section stays editable.
+  const emptied=deleteQuestion(deleted,sec.id,b.id,other.id)
+  assert.equal(emptied.sections[0].groups.length,1)
+  assert.equal(emptied.sections[0].groups[0].questions.length,0)
+
+  // Deleting a nonexistent question id is a no-op and never drops an empty group.
+  const unchanged=deleteQuestion(emptied,sec.id,b.id,"missing-question")
+  assert.deepEqual(unchanged,emptied)
+})
+
+test("deleting sub-questions from a shared-material group keeps the material container",()=>{
+  for(const extra of [
+    {passage_body:"shared reading passage"},
+    {word_bank:["apple","pear"]},
+    {task_options:["A. first","B. second"]},
+    {media:[{id:"m1",asset_id:"a1",ext:"png",sha256:"0".repeat(64),role:"passage"} as never]},
+  ]){
+    const {doc,sec,a,q}=fixture()
+    sec.groups[0]={...a,...extra}
+    const deleted=deleteQuestion(doc,sec.id,a.id,q.id)
+    assert.equal(deleted.sections[0].groups.length,2)
+    assert.equal(deleted.sections[0].groups[0].id,a.id)
+    assert.equal(deleted.sections[0].groups[0].questions.length,0)
+    const history=pushHistory(createHistory(doc),deleted)
+    assert.equal(undoHistory(history).present,doc)
   }
 })

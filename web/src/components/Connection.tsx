@@ -305,21 +305,24 @@ export function useConnection(offline: boolean) {
               ))}
             </datalist>
           </label>
-          <label>
-            服务密钥
+          <div className="connectKeyField">
+            <label htmlFor="paper-ai-key">服务密钥</label>
             <input
+              id="paper-ai-key"
               type="password"
               value={apiKey}
               autoComplete="off"
+              aria-describedby={model && (source || maskedKey) ? "paper-ai-key-meta" : undefined}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder={
-                model
-                  ? `留空沿用当前密钥（${source || "已配置"} ${maskedKey || ""}）`
-                  : "粘贴你的服务密钥"
-              }
+              placeholder={model ? "留空沿用当前密钥" : "粘贴你的服务密钥"}
               disabled={saving || offline}
             />
-          </label>
+            {model && (source || maskedKey) && (
+              <small id="paper-ai-key-meta" className="connectKeyMeta">
+                当前：{source || "已配置"}{maskedKey ? ` · ${maskedKey}` : ""}
+              </small>
+            )}
+          </div>
         </div>
         <div className="connectActions">
           <button type="button" className="stamp connectSave" disabled={saving || offline} onClick={() => void saveConfig()}>

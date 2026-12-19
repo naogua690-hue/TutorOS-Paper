@@ -54,6 +54,13 @@ const SyncDialog = lazy(() =>
   import("./SyncDialog").then((m) => ({ default: m.SyncDialog }))
 );
 
+const PREFLIGHT_SCOPE_LABELS: Record<string, string> = {
+  paper: "整卷设置",
+  section: "大题",
+  group: "题组",
+  question: "题目",
+};
+
 export function Workspace() {
   const [history, setHistory] = useState(() =>
     createHistory({ doc: createEmptyDraft("math"), issues: [] as CheckIssue[] })
@@ -1465,15 +1472,19 @@ export function Workspace() {
               <div style={{ fontSize: 13, marginBottom: 8 }}>
                 <strong>将跳过以下异常项：</strong>
                 <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>
-                  {preflightModal.preflight.skipped.map((item, idx) => (
-                    <li key={idx}>
-                      [{item.scope}]{" "}
-                      {item.original_numbers.length > 0
-                        ? `原第 ${item.original_numbers.join("、")} 题`
-                        : item.entity_id}
-                      ：{item.reasons.join("；")}
-                    </li>
-                  ))}
+                  {preflightModal.preflight.skipped.map((item, idx) => {
+                    const scopeLabel = PREFLIGHT_SCOPE_LABELS[item.scope] || "试卷内容";
+                    const targetLabel =
+                      item.original_numbers.length > 0
+                        ? `（原第 ${item.original_numbers.join("、")} 题）`
+                        : "";
+                    return (
+                      <li key={idx}>
+                        {scopeLabel}
+                        {targetLabel}：{item.reasons.join("；")}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
               {Object.keys(preflightModal.preflight.number_map).length > 0 && (
