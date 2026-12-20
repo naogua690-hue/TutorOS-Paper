@@ -120,3 +120,16 @@ test("formatTokenUsage and humanizeProtocolLine stay concise and teacher-friendl
   assert.equal(parsed.draft.sections[0].section_type, "true_false")
   assert.equal(parsed.draft.meta.minutes, undefined)
 })
+
+test("prompt includes scoring-point consistency rule and English tense context check", () => {
+  const enBrief = teachingBrief("语法填空 5 空", ["学科：英语"])
+  const enExt = externalPrompt(enBrief)
+  assert.match(enExt, /采分点分值/)
+  assert.match(enExt, /语法填空须通读上下文核对时态与时间状语、主谓一致/)
+  assert.match(enExt, /【三、极简好题示范锚点】/)
+  assert.match(enExt, /【四、严格输出协议】/)
+
+  const mathBrief = teachingBrief("解方程", ["学科：数学"])
+  assert.match(mathBrief, /采分点分值/)
+  assert.doesNotMatch(mathBrief, /语法|时态|英文/)
+})

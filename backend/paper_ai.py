@@ -8,7 +8,7 @@ from backend.structured import SYSTEM, detect_requested_count, extract_teacher_r
 
 _busy = Lock()
 _render_lock = Lock()
-_REASONING_SUBJECTS = {"math", "zj_science", "physics", "chemistry"}
+_REASONING_SUBJECTS = {"math", "zj_science", "physics", "chemistry", "biology"}
 _HUMANITIES_SUBJECTS = {"english", "chinese", "zj_social"}
 
 
@@ -24,10 +24,12 @@ def needs_reasoning(subject_id, prompt="", task="generate"):
     match = re.search(r"学科\s*[:：]\s*([^\n，,]+)", prompt or "")
     if match:
         label = match.group(1).strip()
-        if any(k in label for k in ("数学", "科学", "物理", "化学")):
+        if any(k in label for k in ("数学", "科学", "物理", "化学", "生物", "奥数")):
             return True
         if any(k in label for k in ("英语", "语文", "社会", "历史", "道法", "政治", "地理")):
             return False
+    if re.search(r"(?:生物|遗传).{0,8}(?:概率|计算|比例|基因型|表现型)|奥数", prompt or ""):
+        return True
     return False
 
 

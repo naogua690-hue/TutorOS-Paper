@@ -235,12 +235,16 @@ def test_writing_be_ing_structure_leak_warning():
 
 
 def test_reasoning_routing_for_stem_vs_humanities(tmp_path, monkeypatch):
-    for subj in ("math", "zj_science", "physics", "chemistry"):
+    for subj in ("math", "zj_science", "physics", "chemistry", "biology"):
         assert paper_ai.needs_reasoning(subj, "", "generate") is True
     for subj in ("english", "chinese", "zj_social", "general"):
         assert paper_ai.needs_reasoning(subj, "", "generate") is False
     assert paper_ai.needs_reasoning("", "学科：英语\n出6道填空", "generate") is False
     assert paper_ai.needs_reasoning("", "学科：数学\n解方程", "generate") is True
+    assert paper_ai.needs_reasoning("", "学科：生物\n遗传概率计算", "generate") is True
+    assert paper_ai.needs_reasoning("general", "高中遗传概率计算题，2道解答题", "generate") is True
+    assert paper_ai.needs_reasoning("general", "小学奥数行程问题", "generate") is True
+    assert paper_ai.needs_reasoning("english", "Read a short passage about biology.", "generate") is False
 
     fake = Mock()
     fake.settings.max_tokens = 8192
@@ -339,3 +343,86 @@ def test_local_anti_leak_and_count_mismatch_warnings():
     assert parsed_p["summary"]["unparsed_count"] == 0
     assert "材料：" not in parsed_p["draft"]["sections"][0]["groups"][0]["passage_body"]
     assert "材料结束" not in parsed_p["draft"]["sections"][0]["groups"][0]["passage_body"]
+
+
+def test_subjective_rubric_score_consistency_warnings():
+    from backend.draft_check import check_paper
+    from backend.structured import SYSTEM
+
+    # System prompt explicitly requires scoring-point consistency without losing anti-leak rules.
+    assert "采分点分值" in SYSTEM
+    assert "was/were doing" in SYSTEM
+    assert "true_false" in SYSTEM
+    assert SYSTEM.count("严禁出现中文教学提示") == 1
+
+    def _make_doc(questions, *, sec_type="short_answer", score_each=4):
+        return {
+            "meta": {"title": "采分点一致性测试", "subject_id": "zj_social"},
+            "sections": [
+                {
+                    "id": "sec_1",
+                    "title": "材料题",
+                    "section_type": sec_type,
+                    "score_each": score_each,
+                    "groups": [{"id": "grp_1", "questions": questions}],
+                }
+            ],
+        }
+
+    def _q(qid, stem="结合材料回答。", answers=None, explanation="", rubric=None, qtype="short_answer",
+           options=None, points_value=None, subparts=None):
+        item = {
+            "id": qid,
+            "qtype": qtype,
+            "stem": stem,
+            "options": options or [],
+            "answers": answers if answers is not None else ["要点一；要点二。"],
+            "explanation": explanation,
+            "rubric": rubric or [],
+            "subparts": subparts or [],
+            "media": [],
+        }
+        if points_value is not None:
+            item["points_value"] = points_value
+        return item
+
+    # Contradictions (must emit non-blocking warning with code == rubric_score_mismatch, never error).
+    bad_cases = [
+        _make_doc([_q("b1", answers=["原因一；原因二。（得2分）"])], score_each=4),
+        _make_doc([_q("b2", explanation="本题共2分，答出要点即可。")], score_each=4),
+        _make_doc([_q("b3", rubric=["内容完整（2分）", "语言准确（2分）"])], score_each=6),
+        _make_doc([_q("b4", rubric=["立意明确（3分）", "结构完整（3分）", "书写整洁"])], score_each=4),
+        _make_doc([_q("b5", explanation="设未知数（1分），列方程（2分），解得结果（2分）。")], sec_type="solution", score_each=8),
+        _make_doc([_q("b6", explanation="每点1分，答出任意2点得2分。")], score_each=4),
+        _make_doc([_q("b7", explanation="答出一点得1分，答出两点得2分。")], score_each=4),
+        _make_doc([_q("b8", subparts=[{"id": "p1", "stem": "(1)", "points_value": 4, "answers": ["略（得2分）"], "media": []}])], sec_type="solution", score_each=4),
+    ]
+    for doc in bad_cases:
+        report = check_paper(doc)
+        assert report["errors"] == [], f"unexpected errors for {doc}"
+        assert any(w["code"] == "rubric_score_mismatch" and w["level"] == "warning" for w in report["warnings"]), (
+            f"expected rubric_score_mismatch warning for {doc}, got {report['warnings']}"
+        )
+
+    # Normal expressions & objective questions (must NOT emit false-positive warnings).
+    ok_cases = [
+        _make_doc([_q("ok1", explanation="每点2分，答出任意2点得4分。")], score_each=4),
+        _make_doc([_q("ok2", explanation="答出一个要点得2分，答出两个要点得4分。")], score_each=4),
+        _make_doc([_q("ok3", answers=["二分之一"], explanation="分数结果是二分之一，即 1/2。")], sec_type="calculation", score_each=4),
+        _make_doc([_q("ok4", explanation="用时15分钟，分母不能为0，距离3分米，十分正确。")], sec_type="calculation", score_each=4),
+        _make_doc([_q("ok5", explanation="每点2分，言之有理即可。")], score_each=4),
+        _make_doc([_q("ok6", explanation="步骤完整，单位漏写扣1分，计算错误扣2分。")], sec_type="calculation", score_each=4),
+        _make_doc([_q("ok7", explanation="列出方程（2分），解出答案（2分）。")], sec_type="solution", score_each=4),
+        _make_doc([_q("ok8", rubric=["内容切题（4分）", "结构清晰（3分）", "语言规范（3分）"])], sec_type="writing", score_each=10),
+        _make_doc([_q("ok9", stem="某次竞赛答对一题得5分，答错扣2分，小明得了31分。", explanation="假设全答对得50分，每答错一题少得7分。")], sec_type="solution", score_each=5),
+        _make_doc([_q("ok10", qtype="choice", options=[{"key": "A", "text": "1"}, {"key": "B", "text": "2"}], answers=["A"], explanation="（共2分）")], sec_type="choice", score_each=4),
+        _make_doc([_q("ok11", explanation="满分4分，答出任意1点得2分。")], score_each=4),
+        _make_doc([_q("ok12", rubric=["要点A（2分）", "要点B（2分）", "要点C（2分）"], explanation="每点2分，答出任意2点得4分。")], score_each=4),
+        _make_doc([_q("ok13", rubric=["审题（1.5分）", "计算（1.5分）"])], sec_type="calculation", score_each=3),
+        _make_doc([_q("ok14", answers=["解：x=2（2分）"], explanation="列方程（2分），解得 x=2（2分）。")], sec_type="solution", score_each=4),
+    ]
+    for doc in ok_cases:
+        report = check_paper(doc)
+        assert not any(w["code"] == "rubric_score_mismatch" for w in report["warnings"]), (
+            f"unexpected false-positive warning for {doc}: {report['warnings']}"
+        )
