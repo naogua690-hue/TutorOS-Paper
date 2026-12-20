@@ -463,3 +463,13 @@ def test_open_reading_and_cloze_without_options_do_not_error():
     assert missing_opts[0]["question_no"] == 3
     q_types = [q["qtype"] for s in parsed["sections"] for g in s["groups"] for q in g["questions"]]
     assert q_types == ["short_answer", "fill", "choice"]
+
+
+def test_chemistry_arrows_and_mathbb_are_known_math_commands():
+    from backend.draft_check import check_math_syntax
+    assert check_math_syntax(r"$\mathrm{CO_2\uparrow}$") == []
+    assert check_math_syntax(r"$\mathrm{Cu(OH)_2\downarrow}$") == []
+    assert check_math_syntax(r"$\mathbb{R}$") == []
+    assert check_math_syntax(r"$\mathbb R$") == []
+    assert check_math_syntax(r"$\mathrm{CaCO_3 \xrightarrow{\Delta} CaO + CO_2\uparrow}$") == []
+    assert check_math_syntax(r"$\unknowncmd{x}$") != []

@@ -12,6 +12,7 @@ from backend.text_parser import KNOWN_SECTION_TYPES
 # Allowed LaTeX commands across KaTeX / OMML / Typst round-trip subset
 _KNOWN_TEX_COMMANDS = {
     "frac", "dfrac", "tfrac", "sqrt", "mathrm", "text", "textbf", "textit", "ce",
+    "mathbb", "mathbf", "mathit", "mathcal",
     "left", "right", "cdot", "times", "div", "pm", "mp", "le", "leq", "ge", "geq",
     "ne", "neq", "approx", "equiv", "sim", "cong", "propto", "infty",
     "alpha", "beta", "gamma", "delta", "theta", "lambda", "mu", "pi", "rho", "sigma",
@@ -21,6 +22,8 @@ _KNOWN_TEX_COMMANDS = {
     "overline", "underline", "vec", "hat", "bar", "tilde", "dot",
     "begin", "end", "cases", "matrix", "pmatrix", "bmatrix", "aligned",
     "rightarrow", "leftarrow", "leftrightarrow", "Rightarrow", "Leftarrow", "Leftrightarrow",
+    "uparrow", "downarrow", "to", "implies", "iff", "Longrightarrow", "Longleftarrow", "Longleftrightarrow",
+    "xrightarrow", "xleftarrow",
     "rightleftharpoons", "longrightarrow", "in", "notin", "subset", "subseteq", "cup", "cap",
     "emptyset", "forall", "exists", "because", "therefore", "dots", "cdots", "ldots",
     "quad", "qquad", ",", ";", ":", "!", " ", "{", "}", "%", "$", "&", "#", "_", "\\",
