@@ -1169,7 +1169,7 @@ def render(spec):
                 line((base_l, base_r, apex, base_l), 5)
                 actual_ang = math.degrees(math.atan2(base_l[1] - apex[1], apex[0] - base_l[0]))
                 actual_rad = math.radians(actual_ang)
-                if "angle" in spec and 0 < ang < 85:
+                if ("angle" in spec or spec.get("angle_label")) and 0 < ang < 85:
                     arc_r = 96.0
                     draw.arc(
                         (base_l[0] - arc_r, base_l[1] - arc_r, base_l[0] + arc_r, base_l[1] + arc_r),
@@ -1181,7 +1181,8 @@ def render(spec):
                     bis_rad = math.radians(actual_ang * 0.5)
                     lx = base_l[0] + (arc_r + 54) * math.cos(bis_rad)
                     ly = base_l[1] - (arc_r + 54) * math.sin(bis_rad)
-                    ang_text = f"θ={ang:g}°"
+                    ang_label_override = str(spec.get("angle_label") or "").strip()
+                    ang_text = ang_label_override if ang_label_override else ("θ" if spec.get("abstract_angle") else f"θ={ang:g}°")
                     place_free(
                         [((lx, ly), "mm"), ((lx + 18, ly - 10), "lm"), ((base_l[0] + 150, base_l[1] - 34), "lm")],
                         ang_text,
@@ -1207,7 +1208,17 @@ def render(spec):
                 line(((280, 510), (1220, 510)), 5)
             if show_forces:
                 draw.ellipse((cx - 7, cy - 7, cx + 7, cy + 7), fill=0)
-                for force in spec.get("forces", [{"label": "G", "angle": -90}, {"label": "N", "angle": 90 + actual_ang if scene == "incline" else 90}]):
+                forces_list = spec.get("forces")
+                if not isinstance(forces_list, list) or len(forces_list) == 0:
+                    if scene == "incline":
+                        forces_list = [
+                            {"label": "G", "angle": -90},
+                            {"label": "N", "angle": 90 + actual_ang},
+                            {"label": "f", "angle": (actual_ang - 180.0 if friction_dir == "down" else actual_ang)},
+                        ]
+                    else:
+                        forces_list = [{"label": "G", "angle": -90}, {"label": "N", "angle": 90}]
+                for force in forces_list:
                     f_label = str(force.get("label", "F"))[:12]
                     raw_ang = _number(force.get("angle", -90)) if force.get("angle") is not None else None
                     role = _classify_force_role(f_label)

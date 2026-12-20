@@ -157,7 +157,7 @@ def render_locked_document(
             edition = read_edition(c_docx, assets_dir, title)
             ast = edition.ast
             if ast.header.integrated_header and "font_size_pt" not in settings.model_fields_set:
-                settings = settings.model_copy(update={"font_size_pt": 9.8 if use_compact else 12.0})
+                settings = settings.model_copy(update={"font_size_pt": 8.6 if use_compact else 12.0})
             renderer = TypstPDFRenderer(asset_root=assets_dir)
             try:
                 return renderer.render(ast, settings), c_docx

@@ -86,21 +86,48 @@ def _strip_subtotals(item: str) -> tuple[str, list[Decimal]]:
     return cleaned.strip(), subs
 
 
+_SUBPART_HEAD_SCORE_RE = re.compile(
+    rf"^\s*第\s*[（(]?[一二三四五六七八九十\d]+[）)]?\s*问\s*[:：]?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+)
+_PAREN_SUBTOTAL_RE = re.compile(
+    rf"[（(\[【][^）)\]】]*?(?:共(?:计)?|合计|小计)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
+)
+
+
 def extract_explicit_line_score(raw: str) -> Decimal | None:
     """Extract a single unambiguous per-item score from one rubric line, or None."""
     item = str(raw or "").strip()
     if not item:
         return None
-    cleaned, _ = _strip_subtotals(item)
-    if not cleaned or _RUBRIC_AMBIG_RE.search(cleaned):
+    # 1) Leading explicit subpart total: "第（1）问6分：……"
+    m_head = _SUBPART_HEAD_SCORE_RE.match(item)
+    if m_head:
+        val = Decimal(m_head.group(1))
+        return val if val > 0 else None
+    # 2) Single parenthetical subtotal on a compound line: "……（各1分，共3分）"
+    paren_subs = _PAREN_SUBTOTAL_RE.findall(item)
+    if len(paren_subs) == 1:
+        # Ensure there isn't a conflicting separate leading/outer subtotal
+        val = Decimal(paren_subs[0])
+        if val > 0:
+            return val
+    cleaned, subs = _strip_subtotals(item)
+    if not cleaned:
+        return None
+    if _RUBRIC_AMBIG_RE.search(cleaned):
+        # If the line explicitly states one subtotal (e.g. "各1分，共3分"), prefer that subtotal.
+        if len(subs) == 1 and subs[0] > 0:
+            return subs[0]
         return None
     if re.search(r"(?:共(?:计)?|合计|总计|小计)\s*\d", cleaned):
         return None
     matches = [next(g for g in m.groups() if g is not None) for m in _EXPLICIT_RUBRIC_SCORE_RE.finditer(cleaned)]
-    if len(matches) != 1:
-        return None
-    val = Decimal(matches[0])
-    return val if val > 0 else None
+    if len(matches) == 1:
+        val = Decimal(matches[0])
+        return val if val > 0 else None
+    if len(subs) == 1 and subs[0] > 0:
+        return subs[0]
+    return None
 
 
 def _parse_explicit_rubric_points(rubric_lines: list[str], score_dec: Decimal) -> list[int | float] | None:
@@ -113,13 +140,37 @@ def _parse_explicit_rubric_points(rubric_lines: list[str], score_dec: Decimal) -
         item = str(raw or "").strip()
         if not item:
             return None
+        m_head = _SUBPART_HEAD_SCORE_RE.match(item)
+        if m_head:
+            val = Decimal(m_head.group(1))
+            if val <= 0:
+                return None
+            parsed.append(val)
+            running_sub = Decimal("0")
+            continue
+        paren_subs = _PAREN_SUBTOTAL_RE.findall(item)
+        if len(paren_subs) == 1:
+            val = Decimal(paren_subs[0])
+            if val <= 0:
+                return None
+            parsed.append(val)
+            running_sub = Decimal("0")
+            continue
         cleaned, subtotals = _strip_subtotals(item)
         if not cleaned or _RUBRIC_AMBIG_RE.search(cleaned):
+            if len(subtotals) == 1 and subtotals[0] > 0:
+                parsed.append(subtotals[0])
+                running_sub = Decimal("0")
+                continue
             return None
         if re.search(r"(?:共(?:计)?|合计|总计|小计)\s*\d", cleaned):
             return None
         matches = [next(g for g in m.groups() if g is not None) for m in _EXPLICIT_RUBRIC_SCORE_RE.finditer(cleaned)]
         if len(matches) != 1:
+            if len(subtotals) == 1 and subtotals[0] > 0:
+                parsed.append(subtotals[0])
+                running_sub = Decimal("0")
+                continue
             return None
         val = Decimal(matches[0])
         if val <= 0:
@@ -320,11 +371,19 @@ def _project_question(
         rubric_lines = [s for s in (strip_rubric_prefix(r) for r in (q.get("rubric") or [])) if s]
         if audience == "teacher" and rubric_lines:
             n = len(rubric_lines)
+            hide_auto_points = False
             if score_dec > 0:
                 explicit_pts = _parse_explicit_rubric_points(rubric_lines, score_dec)
                 if explicit_pts is not None:
                     step_pts_list = explicit_pts
                 else:
+                    # Never print fake auto-even numbers when any line carries conflicting explicit points.
+                    has_explicit_marks = any(
+                        extract_explicit_line_score(line) is not None or bool(re.search(r"\d+(?:\.\d+)?\s*分", line))
+                        for line in rubric_lines
+                    )
+                    if has_explicit_marks:
+                        hide_auto_points = True
                     if score_dec == int(score_dec) and int(score_dec) >= n:
                         unit = Decimal("1")
                     elif score_dec * 2 == int(score_dec * 2) and int(score_dec * 2) >= n:
@@ -338,6 +397,7 @@ def _project_question(
                 step_pts_list = [1 for _ in rubric_lines]
             payload["rubric"] = {
                 "max_points": score_val if score_val > 0 else n,
+                "hide_auto_points": hide_auto_points,
                 "methods": [
                     {
                         "name": "评分参考",

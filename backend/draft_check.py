@@ -313,6 +313,14 @@ def _extract_step_scores(text: str, *, allow_bare_award: bool) -> tuple[list[Dec
     return explicit_totals, caps, paren_scores + award_scores
 
 
+_INLINE_PAREN_SUBTOTAL_RE = re.compile(
+    rf"[（(\[【][^）)\]】]*?(?:共(?:计)?|合计|小计)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
+)
+_INLINE_SUBPART_HEAD_RE = re.compile(
+    rf"^\s*第\s*[（(]?[一二三四五六七八九十\d]+[）)]?\s*问\s*[:：]?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+)
+
+
 def _check_scoring_text_consistency(
     *,
     expected: Decimal,
@@ -346,6 +354,22 @@ def _check_scoring_text_consistency(
     rub_item_effective_count = 0
     rub_item_effective_sum = Decimal("0")
     for item in rubric_items:
+        m_head = _INLINE_SUBPART_HEAD_RE.match(item)
+        if m_head:
+            val = Decimal(m_head.group(1))
+            rub_tagged_count += 1
+            rub_item_scores.append(val)
+            rub_item_effective_count += 1
+            rub_item_effective_sum += val
+            continue
+        masked_p, p_subs = _mask_spans(item, _INLINE_PAREN_SUBTOTAL_RE)
+        if len(p_subs) == 1:
+            val = p_subs[0]
+            rub_tagged_count += 1
+            rub_item_scores.append(val)
+            rub_item_effective_count += 1
+            rub_item_effective_sum += val
+            continue
         masked, totals = _mask_spans(item, _EXPLICIT_TOTAL_RE)
         masked, caps = _mask_spans(masked, _CAP_AWARD_RE)
         masked, _ = _mask_spans(masked, _UNIT_SCORE_RE)
@@ -880,6 +904,61 @@ def check_paper(
                             grp_id,
                         )
                         break
+
+    # P1-04: Non-blocking cross-question proper-noun answer keyword leak check (earlier stem leaks later answer).
+    _STOP_PROPER = {"正确", "错误", "材料", "经济", "社会", "发展", "历史", "文化", "影响", "原因", "意义", "制度", "政策", "国家", "中国", "作用", "体现", "说明"}
+    for i, later in enumerate(all_questions_meta):
+        later_answers = [str(a).strip() for a in later["answers"] if str(a).strip()]
+        if later["options"] and len(later_answers) == 1:
+            ans_key = later_answers[0].upper()
+            c_opt = next((o for o in later["options"] if str(o.get("key", "")).upper() == ans_key), None)
+            later_tokens = [str(c_opt.get("text") or "").strip()] if c_opt else []
+        else:
+            later_tokens = [
+                tok.strip()
+                for ans in later_answers
+                for tok in re.split(r"[；;。，,、|\n]+", ans)
+                if tok.strip()
+            ]
+        for tok in later_tokens:
+            if tok in _GENERIC_STOP_ANSWERS or tok in _STOP_PROPER:
+                continue
+            cjk_tok = "".join(_CJK_RUN_RE.findall(tok))
+            if not (3 <= len(cjk_tok) <= 8) or cjk_tok != re.sub(r"[\s。，,；;：:、！？!?.]+", "", tok):
+                continue
+            for earlier in all_questions_meta[:i]:
+                if earlier["grp_id"] == later["grp_id"]:
+                    continue
+                if cjk_tok in (earlier["stem"] or ""):
+                    _add_leak(
+                        earlier["id"],
+                        f"later_kw:{later['id']}:{cjk_tok}",
+                        f"第 {earlier['q_no']} 题题干直接包含第 {later['q_no']} 题答案关键词“{cjk_tok}”，可能存在跨题泄答。",
+                        earlier["q_no"],
+                        earlier["grp_id"],
+                    )
+
+    # P1-10: Non-blocking physics light-rope direction conflict soft check.
+    for qm in all_questions_meta:
+        q_stem = qm["stem"] or ""
+        if "绳" not in q_stem:
+            continue
+        conflict = (
+            (re.search(r"A\s*在\s*右|右(?:侧|边).*?A|B\s*在\s*左", q_stem) and re.search(r"向左(?:拉|拽).*?A", q_stem))
+            or (re.search(r"A\s*在\s*左|左(?:侧|边).*?A|B\s*在\s*右", q_stem) and re.search(r"向右(?:拉|拽).*?A", q_stem))
+            or (re.search(r"B\s*在\s*右|右(?:侧|边).*?B|A\s*在\s*左", q_stem) and re.search(r"向左(?:拉|拽).*?B", q_stem))
+            or (re.search(r"B\s*在\s*左|左(?:侧|边).*?B|A\s*在\s*右", q_stem) and re.search(r"向右(?:拉|拽).*?B", q_stem))
+        )
+        if conflict:
+            add_issue(
+                "warning",
+                "physics_rope_direction",
+                qm["id"],
+                "stem",
+                f"第 {qm['q_no']} 题疑似轻绳连接体牵引方向与物块左右位置冲突（轻绳只能拉不能推），请核对物理可行性。",
+                qm["q_no"],
+                qm["grp_id"],
+            )
 
     errors = [i for i in issues if i["level"] == "error"]
     warnings = [i for i in issues if i["level"] == "warning"]

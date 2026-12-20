@@ -19,12 +19,12 @@
       let count = start-cells + (r + 1) * columns
       let show-mark = columns == 20 and (calc.rem(count, 200) == 0 or (start-cells == 0 and lines <= 16 and count == 100))
       if show-mark {
-        row-heights.push(3.8mm)
+        row-heights.push(3.6mm)
         cells.push(table.cell(
           colspan: columns,
           align: right + horizon,
           inset: (x: 1pt, y: 0pt),
-          stroke: (top: rule, bottom: if r + 1 < lines { rule } else { none }, left: none, right: none),
+          stroke: (top: rule, bottom: rule, left: none, right: none),
           text(size: 7pt, fill: luma(100))[#str(count)字],
         ))
       }

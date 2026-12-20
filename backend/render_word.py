@@ -134,8 +134,9 @@ def _styles(doc, profile: dict) -> None:
                 size = {"Header": "title_pt", "Section": "section_pt", "Article": "article_pt"}[role]
                 style.font.size = Pt(profile[size])
                 style.element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), "黑体")
-                fmt.space_before = Pt(8 if role == "Section" else 2 if role == "Article" else 0)
-                fmt.space_after = Pt(4 if role == "Header" else 3 if role == "Section" else 2)
+                is_c = bool(profile.get("compact"))
+                fmt.space_before = Pt((3 if is_c else 8) if role == "Section" else (1 if is_c else 2) if role == "Article" else 0)
+                fmt.space_after = Pt((2 if is_c else 4) if role == "Header" else (1 if is_c else 3) if role == "Section" else 1)
         if role in {"Header", "Identity", "Article", "Poem"}:
             fmt.alignment = WD_ALIGN_PARAGRAPH.CENTER
         if role == "Identity":
@@ -158,7 +159,7 @@ def _styles(doc, profile: dict) -> None:
             fmt.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
         if role == "Option":
             fmt.space_after = Pt(0)
-            fmt.line_spacing = Pt(17)
+            fmt.line_spacing = Pt(12.0 if profile.get("compact") else 17)
             fmt.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
         if role in {"Line", "Space", "Working"}:
             fmt.space_after = Pt(0)
@@ -414,8 +415,8 @@ def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: b
     if image_resolver is None:
         raise ValueError("缺少题图加载器，无法嵌入图片。")
     raw = verify_image_bytes(image_resolver(block))
-    max_w = 90.0 if compact else 105.0
-    max_h = 40.0 if compact else 50.0
+    max_w = 72.0 if compact else 105.0
+    max_h = 28.0 if compact else 50.0
     with Image.open(BytesIO(raw)) as img:
         scale = min(max_w / img.width, max_h / img.height)
         target_w = max(10.0, min(115.0, img.width * scale))
@@ -504,11 +505,13 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
             rich_text(p, _native(paper_text(opt), profile))
             chain.append(p)
     compact = short and lines <= 8 and len(stem) + sum(len(part["text"]) for part in parts) <= 360 and len(parts) <= 3
+    has_media_img = any(b.get("type") == "image" for b in payload.get("content", []))
     for i, p in enumerate(chain):
         p.paragraph_format.keep_together = len(p.text) <= 360
         p.paragraph_format.keep_with_next = len(stem) <= 360 and bool(
             columns > 1
             or (options and i < len(chain) - 1)
+            or (has_media_img and i < len(chain) - 1)
             or compact
             or (parts and profile.get("materials") and len(stem) <= 360)
             or (i == len(chain) - 1 and (parts or short or kind == "writing" or keep_next_question))
@@ -545,7 +548,12 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
 
 
 def _teacher_text(value: str) -> str:
-    return re.sub(r'(?i)\A\s*["\']?(?:answers?|explanation)["\']?\s*[:：]\s*', "", str(value or "")).strip()
+    text = re.sub(r'(?i)\A\s*["\']?(?:answers?|explanation)["\']?\s*[:：]\s*', "", str(value or "")).strip()
+    # P2-07: strip leaked internal field name `rubric` from teacher printouts.
+    text = re.sub(r"评分(?:要点|标准)?\s*见\s*rubric[。．.]?", "评分标准见下。", text, flags=re.I)
+    text = re.sub(r"[（(]\s*rubric\s*[)）]", "", text, flags=re.I)
+    text = re.sub(r"\brubric\b", "评分标准", text, flags=re.I)
+    return text.strip()
 
 
 def _is_english_writing(text: str) -> bool:
@@ -557,11 +565,12 @@ def _is_english_writing(text: str) -> bool:
 
 
 def _split_teacher_essay_lines(text: str) -> list[str]:
-    """Convert Chinese semicolons erroneously used as paragraph breaks in English model essays."""
+    """Convert Chinese semicolons erroneously used as paragraph breaks in English or Chinese model essays."""
     if _is_english_writing(text):
         normalized = re.sub(r"\s*；\s*", "\n", text)
     else:
-        normalized = text
+        # P2-01: split Chinese essay "标题；正文..." onto separate lines when prefix looks like a short title.
+        normalized = re.sub(r"^([^\n；。！？]{1,22})；\s*(?=[\u4e00-\u9fff“「（(])", r"\1\n", str(text or "").strip())
     return [line.strip() for line in normalized.splitlines() if line.strip()]
 
 
@@ -649,7 +658,9 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
             rich_text(a, _native(explanation, profile))
     if quick or q.get("options"):
         return
-    methods = payload.get("rubric", {}).get("methods", [])
+    rubric_meta = payload.get("rubric") or {}
+    hide_auto_points = bool(rubric_meta.get("hide_auto_points"))
+    methods = rubric_meta.get("methods", [])
     for i, method in enumerate(methods, 1):
         if len(methods) > 1:
             label = doc.add_paragraph(method.get("name") or f"解法 {i}", "TOSCriterion")
@@ -661,7 +672,7 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
             sub = doc.add_paragraph(style="TOSCriterion")
             criterion_raw = strip_rubric_prefix(_teacher_text(step["criterion"]))
             explicit = extract_explicit_line_score(criterion_raw)
-            if explicit is None or explicit == Decimal(str(step["points"])):
+            if not hide_auto_points and (explicit is None or explicit == Decimal(str(step["points"]))):
                 sub.add_run(f"{step['points']:g} 分　").bold = True
             else:
                 sub.add_run("•　").bold = True

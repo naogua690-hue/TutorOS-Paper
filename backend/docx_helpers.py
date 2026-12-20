@@ -208,6 +208,23 @@ def _stem_blocks(text: str):
                 yield header, rows
                 index = end
                 continue
+        # Headerless pipe tables: 2+ consecutive '|' rows with matching column count >= 2
+        if header and 2 <= len(header) <= 10 and "|" in lines[index]:
+            end = index + 1
+            h_rows = []
+            while end < len(lines) and "|" in lines[end]:
+                row = _table_row(lines[end])
+                if len(row) != len(header) or (row and all(re.fullmatch(r":?-{3,}:?", c) for c in row)):
+                    break
+                h_rows.append(row)
+                end += 1
+            if h_rows:
+                if pending:
+                    yield "\n".join(pending)
+                    pending = []
+                yield header, h_rows
+                index = end
+                continue
         p_header = _pseudo_table_row(lines[index])
         if p_header:
             end = index + 1

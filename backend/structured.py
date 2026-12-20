@@ -25,13 +25,13 @@ SYSTEM = """你是教师的命题助手。按教师本次目标设计练习，�
 先写 target 对象，count、points、minutes 分别为从教师原话提取的全卷小题总数、总分、时长分钟数（阿拉伯数字，未指定填 null）。严格核实 target.points 等于各大题 points * len(questions) 之和。
 题量与语篇规则：要求 N 道独立单题就出 N 个独立小题，不拼大组；要求 1 篇 N 空语法填空/完形则必须写 1 篇连贯短文放入 passage 字段且恰好 N 个空（(1)____ … (N)____），questions 对应恰好 N 项（stem 写 (1)、(2)… 或空位提示词），严禁拆成互不相关的单句。
 教学意图与防泄题：若教师强调自己写/造句/排查漏写助动词等自主产出，须用半开放看词写句或补全整句，不要退化为括号动词填空。卷头 title（隐性诊断用中性主题名）、大题 instruction 及学生 stem 中严禁出现中文教学提示、中英文语法/时态点名（如 Use the past continuous tense.）、目标时态示例（如 was/were doing）或同句结构示范，且学生题面禁含答案与解析。
-命题质量提醒：阅读题设问前提必须能在原文准确定位，严禁编造原文不存在的“反复出现/多次提到”；“找出相关句子”类题目须说明唯一指向或教师卷容纳全部合理位置；开放题采分点兼顾正反合理表态。语文病句修改每句必须含真实可改语病，严禁出现“无语病/无需修改”；同音字/形近字填空尽量给出备选字或拼音以减少歧义。英语按学段约束语法范围（如八年级不滥用过去完成时/过去将来时），语法填空收紧上下文避免多解并在教师卷注明可接受替代词；写作题全部评分硬要求必须写进学生卷题干，杜绝隐藏评分标准。理科题补齐力方向、定义域、实验点数与数据比例等条件以保证答案唯一；连接体题明确轻绳只能承受拉力不能推物块，受拉力的物块必须在牵引方向前方；数学主观大题须提供分步/小问采分点拆分（rubric）。社会/地理非官方核实统计数据必须显式标明“（模拟数据）”，历史史实与制度表述严谨准确。工时校核：按题型与字数合理给定 minutes（如600字作文约30–35分钟、10分主观阅读约10分钟/题）。跨题间尽量避免相互泄答，同一大题选择题答案字母适当分散。
+命题质量提醒：阅读题设问前提必须能在原文准确定位，严禁编造原文不存在的“反复出现/多次提到”；阅读原文不要预编 ①②③ 段号；“找出相关句子/划线”类题目须说明唯一指向，若相邻两句均成立则教师答案明确写出完整两句或注明任意一句/两句皆可；开放题采分点兼顾正反合理表态。语文病句修改每句必须含明确、公认的真实语病（如搭配不当“养成讲卫生的好风气”、成分残缺“通过这次活动，使我明白了”、重复啰嗦“大约……左右”），严禁给出本来就通顺的句子（如“踢足球和打篮球”）强行挑刺改标点；同音字/形近字填空尽量给出备选字或拼音以减少歧义；高中语文作文材料与立意必须与本卷现代文阅读文章题材完全独立，严禁复述阅读情节、意象或中心思想。英语八年级严格禁止过去完成时（had + done）和过去将来时（would + do），语法填空若存在合理多解（如 to clean / cleaning）须收紧上下文或在教师卷并列列出可接受替代词；写作多选题目不得用互斥固定开头锁死其中一题，且全部评分硬要求必须 100% 写进学生卷题干，杜绝隐藏评分标准；阅读选择答案字母分布均衡（避免连续 3 题相同）。JSON 字符串值内部的英文引语请优先使用单引号 '…' 或严格转义为 \"，避免破坏 JSON 格式。理科题补齐力方向、定义域、实验点数与数据比例等条件以保证答案唯一；物理轻绳连接体防呆铁律：轻绳只能承受拉力不能推物块！向右拉必须施力在最右侧物块上，向左拉必须施力在最左侧物块上（例如 A 在左 B 在右，向右拉 B 或向左拉 A），严禁“A 在右 B 在左却向左拉 A 并称一起向左运动”；数学主观大题须提供分步/小问采分点拆分（rubric）。社会/地理非官方核实统计数据必须显式标明“（模拟数据）”，严格区分南宋“市舶务”与元初“市舶司”等史实口径；主观题 answers 中的分值与 rubric/explanation 采分点口径必须 100% 一致；跨题间严禁泄答（尤其前题判断/选择不得包含后题核心专有名词答案）。工时校核：按题型与字数合理给定 minutes（如600字作文约30–35分钟、10分主观阅读约10分钟/题，常规 35–45 分钟，高一语文 60–70 分钟）。
 title 为卷名，sections 为大题数组。每个大题含 name（不含序号，不与 instruction 逐字重复）、type（题型代码）、points（单道小题的分数，严禁把整个材料大题的总分如 25 分误填为每小问分值）、instruction（简洁作答动作，不擅自加“每空一词”；单题写作保持中性简短或留空，且与 stem 要求口径一致）、questions（小题数组）。仅共享材料的大题另有 passage 字符串，每篇独立成组；英语阅读/完形/语篇语法填空必须写足连贯自然的语篇。
 小题按顺序写 stem（不含题号）、explanation（简明解法；常见可接受缩写如 wasn't watching 须注明）、answer（与解法结论一致的最终答案）三个字符串；若同一大题内各小问分值不同（如史料分析 3 小问分别为 6、10、10 分），可在小题上另附可选数字字段 points（单问分值），此时 section.points 填各小问均值或第一问分值，严禁把整个材料大题的总分（如 25 或 30 分）误填为 section.points；写作题必须另附 rubric 字符串数组（简明评分要点，至少 2 条）。主观题、材料题、计算/解答题在 answer、explanation 或 rubric 中标注采分点分值时，每道小题的采分点合计必须严格等于该题的实际分值（禁止题分与采分点分值矛盾）。判断题必须使用 true_false 类型，严禁附 options 数组，答案直接填 正确/错误 或 √/×（或对/错、T/F）。只有确需 3～4 项以上选择时才附 options 字符串数组，按顺序列出且不带字母，答案用对应大写字母。多空答案用 | 分隔。数学表达式用 $ 包围，JSON 中的 LaTeX 反斜线必须正确转义。
 可用题型代码：""" + ", ".join(sorted(KNOWN_SECTION_TYPES)) + """
 配图协议（仅按需使用，纯文字题严禁配图）：只有数学（几何/函数/数轴/统计）、物理/科学（受力分析/折线/柱状图）、社会/地理（柱状/折线/饼图）确需配图时，才在小题上附 diagram 对象（或共享材料大题上附 section.diagram）。可用 kind：triangle、quadrilateral、circle、number_line、function、conic、solid_geometry、force_diagram、bar、line、pie，可附简短中文 alt。几何图严禁标出待证直角/平行/等长或待求答案数值。极简示例：
 - {"kind":"triangle","construct":{"type":"isosceles_triangle","base":6,"height":5},"labels":["A","B","C"],"derived_points":[{"name":"D","kind":"midpoint","of":"BC"},{"name":"E","kind":"foot","from":"D","to":"AB"},{"name":"F","kind":"foot","from":"D","to":"AC"}],"extra_segments":["DE","DF"],"right_angles":["DEB","DFC"],"equal_segments":[["AB","AC"]]}（题干中出现的辅助点、中点、垂足、连线须用 derived_points 和 extra_segments 画出，但待证结论严禁提前标出）
-- {"kind":"force_diagram","scene":"incline","angle":30,"forces":[{"label":"G","angle":-90},{"label":"N","angle":120},{"label":"f","angle":30}]}（左低右高倾角 θ 的斜面：重力 G 固定 -90°，支持力 N 垂直斜面向上 90°+θ，摩擦力 f 沿斜面向上 +θ 或沿斜面向下 θ-180°；学生卷仅画底座与物块，教师卷画完整受力箭头）
+- {"kind":"force_diagram","scene":"incline","angle":30,"forces":[{"label":"G","angle":-90},{"label":"N","angle":120},{"label":"f","angle":30}]}（重要：JSON diagram 必须填写完整的 forces 数组，含 G/N/f 等，严禁留空！后端会自动剥离学生卷受力箭头、保留教师卷完整受力解析图。左低右高倾角 θ 的斜面：G=-90°，N=90°+θ，f=+θ 沿斜面向上或 θ-180° 沿斜面向下；若题干只写抽象倾角 θ 未给度数，图上仅标 θ。）
 - {"kind":"bar","labels":["甲","乙","丙"],"values":[12,18,9],"y_label":"人数"}
 （function 用 expression/x_range/y_range；circle 用 radius/diameter/vertices/segments；line/pie 同 bar 填 labels/values。）"""
 
@@ -437,15 +437,242 @@ def _try_render_diagram(raw_spec, *, alt, stem="", answers=None, save_asset=None
         return [], notes
 
 
+_TITLE_TYPE_ONLY_DENYLIST = frozenset({
+    "选择题", "选择", "单选题", "单项选择题", "多选题",
+    "判断题", "判断", "是非题", "正误题",
+    "填空题", "填空", "计算题", "计算", "解答题", "解答",
+    "简答题", "简答", "阅读理解", "阅读", "完形填空", "完形",
+    "语法填空", "语填", "选词填空", "翻译", "写作", "书面表达",
+    "作文", "看词写句", "任务型阅读", "综合", "练习", "测试", "试卷", "题目", "习题",
+})
+
+
+def _strip_json_fences_and_bounds(raw: str) -> str:
+    text = str(raw or "").strip()
+    text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.I)
+    text = re.sub(r"\s*```\s*$", "", text)
+    first = text.find("{")
+    last = text.rfind("}")
+    if first >= 0 and last > first:
+        return text[first : last + 1]
+    return text
+
+
+def _skip_ws(text: str, pos: int) -> int:
+    n = len(text)
+    while pos < n and text[pos] in " \t\r\n":
+        pos += 1
+    return pos
+
+
+def _is_valid_json_string_close(text: str, quote_pos: int, stack: list[str], is_key: bool) -> bool:
+    """Decide whether `"` at quote_pos terminates the current JSON string or is an unescaped inner quote."""
+    nxt_pos = _skip_ws(text, quote_pos + 1)
+    if nxt_pos >= len(text):
+        return True
+    nxt = text[nxt_pos]
+    if is_key:
+        return nxt == ":"
+    if nxt in ("}", "]"):
+        return True
+    if nxt == ":":
+        return False
+    if nxt == ",":
+        after_comma = _skip_ws(text, nxt_pos + 1)
+        if after_comma >= len(text):
+            return True
+        ac = text[after_comma]
+        container = stack[-1] if stack else ""
+        if container == "{":
+            if ac == "}":
+                return True
+            if ac != '"':
+                return False
+            k = after_comma + 1
+            while k < len(text):
+                ch = text[k]
+                if ch == "\\":
+                    k += 2
+                    continue
+                if ch == '"':
+                    colon_pos = _skip_ws(text, k + 1)
+                    return colon_pos < len(text) and text[colon_pos] == ":"
+                if ch in "\r\n":
+                    return False
+                k += 1
+            return False
+        if container == "[":
+            return ac in ('"', "{", "[", "-", "]", "t", "f", "n") or ac.isdigit()
+        return True
+    return False
+
+
+def _repair_json_text(text: str) -> str:
+    """Deterministically escape unescaped inner quotes/control chars and drop trailing commas in LLM JSON."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str = False
+    is_key = False
+    expect_key = False
+    stack: list[str] = []
+
+    while i < n:
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                if i + 1 < n:
+                    out.append(ch)
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                out.append("\\\\")
+                i += 1
+                continue
+            if ch == "\n":
+                out.append("\\n")
+                i += 1
+                continue
+            if ch == "\r":
+                out.append("\\r")
+                i += 1
+                continue
+            if ch == "\t":
+                out.append("\\t")
+                i += 1
+                continue
+            if ch == '"':
+                if _is_valid_json_string_close(text, i, stack, is_key):
+                    out.append('"')
+                    in_str = False
+                    is_key = False
+                else:
+                    out.append('\\"')
+                i += 1
+                continue
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch == "{":
+            stack.append("{")
+            expect_key = True
+            out.append(ch)
+        elif ch == "[":
+            stack.append("[")
+            expect_key = False
+            out.append(ch)
+        elif ch in ("}", "]"):
+            j = len(out) - 1
+            while j >= 0 and out[j] in (" ", "\t", "\r", "\n"):
+                j -= 1
+            if j >= 0 and out[j] == ",":
+                out.pop(j)
+            if stack:
+                stack.pop()
+            expect_key = bool(stack and stack[-1] == "{")
+            out.append(ch)
+        elif ch == ":":
+            expect_key = False
+            out.append(ch)
+        elif ch == ",":
+            expect_key = bool(stack and stack[-1] == "{")
+            out.append(ch)
+        elif ch == '"':
+            in_str = True
+            is_key = expect_key
+            out.append(ch)
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _loads_json_tolerant(raw: str) -> dict:
+    """Parse LLM JSON strictly first, falling back to deterministic repair for unescaped quotes/newlines/trailing commas."""
+    cleaned = _strip_json_fences_and_bounds(raw)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        return json.loads(_repair_json_text(cleaned))
+
+
+def _sanitize_paper_title(raw_title: str, first_section_name: str, raw_req: str, sections: list) -> str:
+    """Reject pure question-type titles like '选择题' and synthesize a clean exam title instead."""
+    t = re.sub(r"^[一二三四五六七八九十百]+[、.．]\s*", "", str(raw_title or "").strip()).strip()
+    if t and t not in _TITLE_TYPE_ONLY_DENYLIST and len(t) >= 3:
+        return str(raw_title).strip()
+    req = str(raw_req or "").strip()
+    grade_m = re.search(r"(?:小学|初中|高中)?[一二三四五六七八九1-9]年级|(?:初|高)[一二三]|小学|初中|高中", req)
+    subj_m = re.search(r"(语文|数学|英语|物理|化学|生物|科学|社会|历史|道法|地理)", req)
+    if grade_m or subj_m:
+        prefix = f"{grade_m.group(0) if grade_m else ''}{subj_m.group(0) if subj_m else ''}"
+        return f"{prefix}综合练习卷"
+    sec_cand = str(first_section_name or "").strip()
+    sec_clean = re.sub(r"^[一二三四五六七八九十百]+[、.．]\s*", "", sec_cand).strip()
+    if sec_clean and sec_clean not in _TITLE_TYPE_ONLY_DENYLIST and len(sec_clean) >= 3:
+        return sec_cand
+    return "未命名练习"
+
+
+def _estimate_unpack_minutes(sections: list) -> int:
+    """Compute a sensible default exam duration (nearest 5 min) from unpacked JSON sections."""
+    low = 0.0
+    high = 0.0
+    word_pat = re.compile(r"(\d{1,4})\s*(?:个?单词|词|words?|字)", re.I)
+    for s in sections:
+        if not isinstance(s, dict):
+            continue
+        st = str(s.get("type") or "general").strip().lower()
+        sp = float(s.get("points") or 0)
+        passage = str(s.get("passage") or "").strip()
+        if passage and st in ("reading", "cloze", "grammar", "word_bank", "task_reading"):
+            read_min = min(6.0, max(1.0, len(re.sub(r"\s+", "", passage)) / 280.0))
+            low += read_min * 0.7
+            high += read_min * 1.1
+        for q in s.get("questions") or []:
+            if not isinstance(q, dict):
+                continue
+            qp = float(q["points"]) if q.get("points") not in (None, "") else sp
+            qstem = str(q.get("stem") or "")
+            if st == "writing":
+                wm = [int(v) for v in word_pat.findall(qstem)]
+                wc = max(wm) if wm else 0
+                if wc >= 400:
+                    base = wc / 20.0
+                    low += max(25.0, base)
+                    high += max(30.0, base + 5.0)
+                elif wc >= 150:
+                    low += 12.0
+                    high += 16.0
+                elif wc >= 60:
+                    low += 10.0
+                    high += 14.0
+                else:
+                    low += 8.0
+                    high += 12.0
+            elif st in ("reading", "short_answer", "solution", "calculation", "task_reading") and not q.get("options"):
+                eff = qp if qp > 0 else 4.0
+                low += max(2.0, eff * 0.95)
+                high += max(3.0, eff * 1.18)
+            elif st == "translation":
+                low += max(1.5, qp * 0.6 if qp > 0 else 2.0)
+                high += max(2.5, qp * 0.9 if qp > 0 else 3.0)
+            else:
+                low += 0.8
+                high += 1.2
+    mid = (low + high) / 2.0 if high > 0 else 20.0
+    return max(10, min(180, int(round(mid / 5.0) * 5)))
+
+
 def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
     try:
-        data = json.loads(raw.strip().removeprefix("```json").removesuffix("```"))
+        data = _loads_json_tolerant(raw)
         if data.get("clarify"):
             return {"clarify": field(data["clarify"])}
         sections = data.get("sections")
         if not isinstance(sections, list):
             raise ValueError
-        # Optional supplement count truncation (never runs for normal full-paper generation).
         warnings = []
         truncate_count = None
         if isinstance(limits, dict) and limits.get("truncate_count") is True:
@@ -480,12 +707,12 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                 if candidate:
                     first_section_name = candidate
                     break
-        title = field(data.get("title")) or first_section_name or "未命名练习"
+        raw_req = extract_teacher_requirement(raw_requirement) if raw_requirement else ""
+        title = _sanitize_paper_title(field(data.get("title")), first_section_name, raw_req, sections)
         lines = ["标题：" + title]
         target = data.get("target")
         if not isinstance(target, dict):
             target = {}
-        raw_req = extract_teacher_requirement(raw_requirement) if raw_requirement else ""
         if title:
             for m in _TENSE_NAME_RE.finditer(title):
                 if m.group(0) not in raw_req:
@@ -698,31 +925,32 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
             if not (type(minutes) is int and 0 < minutes <= 600) and raw_req:
                 from backend.print_rules import extract_duration_minutes
                 minutes = extract_duration_minutes(raw_req)
-            if type(minutes) is int and 0 < minutes <= 600:
-                result["minutes"] = minutes
-                # Soft workload sanity warning (non-blocking).
-                essay_words = 0
-                subj_pts = 0.0
-                for s in sections:
-                    if not isinstance(s, dict):
+            if not (type(minutes) is int and 0 < minutes <= 600):
+                minutes = _estimate_unpack_minutes(sections)
+            result["minutes"] = minutes
+            # Soft workload sanity warning (non-blocking).
+            essay_words = 0
+            subj_pts = 0.0
+            for s in sections:
+                if not isinstance(s, dict):
+                    continue
+                st = str(s.get("type") or "general").lower()
+                sp = float(s.get("points") or 0)
+                for q in s.get("questions") or []:
+                    if not isinstance(q, dict):
                         continue
-                    st = str(s.get("type") or "general").lower()
-                    sp = float(s.get("points") or 0)
-                    for q in s.get("questions") or []:
-                        if not isinstance(q, dict):
-                            continue
-                        qp = float(q["points"]) if q.get("points") not in (None, "") else sp
-                        qstem = str(q.get("stem") or "")
-                        if st == "writing":
-                            wm = re.findall(r"(\d{1,4})\s*(?:个?单词|词|words?|字)", qstem, re.I)
-                            if wm:
-                                essay_words = max(essay_words, max(int(v) for v in wm))
-                        elif st in ("reading", "short_answer", "solution", "calculation", "task_reading") and not q.get("options"):
-                            subj_pts += qp
-                est_low = (max(25.0, essay_words / 20.0) if essay_words >= 400 else 0.0) + subj_pts * 0.95
-                if est_low >= 30 and minutes < int(round(est_low / 5.0) * 5) - 5:
-                    rec_low = int(round(est_low / 5.0) * 5)
-                    warnings.append(f"建议时长 {minutes} 分钟可能偏紧（按题量与字数估算至少约 {rec_low}–{rec_low + 10} 分钟），请核对。")
+                    qp = float(q["points"]) if q.get("points") not in (None, "") else sp
+                    qstem = str(q.get("stem") or "")
+                    if st == "writing":
+                        wm = re.findall(r"(\d{1,4})\s*(?:个?单词|词|words?|字)", qstem, re.I)
+                        if wm:
+                            essay_words = max(essay_words, max(int(v) for v in wm))
+                    elif st in ("reading", "short_answer", "solution", "calculation", "task_reading") and not q.get("options"):
+                        subj_pts += qp
+            est_low = (max(25.0, essay_words / 20.0) if essay_words >= 400 else 0.0) + subj_pts * 0.95
+            if est_low >= 30 and minutes < int(round(est_low / 5.0) * 5) - 5:
+                rec_low = int(round(est_low / 5.0) * 5)
+                warnings.append(f"建议时长 {minutes} 分钟可能偏紧（按题量与字数估算至少约 {rec_low}–{rec_low + 10} 分钟），请核对。")
             if warnings:
                 result["warnings"] = warnings
                 result["warning"] = " ".join(warnings)

@@ -22,17 +22,17 @@ _OVERRIDES = {
 
 
 _COMPACT_OVERRIDES = dict(
-    body_pt=10.5,
-    line_pt=15.5,
-    gap_pt=1.5,
-    answer_mm=5.5,
-    margin_x_mm=13,
-    margin_y_mm=11,
-    title_pt=14,
-    section_pt=11.5,
-    article_pt=10.5,
-    direction_pt=9.5,
-    solution_lines=4,
+    body_pt=9.0,
+    line_pt=12.0,
+    gap_pt=0.8,
+    answer_mm=4.2,
+    margin_x_mm=11,
+    margin_y_mm=8,
+    title_pt=12.5,
+    section_pt=10.0,
+    article_pt=9.0,
+    direction_pt=8.2,
+    solution_lines=2,
     compact=True,
 )
 
@@ -293,6 +293,9 @@ def answer_area(q, kind, profile):
         score = q.get("points_value") or sum(p.get("points") or 0 for p in parts)
         actions = stem + "".join(p.get("text", "") for p in parts)
         extra = 2 if re.search("分析|论述|证明|推导|说明理由|解释原因", actions) else 0
+        if profile.get("compact"):
+            compact_rows = max(profile["solution_lines"], len(parts), min(4, ceil(score * 0.4) if score > 0 else 2))
+            return ("working" if working else "lines"), compact_rows
         return ("working" if working else "lines"), max(profile["solution_lines"], len(parts) * 2,
             min(30, ceil(score * 0.8) + extra), (payload.get("work_lines") or 0) if working else 0)
     if kind == "reading" and not options and not is_tf:

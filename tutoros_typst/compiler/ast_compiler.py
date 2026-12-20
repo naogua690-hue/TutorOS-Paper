@@ -309,11 +309,23 @@ class _Writer:
                        and nodes[stop].keep_next and isinstance(nodes[stop+1], s.ParagraphBlock)
                        and nodes[stop+1].print_role in ("Stem", "Option")):
                     stop += 1
+                has_img_in_group = any(
+                    any(isinstance(x, s.InlineImage) for x in nodes[k].inlines)
+                    for k in range(index, stop + 1)
+                    if isinstance(nodes[k], s.ParagraphBlock)
+                )
                 end = stop
                 while (end + 1 < len(nodes) and nodes[end].keep_next
                        and isinstance(nodes[end+1], s.ParagraphBlock)
                        and nodes[end+1].print_role in ("Part", "Working", "Line", "Space")):
                     end += 1
+                if has_img_in_group and end <= index + 22:
+                    # P1-08: keep stem + diagram (+ immediate subparts / first working block) intact on one page.
+                    wrap_end = end if (end > stop and nodes[end].print_role in ("Line", "Space", "Working", "Part")) else stop
+                    value = "\n".join(self.block(p) for p in nodes[index:wrap_end+1])
+                    parts.append("#block(width: 100%, breakable: false)[" + value + "]")
+                    skip = wrap_end + 1
+                    continue
                 if end > stop and end-index <= 22 and nodes[end].print_role in ("Line", "Space", "Working"):
                     value = "\n".join(self.block(p) for p in nodes[index:end+1])
                     parts.append("#block(width: 100%, breakable: false)[" + value + "]")
@@ -467,8 +479,8 @@ class _Writer:
             has_long = any(isinstance(b, s.ParagraphBlock) and b.print_role in ("Passage", "Prose", "Line", "Working") for b in flat)
             has_essay = any(isinstance(b, s.TableBlock) and b.essay_rows for b in flat)
             self.short_drill = (not p.compact) and (not self.teacher) and (1 <= stem_count <= 8) and (not has_long) and (not has_essay)
-            leading = ".38em" if p.compact else (".85em" if self.short_drill else ".6em")
-            spacing = "1.8pt" if p.compact else ("6pt" if self.short_drill else "4pt")
+            leading = ".28em" if p.compact else (".85em" if self.short_drill else ".6em")
+            spacing = "0.9pt" if p.compact else ("6pt" if self.short_drill else "4pt")
             body = [f"#show: {layout}", f"#set text(top-edge: \"ascender\", bottom-edge: \"descender\")\n#set par(leading: {leading}, spacing: {spacing})"]
         details = [h.subtitle, h.subject, h.grade]
         if h.duration_minutes is not None:
