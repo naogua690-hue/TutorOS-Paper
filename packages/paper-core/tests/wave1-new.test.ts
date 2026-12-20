@@ -131,5 +131,29 @@ test("prompt includes scoring-point consistency rule and English tense context c
 
   const mathBrief = teachingBrief("解方程", ["学科：数学"])
   assert.match(mathBrief, /采分点分值/)
+  assert.match(mathBrief, /section\.points/)
   assert.doesNotMatch(mathBrief, /语法|时态|英文/)
+})
+
+test("typst exporter renders mathbb, arrows, and font commands including braceless args", () => {
+  const raw = [
+    "标题：Typst 公式测试",
+    "大题：填空题 | 填空题 | 2",
+    "1. 定义在 $\\mathbb R$ 上的函数满足 $\\mathbf v \\xrightarrow{\\Delta} \\mathcal F \\implies \\mathit x \\iff a \\uparrow \\downarrow \\to b$。",
+    "答案：$\\mathbb{R}$",
+    "解析：验证 $\\Longrightarrow \\Longleftarrow \\Longleftrightarrow \\xleftarrow[c]{d}$。",
+  ].join("\n")
+  const res = parsePasteTextOffline(raw, { subject_id: "math" })
+  const stu = projectDocumentForAudience(res.draft, "student")
+  const typ = snapshotToTypstSource(stu)
+  assert.match(typ, /bb\(R\)/)
+  assert.match(typ, /bold\(v\)/)
+  assert.match(typ, /cal\(F\)/)
+  assert.match(typ, /italic\(x\)/)
+  assert.match(typ, /attach\(stretch\(arrow\.r\), t: Delta\)/)
+  assert.match(typ, /arrow\.r\.double\.long/)
+  assert.match(typ, /arrow\.l\.r\.double\.long/)
+  assert.match(typ, /arrow\.t/)
+  assert.match(typ, /arrow\.b/)
+  assert.doesNotMatch(typ, /\\mathbb|\\mathbf|\\mathit|\\mathcal|\\xrightarrow|\\implies|\\iff/)
 })

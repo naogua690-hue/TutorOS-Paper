@@ -17,7 +17,8 @@ SYMBOLS = {"angle": "∠", "perp": "⊥", "parallel": "∥", "triangle": "△", 
            "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
            "quad": " ", "qquad": "  ", ",": " ", ";": " ", ":": " ", " ": " ", "!": "",
            "{": "{", "}": "}", "%": "%", "vert": "|", "lvert": "|", "rvert": "|",
-           "to": "→", "rightarrow": "→", "longrightarrow": "⟶", "uparrow": "↑", "downarrow": "↓",
+           "to": "→", "rightarrow": "→", "leftarrow": "←", "longrightarrow": "⟶", "longleftarrow": "⟵",
+           "longleftrightarrow": "⟷", "uparrow": "↑", "downarrow": "↓",
            "Rightarrow": "⇒", "Leftarrow": "⇐", "Leftrightarrow": "⇔", "implies": "⇒", "iff": "⇔",
            "Longrightarrow": "⟹", "Longleftarrow": "⟸", "Longleftrightarrow": "⟺",
            "leftrightarrow": "↔", "rightleftharpoons": "⇌", "infty": "∞",
@@ -66,12 +67,19 @@ def _element(name, *children, value=None, text=None):
     return block
 
 
-def _text(value, *, upright=False):
+def _text(value, *, upright=False, style=None, script=None):
     chars = _element("t", text=value)
     if value != value.strip():
         chars.set(qn("xml:space"), "preserve")
-    if upright:
-        return _element("r", _element("rPr", _element("sty", value="p")), chars)
+    props = []
+    if script is not None:
+        props.append(_element("scr", value=script))
+    if style is not None:
+        props.append(_element("sty", value=style))
+    elif upright:
+        props.append(_element("sty", value="p"))
+    if props:
+        return _element("r", _element("rPr", *props), chars)
     return _element("r", chars)
 
 
@@ -134,7 +142,13 @@ class _Formula:
         self.take("}")
         return "".join(letters)
 
-    def raw_group(self):
+    def raw_group(self, *, allow_single=False):
+        while self.token == " ":
+            self.take()
+        if self.token != "{":
+            if allow_single and self.token and self.token not in ("}", "_", "^", "$", "&", "["):
+                return self.take()
+            raise ValueError("公式分组不完整。")
         self.take("{")
         chars = []
         level = 1
@@ -157,14 +171,14 @@ class _Formula:
                              lambda m: m[0] if m[0].startswith("\\") else r"\mathrm{" + m[0] + "}", formula)
             formula = formula.replace("<=>", r"\rightleftharpoons ").replace("->", r"\rightarrow ")
             return _element("box", _element("e", *_Formula(formula).sequence(depth=depth + 1)))
-        if token == r"\xrightarrow":
+        if token in (r"\xrightarrow", r"\xleftarrow"):
             below = []
             if self.token == "[":
                 self.take()
                 below = self.sequence("]", depth + 1)
                 self.take("]")
             above = self.group(depth + 1)
-            arrow = _element("e", _text("⟶"))
+            arrow = _element("e", _text("⟶" if token == r"\xrightarrow" else "⟵"))
             if below:
                 return _element("sSubSup", arrow, _element("sub", *below), _element("sup", *above))
             return _element("sSup", arrow, _element("sup", *above))
@@ -194,22 +208,30 @@ class _Formula:
                 raise ValueError("绝对值中缺少表达式。")
             return _element("d", _element("dPr", _element("begChr", value="|"), _element("endChr", value="|")),
                             _element("e", *values))
-        if token in (r"\mathrm", r"\text", r"\mathbf", r"\boldsymbol"):
-            body = self.raw_group()
+        if token in (r"\mathrm", r"\text", r"\mathbf", r"\boldsymbol", r"\mathit"):
+            body = self.raw_group(allow_single=True)
             if not body:
                 raise ValueError("公式文字为空。")
+            sty = "b" if token in (r"\mathbf", r"\boldsymbol") else "i" if token == r"\mathit" else "p"
             if not re.search(r"[{}_^\\$]", body):
-                return _text(body, upright=True)
+                return _text(body, style=sty)
             children = _Formula(body).sequence(depth=depth + 1)
             for run in (run for child in children for run in child.iter(qn("m:r"))):
                 if run.find(qn("m:rPr")) is None:
-                    run.insert(0, _element("rPr", _element("sty", value="p")))
+                    run.insert(0, _element("rPr", _element("sty", value=sty)))
             return _element("box", _element("e", *children))
+        if token == r"\mathcal":
+            body = self.raw_group(allow_single=True).strip()
+            if not body:
+                raise ValueError("花体内容为空。")
+            return _text(body, script="script")
         if token == r"\mathbb":
-            body = self.raw_group().strip()
+            body = self.raw_group(allow_single=True).strip()
             if not body:
                 raise ValueError("黑板粗体内容为空。")
-            return _text("".join(BLACKBOARD.get(ch, ch) for ch in body), upright=True)
+            if all(ch in BLACKBOARD for ch in body):
+                return _text("".join(BLACKBOARD[ch] for ch in body), upright=True)
+            return _text("".join(BLACKBOARD.get(ch, ch) for ch in body), script="double-struck")
         if token == r"\underline":
             return _element("bar", _element("barPr", _element("pos", value="bot")), _element("e", *self.group(depth + 1)))
         if token in (r"\overline", r"\bar"):

@@ -423,6 +423,8 @@ def test_subjective_rubric_score_consistency_warnings():
         _make_doc([_q("ok13", rubric=["审题（1.5分）", "计算（1.5分）"])], sec_type="calculation", score_each=3),
         _make_doc([_q("ok14", answers=["解：x=2（2分）"], explanation="列方程（2分），解得 x=2（2分）。")], sec_type="solution", score_each=4),
         _make_doc([_q("ok15", rubric=["（1）列方程，得6分", "求解并作答，得6分，共12分。", "（2）计算费用，得6分", "得出结论，得2分，共8分。"])], sec_type="solution", score_each=20),
+        _make_doc([_q("ok16", rubric=["概括列强侵华方式，答出四点得4分", "指出中国社会性质变化，答出半殖民地半封建社会得4分"])], sec_type="task_reading", score_each=8),
+        _make_doc([_q("ok17", rubric=["概括列强侵华方式，答出四点得4分", "指出变化，答出半殖民地半封建社会得4分"], explanation="方式4分；变化4分（仅答半殖民地得2分）。")], sec_type="task_reading", score_each=8),
     ]
     for doc in ok_cases:
         report = check_paper(doc)
@@ -473,3 +475,249 @@ def test_chemistry_arrows_and_mathbb_are_known_math_commands():
     assert check_math_syntax(r"$\mathbb R$") == []
     assert check_math_syntax(r"$\mathrm{CaCO_3 \xrightarrow{\Delta} CaO + CO_2\uparrow}$") == []
     assert check_math_syntax(r"$\unknowncmd{x}$") != []
+
+
+def test_new_math_commands_render_omml_and_typst_end_to_end():
+    from pypdf import PdfReader
+    from backend.render_pdf import render_locked_document
+    from tutoros_typst.compiler.escaper import compile_math, _fallback
+
+    formulas = [
+        r"\mathbb R",
+        r"\mathbb{Z}",
+        r"\mathbb N",
+        r"\mathbb{Q}",
+        r"\mathbb{C}",
+        r"\mathbf v",
+        r"\mathbf{F}",
+        r"\mathit x",
+        r"\mathit{y}",
+        r"\mathcal F",
+        r"\mathcal{L}",
+        r"\mathrm R",
+        r"\uparrow",
+        r"\downarrow",
+        r"\to",
+        r"\leftarrow",
+        r"\implies",
+        r"\iff",
+        r"\Longrightarrow",
+        r"\Longleftarrow",
+        r"\Longleftrightarrow",
+        r"\xrightarrow{\Delta}",
+        r"\xrightarrow[T]{P}",
+        r"\xleftarrow{a}",
+        r"\xleftarrow[b]{a}",
+        r"\mathrm{CaCO_3 \xrightarrow{\Delta} CaO + CO_2\uparrow}",
+        r"\mathrm{Cu(OH)_2\downarrow}",
+        r"\mathbb R \xrightarrow{\Delta} \mathbf v",
+    ]
+    for expr in formulas:
+        w = []
+        compiled = compile_math(expr, "latex", warnings=w)
+        assert not compiled.startswith("#raw("), f"compile_math fell back for {expr}: {compiled}"
+        assert _fallback(expr), f"_fallback failed for {expr}"
+
+    raw_lines = [
+        "标题：公式全集渲染验证",
+        "大题：填空题 | 填空题 | 2",
+        "说明：验证数学与化学公式导出。",
+    ]
+    for idx, expr in enumerate(formulas, 1):
+        raw_lines.append(f"{idx}. 计算或表示：${expr}$。")
+        raw_lines.append(f"答案：${expr}$")
+        raw_lines.append(f"解析：检验 ${expr}$ 渲染。")
+    doc = parse_paste_text("\n".join(raw_lines), subject_id="math")["draft"]
+    doc["meta"]["id"] = "paper_math_e2e_test"
+    doc["meta"]["revision"] = 1
+    doc["meta"]["version_digest"] = "0" * 64
+
+    for audience in ("student", "teacher"):
+        word_out = render_locked_document(
+            doc, audience=audience, fmt="word", preset="a4_1", show_binding_line=False
+        )
+        with zipfile.ZipFile(io.BytesIO(word_out.content)) as zf:
+            xml = zf.read("word/document.xml").decode("utf-8")
+        assert xml.count("<m:oMath>") >= len(formulas), f"{audience} docx missing oMath elements"
+        assert "ℝ" in xml, f"{audience} docx missing ℝ"
+        assert "$\\mathbb" not in xml and "\\mathbb" not in xml
+        assert "$" not in xml.replace("&#36;", "") or "\\mathbb" not in xml
+
+        pdf_out = render_locked_document(
+            doc, audience=audience, fmt="pdf", preset="a4_1", show_binding_line=False
+        )
+        assert pdf_out.content.startswith(b"%PDF-")
+        assert pdf_out.warnings == [], f"{audience} pdf warnings: {pdf_out.warnings}"
+        reader = PdfReader(io.BytesIO(pdf_out.content))
+        pdf_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+        assert "$" not in pdf_text, f"{audience} pdf leaked bare $: {pdf_text}"
+        assert "#raw" not in pdf_text, f"{audience} pdf leaked #raw: {pdf_text}"
+        assert "\\mathbb" not in pdf_text, f"{audience} pdf leaked \\mathbb: {pdf_text}"
+        assert "\\xrightarrow" not in pdf_text and "\\xleftarrow" not in pdf_text
+
+
+def test_compact_pdf_strictly_reduces_pages_without_truncation():
+    from pathlib import Path
+    from pypdf import PdfReader
+    from backend.render_pdf import render_locked_document
+
+    paper06_style = (
+        "标题：九年级社会阶段练习\n"
+        "大题：判断题 | 判断题 | 2\n"
+        "说明：判断下列说法是否正确。\n"
+        + "".join(
+            f"{i}. 1689年英国议会通过《权利法案》限制国王权力，确立了议会高于王权的原则（测试题干{i}）。\n"
+            "答案：正确\n解析：基础史实。\n"
+            for i in range(1, 5)
+        )
+        + "大题：选择题 | 选择题 | 2\n"
+        "说明：选出最符合题意的一项。\n"
+        + "".join(
+            f"{i}. 下列关于近代资产阶级革命与工业革命说法正确的是（测试{i}）\n"
+            "A. 光荣革命\nB. 来克星顿枪声\nC. 攻占巴士底狱\nD. 改良蒸汽机\n"
+            "答案：A\n解析：基础史实。\n"
+            for i in range(5, 11)
+        )
+        + "大题：材料分析题 | 综合 | 6\n"
+        "说明：阅读材料回答问题。\n材料：\n"
+        "材料一：1689年英国通过《权利法案》，规定未经议会同意国王不得征税、废止法律。\n"
+        "材料二：1776年《独立宣言》宣布人人生而平等，政府权力来自被统治者的同意。\n"
+        "材料三：1789年《人权宣言》宣称人们生来自由平等，私有财产神圣不可侵犯。\n材料结束\n"
+        + "".join(
+            f"{i}. 根据材料分析英美法革命的共同思想主张及其历史影响（第{i}题）。\n"
+            "答案：自由平等；推动资本主义发展。\n解析：分点作答。\n评分：思想（3分）；影响（3分）\n"
+            for i in range(11, 14)
+        )
+        + "组结束\n"
+        "大题：材料分析题 | 综合 | 6\n"
+        "说明：阅读材料回答问题。\n材料：\n"
+        "材料一：18世纪60年代英国棉纺织业出现珍妮机，1785年瓦特改良蒸汽机投入使用。\n"
+        "材料二：工业革命使社会分裂为工业资产阶级和工业无产阶级，带来环境污染问题。\n材料结束\n"
+        + "".join(
+            f"{i}. 概括工业革命的原因、社会影响及对当今现代化建设的启示（第{i}题）。\n"
+            "答案：政治前提、市场与技术。\n解析：分点作答。\n评分：原因（3分）；影响（3分）\n"
+            for i in range(14, 17)
+        )
+        + "组结束\n"
+        "大题：判断题 | 判断题 | 2\n"
+        "说明：判断下列说法是否正确。\n"
+        + "".join(
+            f"{i}. 19世纪中期英国率先完成工业革命，成为世界上第一个工业化国家（补题{i}）。\n"
+            "答案：正确\n解析：基础史实。\n"
+            for i in range(17, 22)
+        )
+    )
+    doc = parse_paste_text(paper06_style, subject_id="zj_social")["draft"]
+    doc["meta"]["id"] = "paper_compact_test"
+    doc["meta"]["revision"] = 1
+    doc["meta"]["version_digest"] = "1" * 64
+
+    std = render_locked_document(doc, audience="student", fmt="pdf", preset="a4_1", show_binding_line=False, compact=False)
+    cmp = render_locked_document(doc, audience="student", fmt="pdf", preset="a4_1", show_binding_line=False, compact=True)
+    std_pages = len(PdfReader(io.BytesIO(std.content)).pages)
+    cmp_reader = PdfReader(io.BytesIO(cmp.content))
+    cmp_pages = len(cmp_reader.pages)
+    cmp_text = "\n".join(p.extract_text() or "" for p in cmp_reader.pages)
+
+    assert cmp_pages < std_pages, f"expected compact pages ({cmp_pages}) < standard pages ({std_pages})"
+    assert cmp.warnings == []
+    for q_no in range(1, 22):
+        assert f"{q_no}." in cmp_text, f"question {q_no} missing from compact PDF"
+
+
+def test_strip_inline_passage_end_marker_and_prompt_points_guard():
+    from backend.structured import SYSTEM, _strip_passage_wrappers
+
+    assert "section.points" in SYSTEM and "严禁" in SYSTEM
+
+    inline = "实验室有一瓶敞口放置的氢氧化钠溶液，滴加酚酞溶液，溶液变红。材料结束\n材料结束"
+    assert _strip_passage_wrappers(inline) == "实验室有一瓶敞口放置的氢氧化钠溶液，滴加酚酞溶液，溶液变红。"
+    assert _strip_passage_wrappers("材料：\n一段文字。材料结束") == "一段文字。"
+
+    raw = (
+        "标题：化学实验探究\n"
+        "大题：实验探究 | 简答题 | 4\n"
+        "说明：阅读实验过程，完成问题。\n"
+        "材料：\n"
+        "过滤后向滤液中滴加酚酞溶液，溶液变红。材料结束\n"
+        "材料结束\n"
+        "1. 写出碳酸钠的化学式。\n"
+        "答案：$\\mathrm{Na_2CO_3}$\n"
+        "解析：基础。\n"
+        "组结束\n"
+    )
+    parsed = parse_paste_text(raw, subject_id="chemistry")["draft"]
+    assert parsed["unparsed_blocks"] == []
+    passage = parsed["sections"][0]["groups"][0]["passage_body"]
+    assert "材料结束" not in passage
+    assert passage.endswith("溶液变红。")
+
+    single_line = (
+        "标题：单行材料\n"
+        "大题：实验探究 | 简答题 | 2\n"
+        "材料：过滤后溶液变红。材料结束\n"
+        "1. 为什么？\n答案：呈碱性\n解析：酚酞遇碱变红。\n组结束\n"
+    )
+    parsed2 = parse_paste_text(single_line, subject_id="chemistry")["draft"]
+    assert parsed2["unparsed_blocks"] == []
+    assert parsed2["sections"][0]["groups"][0]["passage_body"] == "过滤后溶液变红。"
+
+
+def test_structured_unpack_per_question_points_and_section_total_split():
+    from backend.draft_check import check_paper
+
+    payload = json.dumps({
+        "title": "近代史测试",
+        "target": {"count": 2, "points": 16, "minutes": 20},
+        "sections": [{
+            "name": "史料分析",
+            "type": "short_answer",
+            "points": 16,
+            "instruction": "阅读材料回答。",
+            "passage": "材料一：示例。",
+            "questions": [
+                {
+                    "stem": "(1) 指出权益。",
+                    "answer": "通商与割地。",
+                    "explanation": "通商（3分），割地（3分）。",
+                    "rubric": ["答出通商得3分", "答出割地得3分"],
+                },
+                {
+                    "stem": "(2) 分析变化。",
+                    "answer": "转向资本输出。",
+                    "explanation": "变化（4分），影响（6分）。",
+                    "rubric": ["指出变化得4分", "分析影响得6分"],
+                },
+            ],
+        }],
+    }, ensure_ascii=False)
+    unpacked = unpack(payload)
+    assert "分值：6" in unpacked["text"]
+    assert "分值：10" in unpacked["text"]
+    parsed = parse_paste_text(unpacked["text"], subject_id="zj_social")["draft"]
+    report = check_paper(parsed)
+    assert report["errors"] == []
+    assert not any(w["code"] == "rubric_score_mismatch" for w in report["warnings"])
+    qs = [q for s in parsed["sections"] for g in s["groups"] for q in g["questions"]]
+    assert [q["points_value"] for q in qs] == [6, 10]
+
+    # Explicit per-question points also pass through cleanly.
+    explicit_payload = json.dumps({
+        "title": "明确分值测试",
+        "target": {"count": 2, "points": 10, "minutes": 10},
+        "sections": [{
+            "name": "简答",
+            "type": "short_answer",
+            "points": 4,
+            "instruction": "作答。",
+            "questions": [
+                {"stem": "第一问", "points": 4, "answer": "甲", "explanation": "要点（4分）", "rubric": ["要点得4分"]},
+                {"stem": "第二问", "points": 6, "answer": "乙", "explanation": "要点（6分）", "rubric": ["要点得6分"]},
+            ],
+        }],
+    }, ensure_ascii=False)
+    exp_unpacked = unpack(explicit_payload)
+    exp_parsed = parse_paste_text(exp_unpacked["text"], subject_id="zj_social")["draft"]
+    exp_qs = [q for s in exp_parsed["sections"] for g in s["groups"] for q in g["questions"]]
+    assert [q["points_value"] for q in exp_qs] == [4, 6]
+    assert check_paper(exp_parsed)["warnings"] == []

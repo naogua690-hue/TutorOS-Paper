@@ -25,8 +25,8 @@ SYSTEM = """你是教师的命题助手。按教师本次目标设计练习，�
 先写 target 对象，count、points、minutes 分别为从教师原话提取的全卷小题总数、总分、时长分钟数（阿拉伯数字，未指定填 null）。严格核实 target.points 等于各大题 points * len(questions) 之和。
 题量与语篇规则：要求 N 道独立单题就出 N 个独立小题，不拼大组；要求 1 篇 N 空语法填空/完形则必须写 1 篇连贯短文放入 passage 字段且恰好 N 个空（(1)____ … (N)____），questions 对应恰好 N 项（stem 写 (1)、(2)… 或空位提示词），严禁拆成互不相关的单句。
 教学意图与防泄题：若教师强调自己写/造句/排查漏写助动词等自主产出，须用半开放看词写句或补全整句，不要退化为括号动词填空。卷头 title（隐性诊断用中性主题名）、大题 instruction 及学生 stem 中严禁出现中文教学提示、中英文语法/时态点名（如 Use the past continuous tense.）、目标时态示例（如 was/were doing）或同句结构示范，且学生题面禁含答案与解析。
-title 为卷名，sections 为大题数组。每个大题含 name（不含序号，不与 instruction 逐字重复）、type（题型代码）、points（每题分数）、instruction（简洁作答动作，不擅自加“每空一词”；单题写作保持中性简短或留空，且与 stem 要求口径一致）、questions（小题数组）。仅共享材料的大题另有 passage 字符串，每篇独立成组；英语阅读/完形/语篇语法填空必须写足连贯自然的语篇。
-小题按顺序写 stem（不含题号）、explanation（简明解法；常见可接受缩写如 wasn't watching 须注明）、answer（与解法结论一致的最终答案）三个字符串；写作题必须另附 rubric 字符串数组（简明评分要点，至少 2 条）。主观题、材料题、计算/解答题在 answer、explanation 或 rubric 中若标注采分点分值，其合计必须与该题或对应分问的 points 完全一致（禁止题分与采分点分值矛盾）。判断题必须使用 true_false 类型，严禁附 options 数组，答案直接填 正确/错误 或 √/×（或对/错、T/F）。只有确需 3～4 项以上选择时才附 options 字符串数组，按顺序列出且不带字母，答案用对应大写字母。多空答案用 | 分隔。数学表达式用 $ 包围，JSON 中的 LaTeX 反斜线必须正确转义。
+title 为卷名，sections 为大题数组。每个大题含 name（不含序号，不与 instruction 逐字重复）、type（题型代码）、points（单道小题的分数，严禁把整个材料大题的总分如 25 分误填为每小问分值）、instruction（简洁作答动作，不擅自加“每空一词”；单题写作保持中性简短或留空，且与 stem 要求口径一致）、questions（小题数组）。仅共享材料的大题另有 passage 字符串，每篇独立成组；英语阅读/完形/语篇语法填空必须写足连贯自然的语篇。
+小题按顺序写 stem（不含题号）、explanation（简明解法；常见可接受缩写如 wasn't watching 须注明）、answer（与解法结论一致的最终答案）三个字符串；若同一大题内各小问分值不同（如史料分析 3 小问分别为 6、10、10 分），可在小题上另附可选数字字段 points（单问分值），此时 section.points 填各小问均值或第一问分值，严禁把整个材料大题的总分（如 25 或 30 分）误填为 section.points；写作题必须另附 rubric 字符串数组（简明评分要点，至少 2 条）。主观题、材料题、计算/解答题在 answer、explanation 或 rubric 中标注采分点分值时，每道小题的采分点合计必须严格等于该题的实际分值（禁止题分与采分点分值矛盾）。判断题必须使用 true_false 类型，严禁附 options 数组，答案直接填 正确/错误 或 √/×（或对/错、T/F）。只有确需 3～4 项以上选择时才附 options 字符串数组，按顺序列出且不带字母，答案用对应大写字母。多空答案用 | 分隔。数学表达式用 $ 包围，JSON 中的 LaTeX 反斜线必须正确转义。
 可用题型代码：""" + ", ".join(sorted(KNOWN_SECTION_TYPES))
 
 
@@ -230,16 +230,48 @@ def repeated_boundary(stem, answer):
 
 
 def _strip_passage_wrappers(passage):
-    """Strip redundant outer 材料： / 材料结束 lines if the model included them inside JSON."""
+    """Strip redundant outer 材料： / 材料结束 markers (standalone or trailing inline)."""
     text = str(passage or "").strip()
     lines = text.splitlines()
     while lines and re.match(r"^材料\s*[:：]\s*$", lines[0].strip()):
         lines.pop(0)
     if lines and re.match(r"^材料\s*[:：]\s*", lines[0].strip()):
         lines[0] = re.sub(r"^材料\s*[:：]\s*", "", lines[0].strip())
-    while lines and re.match(r"^材料结束\s*$", lines[-1].strip()):
-        lines.pop()
+    while lines:
+        tail = lines[-1].strip()
+        if not tail or re.match(r"^材料结束\s*$", tail):
+            lines.pop()
+            continue
+        cleaned = re.sub(r"\s*材料结束\s*$", "", tail)
+        if cleaned != tail:
+            if cleaned:
+                lines[-1] = cleaned
+            else:
+                lines.pop()
+            continue
+        break
     return "\n".join(lines).strip()
+
+
+def _unambiguous_rubric_sum(rubric_items: list[str]) -> float | None:
+    """Return exact sum when every rubric item carries an unconditional score."""
+    if not rubric_items:
+        return None
+    ambig = re.compile(r"任意|任选|任答|最多|至多|最高|封顶|上限|每(?:个|一)?[点条句处空项问]|扣\s*\d|减\s*\d|共(?:计)?\s*\d")
+    score_re = re.compile(r"(?:得|给|计|占|[（(\[【])\s*(\d+(?:\.\d+)?)\s*分(?:\s*[）)\]】])?")
+    total = 0.0
+    for item in rubric_items:
+        if ambig.search(item):
+            return None
+        matches = score_re.findall(item)
+        if len(matches) != 1:
+            return None
+        total += float(matches[0])
+    return round(total, 2) if total > 0 else None
+
+
+def _fmt_points(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else f"{value:g}"
 
 
 def unpack(raw, limits=None, *, raw_requirement=""):
@@ -296,9 +328,45 @@ def unpack(raw, limits=None, *, raw_requirement=""):
             questions = section.get("questions")
             if not isinstance(questions, list):
                 raise ValueError
-            for q in questions:
+            sec_points_num = float(points)
+            # Detect exact section-total-in-section.points mistake when model wrote explicit per-question rubrics.
+            inferred_q_points: dict[int, float] = {}
+            if (
+                kind in {"short_answer", "task_reading", "solution", "calculation", "general"}
+                and len(questions) >= 2
+                and all(isinstance(q, dict) and q.get("points") in (None, "") for q in questions)
+            ):
+                rubric_sums = []
+                for q in questions:
+                    rr = q.get("rubric")
+                    r_items = (
+                        [field(r) for r in rr if field(r)]
+                        if isinstance(rr, list)
+                        else [s.strip() for s in re.split(r"[|；;\n]+", rr) if s.strip()]
+                        if isinstance(rr, str) and rr.strip()
+                        else []
+                    )
+                    rubric_sums.append(_unambiguous_rubric_sum(r_items))
+                if all(v is not None for v in rubric_sums) and abs(sum(rubric_sums) - sec_points_num) < 0.001:
+                    inferred_q_points = {idx: float(val) for idx, val in enumerate(rubric_sums)}
+                    warnings.append(
+                        f"大题“{sec_name}”疑似将大题总分 {_fmt_points(sec_points_num)} 分填入 section.points，已按各小问评分要点自动拆分分值，请核对。"
+                    )
+            for q_idx, q in enumerate(questions):
                 number += 1
-                score += float(points)
+                raw_q_pts = q.get("points")
+                q_pts: float | None = None
+                if raw_q_pts not in (None, ""):
+                    try:
+                        cand = float(raw_q_pts)
+                        if cand > 0:
+                            q_pts = cand
+                    except (TypeError, ValueError):
+                        q_pts = None
+                elif q_idx in inferred_q_points:
+                    q_pts = inferred_q_points[q_idx]
+                effective_pts = q_pts if q_pts is not None else sec_points_num
+                score += effective_pts
                 q_stem = field(q["stem"])
                 q_answer = field(q.get("answer"))
                 q_expl = field(q.get("explanation"))
@@ -317,6 +385,8 @@ def unpack(raw, limits=None, *, raw_requirement=""):
                         warnings.append(f"第 {number} 题请核对，{issue}。")
                 warnings.extend(lint_student_question(number, q_stem, kind, sec_instr))
                 lines.append(f"{number}. " + q_stem)
+                if q_pts is not None:
+                    lines.append("分值：" + _fmt_points(q_pts))
                 options = q.get("options") or []
                 if not isinstance(options, list) or len(options) > 8:
                     raise ValueError

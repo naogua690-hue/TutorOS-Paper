@@ -24,6 +24,19 @@ _LATEX = {"≈": r"\approx ", "ρ": r"\rho ", "Ω": r"\Omega ", "α": r"\alpha "
           "⇒": r"\Rightarrow ", "⇐": r"\Leftarrow ", "⇔": r"\Leftrightarrow ",
           "⟹": r"\Rightarrow ", "⟸": r"\Leftarrow ", "⟺": r"\Leftrightarrow ",
           "×": r"\times ", "÷": r"\div ", "{": r"\{", "}": r"\}"}
+_LATEX.update({
+    "←": r"\leftarrow ", "⟵": r"\leftarrow ", "↔": r"\leftrightarrow ", "⟷": r"\leftrightarrow ",
+    "↑": r"\uparrow ", "↓": r"\downarrow ",
+    "γ": r"\gamma ", "δ": r"\delta ", "ε": r"\epsilon ", "ζ": r"\zeta ", "η": r"\eta ",
+    "ι": r"\iota ", "κ": r"\kappa ", "λ": r"\lambda ", "ν": r"\nu ", "ξ": r"\xi ",
+    "σ": r"\sigma ", "τ": r"\tau ", "υ": r"\upsilon ", "φ": r"\phi ", "χ": r"\chi ",
+    "ψ": r"\psi ", "ω": r"\omega ",
+    "Γ": r"\Gamma ", "Δ": r"\Delta ", "Θ": r"\Theta ", "Λ": r"\Lambda ", "Ξ": r"\Xi ",
+    "Π": r"\Pi ", "Σ": r"\Sigma ", "Υ": r"\Upsilon ", "Φ": r"\Phi ", "Ψ": r"\Psi ",
+    "ℝ": r"\mathbb{R}", "ℤ": r"\mathbb{Z}", "ℕ": r"\mathbb{N}", "ℚ": r"\mathbb{Q}",
+    "ℂ": r"\mathbb{C}", "ℙ": r"\mathbb{P}", "𝔼": r"\mathbb{E}",
+})
+_BLACKBOARD_CHARS = frozenset("ℝℤℕℚℂℙ𝔼")
 
 
 def _equation(node):
@@ -40,16 +53,41 @@ def _equation(node):
         value = "".join(t.text or "" for t in node.findall(qn("m:t")))
         if value and not value.strip("＿"):
             return r"\text{" + value + "}"
+        if value and all(c in _BLACKBOARD_CHARS for c in value):
+            return "".join(_LATEX[c] for c in value)
+        scr = node.find(qn("m:rPr") + "/" + qn("m:scr"))
+        if scr is not None:
+            scr_val = scr.get(qn("m:val"))
+            if scr_val == "script" and value:
+                return r"\mathcal{" + value + "}"
+            if scr_val == "double-struck" and value:
+                return r"\mathbb{" + value + "}"
         style = node.find(qn("m:rPr") + "/" + qn("m:sty"))
-        if style is not None and style.get(qn("m:val")) == "p":
-            # OMML uses identical upright runs for units and function names (e.g. min).
-            # Preserve that typography without guessing a LaTeX command from the text.
-            if any(c.isalpha() for c in value) and not any(c in value for c in r"\{}$#"):
-                return r"\mathrm{" + value + "}"
+        if value in _LATEX and scr is None and (style is None or style.get(qn("m:val")) == "p"):
+            return _LATEX[value]
+        if style is not None:
+            sty_val = style.get(qn("m:val"))
+            if sty_val == "b" and value and not any(c in value for c in r"\{}$#"):
+                return r"\mathbf{" + value + "}"
+            if sty_val == "i" and value and not any(c in value for c in r"\{}$#"):
+                return r"\mathit{" + value + "}"
+            if sty_val == "p":
+                # OMML uses identical upright runs for units and function names (e.g. min).
+                # Preserve that typography without guessing a LaTeX command from the text.
+                if value in _LATEX:
+                    return _LATEX[value]
+                if any(c.isalpha() for c in value) and not any(c in value for c in r"\{}$#"):
+                    return r"\mathrm{" + value + "}"
         return _LATEX.get(value, value)
     if tag in ("oMath", "oMathPara", "e", "num", "den", "deg", "sub", "sup"):
         return "".join(_equation(c) for c in node if not c.tag.endswith("Pr"))
     if tag in ("sSub", "sSup", "sSubSup"):
+        base_node = node.find(qn("m:e"))
+        base_raw = "".join(t.text or "" for t in base_node.iter(qn("m:t"))) if base_node is not None else ""
+        if tag in ("sSup", "sSubSup") and base_raw in ("⟶", "⟵"):
+            cmd = r"\xrightarrow" if base_raw == "⟶" else r"\xleftarrow"
+            sub_part = "[" + part("sub") + "]" if tag == "sSubSup" else ""
+            return cmd + sub_part + "{" + part("sup") + "}"
         return (part("e") + ("_{" + part("sub") + "}" if tag != "sSup" else "")
                 + ("^{" + part("sup") + "}" if tag != "sSub" else ""))
     if tag == "f":

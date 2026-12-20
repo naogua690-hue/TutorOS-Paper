@@ -74,6 +74,7 @@ _SECTION_RE = re.compile(r"^大题\s*[:：]\s*(.*)$")
 _DIRECTION_RE = re.compile(r"^说明\s*[:：]\s*(.*)$")
 _PASSAGE_START_RE = re.compile(r"^材料\s*[:：]\s*(.*)$")
 _PASSAGE_END_RE = re.compile(r"^材料结束\s*$")
+_PASSAGE_INLINE_END_RE = re.compile(r"^(.*?)(?<!“)\s*材料结束\s*$")
 _GROUP_END_RE = re.compile(r"^组结束\s*$")
 _QUESTION_RE = re.compile(r"^(\d+)\s*[.．、]\s*(.*)$")
 _OPTION_RE = re.compile(r"^([A-H])\s*[.．、]\s*(.*)$")
@@ -387,16 +388,33 @@ def parse_paste_text(
             finalize_question()
             current_shared_group = None
             first_rest = m.group(1).strip()
-            body_lines: list[str] = [first_rest] if first_rest else []
+            body_lines: list[str] = []
             close_idx: int | None = None
-            j = i + 1
-            while j < total_lines:
-                _, _, next_line = lines[j]
-                if _PASSAGE_END_RE.match(next_line.strip()):
-                    close_idx = j
-                    break
-                body_lines.append(next_line)
-                j += 1
+            inline_first = _PASSAGE_INLINE_END_RE.match(first_rest) if first_rest else None
+            if inline_first:
+                cleaned_first = re.sub(r"(?:\s*材料结束)+\s*$", "", first_rest).strip()
+                if cleaned_first:
+                    body_lines.append(cleaned_first)
+                close_idx = i
+            else:
+                if first_rest:
+                    body_lines.append(first_rest)
+                j = i + 1
+                while j < total_lines:
+                    _, _, next_line = lines[j]
+                    next_stripped = next_line.strip()
+                    if _PASSAGE_END_RE.match(next_stripped):
+                        close_idx = j
+                        break
+                    inline_end = _PASSAGE_INLINE_END_RE.match(next_stripped)
+                    if inline_end:
+                        cleaned_end = re.sub(r"(?:\s*材料结束)+\s*$", "", next_line.rstrip()).strip()
+                        if cleaned_end:
+                            body_lines.append(cleaned_end)
+                        close_idx = j
+                        break
+                    body_lines.append(next_line)
+                    j += 1
             if close_idx is None:
                 # Unclosed passage: keep prior questions, send entire block from 材料： to EOF to unparsed_blocks
                 eof_end = lines[-1][1]
@@ -414,6 +432,9 @@ def parse_paste_text(
             current_shared_group = grp_obj
             last_entity_id = grp_obj["id"]
             i = close_idx + 1
+            # Consume an immediately following duplicate standalone 材料结束 line
+            while i < total_lines and _PASSAGE_END_RE.match(lines[i][2].strip()):
+                i += 1
             continue
 
         # Stray 材料结束

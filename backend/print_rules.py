@@ -22,16 +22,17 @@ _OVERRIDES = {
 
 
 _COMPACT_OVERRIDES = dict(
-    body_pt=11,
-    line_pt=17,
-    gap_pt=2,
-    answer_mm=7,
-    margin_x_mm=15,
-    margin_y_mm=14,
-    title_pt=15,
-    section_pt=12.5,
-    article_pt=11.5,
-    direction_pt=10,
+    body_pt=10.5,
+    line_pt=15.5,
+    gap_pt=1.5,
+    answer_mm=5.5,
+    margin_x_mm=13,
+    margin_y_mm=11,
+    title_pt=14,
+    section_pt=11.5,
+    article_pt=10.5,
+    direction_pt=9.5,
+    solution_lines=4,
     compact=True,
 )
 

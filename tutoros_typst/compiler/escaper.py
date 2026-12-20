@@ -27,9 +27,14 @@ _SYMBOLS = {name: name for name in (
     "xi pi rho sigma tau upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi "
     "Sigma Upsilon Phi Psi Omega"
 ).split()}
-_SYMBOLS.update(approx="approx", le="lt.eq", ge="gt.eq", ne="eq.not", cdot="dot", pm="plus.minus", rightarrow="arrow.r", to="arrow.r",
-                leftarrow="arrow.l", leftrightarrow="arrow.l.r", uparrow="arrow.t",
-                downarrow="arrow.b", circ="circle.small", rightleftharpoons="harpoons.rtlb")
+_SYMBOLS.update(approx="approx", le="lt.eq", ge="gt.eq", ne="eq.not", cdot="dot", pm="plus.minus",
+                rightarrow="arrow.r", to="arrow.r", leftarrow="arrow.l", leftrightarrow="arrow.l.r",
+                longrightarrow="arrow.r.long", longleftarrow="arrow.l.long", longleftrightarrow="arrow.l.r.long",
+                Rightarrow="arrow.r.double", Leftarrow="arrow.l.double", Leftrightarrow="arrow.l.r.double",
+                implies="arrow.r.double.long", iff="arrow.l.r.double.long",
+                Longrightarrow="arrow.r.double.long", Longleftarrow="arrow.l.double.long",
+                Longleftrightarrow="arrow.l.r.double.long",
+                uparrow="arrow.t", downarrow="arrow.b", circ="circle.small", rightleftharpoons="harpoons.rtlb")
 _TOKEN = re.compile(r"\\[A-Za-z]+|[0-9]+|[A-Za-z]|[\[\]{}^_=+\-*/(),.]|\\%|[\u4e00-\u9fff\u3001\uff0c℃°]+|\s+")
 
 
@@ -71,6 +76,14 @@ def _fallback(expr: str) -> str:
         index += 1
         return body
 
+    def group_or_single(allow_empty: bool = False) -> str:
+        nonlocal index
+        if index < len(tokens) and tokens[index] == "{":
+            return group(allow_empty=allow_empty)
+        if index < len(tokens) and tokens[index] not in {"}", "_", "^", "[", "]"}:
+            return atom()
+        raise ValueError("missing argument")
+
     def atom() -> str:
         nonlocal index
         if index == len(tokens):
@@ -83,8 +96,16 @@ def _fallback(expr: str) -> str:
             return f"frac({group()}, {group()})"
         if token == r"\sqrt":
             return f"sqrt({group()})"
+        if token == r"\mathbb":
+            return f"bb({group_or_single()})"
+        if token in {r"\mathbf", r"\boldsymbol"}:
+            return f"bold({group_or_single()})"
+        if token == r"\mathit":
+            return f"italic({group_or_single()})"
+        if token == r"\mathcal":
+            return f"cal({group_or_single()})"
         if token in {r"\ce", r"\mathrm", r"\text"}:
-            upright = group().replace("/", r"\/")
+            upright = group_or_single().replace("/", r"\/")
             return f"upright({upright})"
         if token in {r"\xrightarrow", r"\xleftarrow"}:
             below = bracket_group() if index < len(tokens) and tokens[index] == "[" else ""
@@ -143,7 +164,8 @@ def compile_math(expr: str, dialect: str, *, warnings: list[str] | None = None) 
             known = _SYMBOLS.keys() | set(
                 "sqrt frac sin cos tan log ln exp lim min max det gcd mod abs norm begin end cases matrix aligned "
                 "sec csc cot sinh cosh tanh arcsin arccos arctan arg dim ker "
-                "sum prod int sup inf mat vec hat tilde bar ce text mathrm rightarrow rightleftharpoons".split()
+                "sum prod int sup inf mat vec hat tilde bar ce text mathrm mathbb mathbf mathit mathcal "
+                "textbf textit rightarrow rightleftharpoons xrightarrow xleftarrow".split()
             )
             if (result and not re.search(r"[#$]", result)
                     and not re.search(r"\b(?:ce|mathrm|rightleftharpoons|rightarrow|xrightarrow|xleftarrow)\b", result)

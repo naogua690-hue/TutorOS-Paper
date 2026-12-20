@@ -15,7 +15,7 @@ from tutoros_typst.renderer.fonts import discover_font_dirs
 from tutoros_typst.renderer.pdf_renderer import TypstCompilationError, TypstPDFRenderer
 
 
-RENDERER_VERSION = "p1-word-bridge-v3"
+RENDERER_VERSION = "p1-word-bridge-v4"
 _FONT_VERSION = f"fonts-{len(discover_font_dirs())}"
 
 
@@ -151,7 +151,7 @@ def render_locked_document(
         edition = read_edition(docx_bytes, assets_dir, title)
         ast = edition.ast
         if ast.header.integrated_header and "font_size_pt" not in settings.model_fields_set:
-            settings = settings.model_copy(update={"font_size_pt": 10.5 if compact else 12.0})
+            settings = settings.model_copy(update={"font_size_pt": 9.8 if compact else 12.0})
         renderer = TypstPDFRenderer(asset_root=assets_dir)
         try:
             result = renderer.render(ast, settings)

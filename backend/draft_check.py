@@ -58,7 +58,7 @@ _AWARD_CLAUSE_RE = re.compile(
 _ALT_CAP_HINT_RE = re.compile(r"任意|任选|任答|最多|至多|最高|封顶|上限|其中[一二两三四五六七八九十\d]+(?:要点|[点条句处个项方面])")
 _STEM_SCORING_PROBLEM_RE = re.compile(r"(?:答对|答错|投中|投篮|比赛|得分|胜一?场|负一?场|平一?场).{0,10}\d+(?:\.\d+)?\s*分")
 _RUBRIC_ITEM_SCORE_RE = re.compile(
-    rf"(?:[（(\[【:：]\s*(?:可?得|给|计|占)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]?$|(?:^|[,，；;\s])(?:可?得|给|计|共)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW})"
+    rf"(?:[（(\[【:：]\s*(?:可?得|给|计|占)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]?$|(?:^|[,，；;\s])(?:可?得|给|计|共)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}|(?<![获赢未不少])得\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[。；;]?$)"
 )
 
 
@@ -231,6 +231,8 @@ def _check_scoring_text_consistency(
     rub_caps: list[Decimal] = []
     rub_item_scores: list[Decimal] = []
     rub_tagged_count = 0
+    rub_item_effective_count = 0
+    rub_item_effective_sum = Decimal("0")
     for item in rubric_items:
         masked, totals = _mask_spans(item, _EXPLICIT_TOTAL_RE)
         masked, caps = _mask_spans(masked, _CAP_AWARD_RE)
@@ -242,6 +244,9 @@ def _check_scoring_text_consistency(
         if scores:
             rub_tagged_count += 1
             rub_item_scores.extend(scores)
+        if scores or caps:
+            rub_item_effective_count += 1
+            rub_item_effective_sum += sum(scores, Decimal("0")) + sum(caps, Decimal("0"))
 
     explicit_totals = rub_totals + expl_totals + ans_totals
     all_caps = rub_caps + expl_caps + ans_caps
@@ -254,13 +259,18 @@ def _check_scoring_text_consistency(
         len(rub_totals) >= 2
         and sum(rub_totals, Decimal("0")) == expected
     )
+    rub_combined_match = (
+        len(rubric_items) >= 2
+        and rub_item_effective_count == len(rubric_items)
+        and rub_item_effective_sum == expected
+    )
     checked_totals = (expl_totals + ans_totals) if rub_subtotals_match else explicit_totals
     for total in checked_totals:
         if total != expected:
             return f"采分点标注总分（{total:g} 分）与题分（{expected:g} 分）不一致，请核对。"
 
     # 2. Explicit cap / tiered award statements ("最多得X分" / "答出任意2点得X分")
-    if all_caps and not has_matching_total and not rub_subtotals_match and max(all_caps) != expected:
+    if all_caps and not has_matching_total and not rub_subtotals_match and not rub_combined_match and max(all_caps) != expected:
         return f"采分点标注最高得分（{max(all_caps):g} 分）与题分（{expected:g} 分）不一致，请核对。"
 
     # 3. Rubric item scores ("要点一（2分）" / "要点二（2分）")
@@ -277,7 +287,7 @@ def _check_scoring_text_consistency(
                 return f"评分要点已标注分值合计（{rub_sum:g} 分）超过题分（{expected:g} 分），请核对。"
 
     # 4. Stepwise / parenthetical award marks in explanation and answer (checked independently to avoid double-counting)
-    if has_matching_total or has_matching_cap or (rub_item_scores and sum(rub_item_scores, Decimal("0")) == expected):
+    if has_matching_total or has_matching_cap or rub_combined_match or (rub_item_scores and sum(rub_item_scores, Decimal("0")) == expected):
         return None
     if is_scoring_problem:
         return None

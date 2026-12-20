@@ -160,12 +160,17 @@ class _Writer:
                 if rest_text:
                     title_line = f'#align(center)[#text(font: sans, size: {size}, weight: "bold")[{self.inlines([first])}]]'
                     identity_block = self._identity_block(rest_text)
-                    return f"#block(width: 100%, above: 0pt, below: 8pt, breakable: false, sticky: true)[{title_line}#v(4pt){identity_block}]"
-            return (f'#block(width: 100%, above: 0pt, below: 3pt, breakable: false, sticky: true)['
+                    header_below = "3pt" if self.profile.compact else "8pt"
+                    title_v = "2pt" if self.profile.compact else "4pt"
+                    return f"#block(width: 100%, above: 0pt, below: {header_below}, breakable: false, sticky: true)[{title_line}#v({title_v}){identity_block}]"
+            single_below = "2pt" if self.profile.compact else "3pt"
+            return (f'#block(width: 100%, above: 0pt, below: {single_below}, breakable: false, sticky: true)['
                     f'#align(center)[#text(font: sans, size: {size}, weight: "bold")[{self.inlines([first])}]]]')
         if role == "Identity":
             raw = self._plain_inline_text(n.inlines).strip()
-            return f"#block(width: 100%, above: 2pt, below: 8pt, breakable: false, sticky: true)[{self._identity_block(raw)}]"
+            id_above = "1pt" if self.profile.compact else "2pt"
+            id_below = "4pt" if self.profile.compact else "8pt"
+            return f"#block(width: 100%, above: {id_above}, below: {id_below}, breakable: false, sticky: true)[{self._identity_block(raw)}]"
         elif role == "Section":
             body = (f'#text(font: sans, size: {self.measures.section_pt:g}pt, weight: "bold")[' + self.inlines(n.inlines[:1])
                     + ']#text(size: .92em)[' + self.inlines(n.inlines[1:]) + ']')
@@ -176,14 +181,21 @@ class _Writer:
         if role in ("Analysis", "Criterion", "Direction"):
             body = "#text(size: .94em)[" + body + "]"
         inset = "1.5em" if role in ("Option", "Material", "Analysis", "Criterion", "Part") else "0pt"
-        stem_gap = "12pt" if self.short_drill else "6.5pt"
-        gap = ("2.5pt" if role == "Option" else "10pt" if role == "Section" else
-               "9pt" if role == "Answer" else stem_gap if role == "Stem" else
-               "4pt" if role == "Article" else "4.5pt")
+        if self.profile.compact:
+            gap = ("1.5pt" if role == "Option" else "5.5pt" if role == "Section" else
+                   "5pt" if role == "Answer" else "3.5pt" if role == "Stem" else
+                   "2.5pt" if role == "Article" else "2.5pt")
+            below = "0.5pt"
+        else:
+            stem_gap = "12pt" if self.short_drill else "6.5pt"
+            gap = ("2.5pt" if role == "Option" else "10pt" if role == "Section" else
+                   "9pt" if role == "Answer" else stem_gap if role == "Stem" else
+                   "4pt" if role == "Article" else "4.5pt")
+            below = "1pt"
         sticky = n.keep_next or role in ("Header", "Identity", "Article", "Section", "Direction")
         split = (role in ("Passage", "Prose", "Analysis", "Answer", "Material")
                  or role in ("Stem", "Part", "Criterion") and len(body) > 360)
-        return (f"#block(width: 100%, inset: (left: {inset}), above: {gap}, below: 1pt, "
+        return (f"#block(width: 100%, inset: (left: {inset}), above: {gap}, below: {below}, "
                 f"breakable: {str(split).lower()}, sticky: {str(sticky).lower()})[{body}]")
 
     def _plain_inline_text(self, nodes):
@@ -299,12 +311,16 @@ class _Writer:
                     continue
                 if stop+1 < len(nodes) and isinstance(nodes[stop+1], s.TableBlock) and nodes[stop+1].choice_grid:
                     value = "\n".join(self.block(p) for p in nodes[index:stop+2])
-                    parts.append("#block(width: 100%, breakable: false, above: 10pt, below: 2pt)[" + value + "]")
+                    cg_above = "4pt" if self.profile.compact else "10pt"
+                    cg_below = "1pt" if self.profile.compact else "2pt"
+                    parts.append(f"#block(width: 100%, breakable: false, above: {cg_above}, below: {cg_below})[" + value + "]")
                     skip = stop + 2
                     continue
                 if nodes[stop].print_role == "Option":
                     value = "\n".join(self.block(p) for p in nodes[index:stop+1])
-                    parts.append("#block(width: 100%, breakable: false, above: 6pt, below: 2pt)[" + value + "]")
+                    opt_above = "3pt" if self.profile.compact else "6pt"
+                    opt_below = "1pt" if self.profile.compact else "2pt"
+                    parts.append(f"#block(width: 100%, breakable: false, above: {opt_above}, below: {opt_below})[" + value + "]")
                     skip = stop + 1
                     continue
             if isinstance(node, s.ParagraphBlock) and node.print_role in ("Working", "Line", "Space"):
@@ -329,8 +345,10 @@ class _Writer:
                     f'height-mm: {n.essay_rows * n.essay_cell_mm:g}mm)')
         if n.choice_grid:
             cells = ", ".join("[" + self.inlines(c.inlines) + "]" for row in n.rows for c in row)
-            return ("#block(width: 100%, breakable: false, above: 3pt, inset: (left: 1em))["
-                    f"#grid(columns: (1fr,) * {len(n.rows[0])}, align: left + horizon, row-gutter: 4pt, " + cells + ")]")
+            above = "1.5pt" if self.profile.compact else "3pt"
+            row_gutter = "2pt" if self.profile.compact else "4pt"
+            return (f"#block(width: 100%, breakable: false, above: {above}, inset: (left: 1em))["
+                    f"#grid(columns: (1fr,) * {len(n.rows[0])}, align: left + horizon, row-gutter: {row_gutter}, " + cells + ")]")
         if n.cloze_grid:
             rows = []
             for row in n.rows:
@@ -437,8 +455,8 @@ class _Writer:
             has_long = any(isinstance(b, s.ParagraphBlock) and b.print_role in ("Passage", "Prose", "Line", "Working") for b in flat)
             has_essay = any(isinstance(b, s.TableBlock) and b.essay_rows for b in flat)
             self.short_drill = (not p.compact) and (not self.teacher) and (1 <= stem_count <= 8) and (not has_long) and (not has_essay)
-            leading = ".45em" if p.compact else (".85em" if self.short_drill else ".6em")
-            spacing = "2.5pt" if p.compact else ("6pt" if self.short_drill else "4pt")
+            leading = ".38em" if p.compact else (".85em" if self.short_drill else ".6em")
+            spacing = "1.8pt" if p.compact else ("6pt" if self.short_drill else "4pt")
             body = [f"#show: {layout}", f"#set text(top-edge: \"ascender\", bottom-edge: \"descender\")\n#set par(leading: {leading}, spacing: {spacing})"]
         details = [h.subtitle, h.subject, h.grade]
         if h.duration_minutes is not None:

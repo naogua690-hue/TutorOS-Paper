@@ -150,7 +150,7 @@ class TypstPDFRenderer:
                                           list(dict.fromkeys([*notes, *extra])), main)
                     if _allow_compact and profile.mode == "student_exam":
                         pages, tail_chars = _pdf_page_stats(pdf)
-                        if pages > 1 and tail_chars < 80:
+                        if pages > 1 and tail_chars < 180:
                             c_ast, c_profile = _compact_ast_profile(ast, profile)
                             compact_res = self.render(c_ast, c_profile, engine=engine, _allow_compact=False)
                             c_pages, _ = _pdf_page_stats(compact_res.pdf_bytes)
