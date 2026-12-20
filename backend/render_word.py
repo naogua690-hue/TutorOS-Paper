@@ -571,10 +571,11 @@ def _teacher(doc, no, q, score, profile, quick):
             label = doc.add_paragraph(method.get("name") or f"解法 {i}", "TOSCriterion")
             label.paragraph_format.keep_with_next = True
         steps = method.get("steps") or []
+        from backend.text_parser import strip_rubric_prefix
         from backend.to_material import extract_explicit_line_score
         for j, step in enumerate(steps):
             sub = doc.add_paragraph(style="TOSCriterion")
-            criterion_raw = _teacher_text(step["criterion"])
+            criterion_raw = strip_rubric_prefix(_teacher_text(step["criterion"]))
             explicit = extract_explicit_line_score(criterion_raw)
             if explicit is None or explicit == Decimal(str(step["points"])):
                 sub.add_run(f"{step['points']:g} 分　").bold = True

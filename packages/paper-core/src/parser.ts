@@ -116,6 +116,11 @@ const POINTS_RE = /^分值\s*[:：]\s*(.*)$/;
 const ANSWER_RE = /^答案\s*[:：]\s*(.*)$/;
 const EXPLANATION_RE = /^解析\s*[:：]\s*(.*)$/;
 const RUBRIC_RE = /^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$/;
+const RUBRIC_LEADING_PREFIX_RE = /^(?:(?:评分(?:标准|要点|细则)?|采分点)\s*[:：]\s*)+/;
+
+export function stripRubricPrefix(text: string): string {
+  return String(text || "").trim().replace(RUBRIC_LEADING_PREFIX_RE, "").trim();
+}
 const IMAGE_RE = /^图\s*[:：]\s*([a-f0-9]{64})(?:\s*\|\s*(.*))?$/;
 const FENCE_RE = /^```[a-zA-Z0-9_-]*\s*$/;
 
@@ -590,7 +595,7 @@ export function parsePasteTextOffline(
       } else {
         const items = m[1]
           .split(/[|；;]+/)
-          .map((s) => s.trim())
+          .map((s) => stripRubricPrefix(s))
           .filter(Boolean);
         currentQuestion.rubric.push(...items);
         if (currentQuestion.span) currentQuestion.span.end = end;

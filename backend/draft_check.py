@@ -35,6 +35,38 @@ _LEAK_IN_STEM_RE = re.compile(r"(?:参考答案|标准答案|正确答案)\s*[:�
 _OBJECTIVE_QTYPES = {"choice", "true_false"}
 _OBJECTIVE_SEC_TYPES = {"choice", "true_false", "cloze", "grammar", "word_bank"}
 _LEADING_CN_SEC_RE = re.compile(r"^[一二三四五六七八九十百]+[、.．]\s*")
+_NUMBERED_PART_SEC_RE = re.compile(r"[（(][一二三四五六七八九十\d]+[）)]\s*$|第[一二三四五六七八九十\d]+部分")
+_SYNONYM_BASIC_SECTION_TITLES: dict[str, dict[str, str]] = {
+    "choice": {
+        "选择": "choice::single",
+        "选择题": "choice::single",
+        "单选": "choice::single",
+        "单选题": "choice::single",
+        "单项选择": "choice::single",
+        "单项选择题": "choice::single",
+    },
+    "fill": {
+        "填空": "fill::basic",
+        "填空题": "fill::basic",
+    },
+}
+
+
+def _section_has_shared_passage(sec: dict[str, Any]) -> bool:
+    for grp in sec.get("groups", []):
+        if (grp.get("passage_body") or "").strip():
+            return True
+        if grp.get("word_bank") or grp.get("task_options"):
+            return True
+    return False
+
+
+def _basic_dup_section_key(norm_title: str, sec_type: str, has_passage: bool) -> str:
+    if has_passage or not norm_title or _NUMBERED_PART_SEC_RE.search(norm_title):
+        return ""
+    if sec_type == "true_false":
+        return "true_false"
+    return _SYNONYM_BASIC_SECTION_TITLES.get(sec_type, {}).get(norm_title, "")
 _BARE_NUMBERED_LINE_RE = re.compile(
     r"^\s*\d+\s*[.．、]\s*(?:[（(\[]\s*\d+\s*[)）\]]\s*(?:_{2,}|＿{2,})?|_{2,}\s*\d*\s*_{0,}|＿{2,}\s*\d*\s*＿{0,}|\[\[\s*\d+\s*\]\])?\s*$"
 )
@@ -292,23 +324,37 @@ def _check_scoring_text_consistency(
     has_matching_cap = bool(all_caps) and max(all_caps) == expected
 
     # 1. Explicit total statements ("共X分" / "满分X分" / "合计X分" / "本题X分")
-    # Treat multiple rubric totals whose sum equals expected (e.g. subpart subtotals) as consistent.
-    rub_subtotals_match = (
-        len(rub_totals) >= 2
-        and sum(rub_totals, Decimal("0")) == expected
+    # Treat multiple subtotals whose sum equals expected (e.g. subpart subtotals in rubric, explanation, or answer) as consistent.
+    rub_subtotals_match = len(rub_totals) >= 2 and sum(rub_totals, Decimal("0")) == expected
+    expl_subtotals_match = len(expl_totals) >= 2 and sum(expl_totals, Decimal("0")) == expected
+    ans_subtotals_match = len(ans_totals) >= 2 and sum(ans_totals, Decimal("0")) == expected
+    all_subtotals_match = len(explicit_totals) >= 2 and sum(explicit_totals, Decimal("0")) == expected
+    has_matching_total = (
+        any(t == expected for t in explicit_totals)
+        or rub_subtotals_match
+        or expl_subtotals_match
+        or ans_subtotals_match
+        or all_subtotals_match
     )
     rub_combined_match = (
         len(rubric_items) >= 2
         and rub_item_effective_count == len(rubric_items)
         and rub_item_effective_sum == expected
     )
-    checked_totals = (expl_totals + ans_totals) if rub_subtotals_match else explicit_totals
-    for total in checked_totals:
-        if total != expected:
-            return f"采分点标注总分（{total:g} 分）与题分（{expected:g} 分）不一致，请核对。"
+    checked_totals: list[Decimal] = []
+    if not rub_subtotals_match:
+        checked_totals.extend(rub_totals)
+    if not expl_subtotals_match:
+        checked_totals.extend(expl_totals)
+    if not ans_subtotals_match:
+        checked_totals.extend(ans_totals)
+    if not all_subtotals_match:
+        for total in checked_totals:
+            if total != expected:
+                return f"采分点标注总分（{total:g} 分）与题分（{expected:g} 分）不一致，请核对。"
 
     # 2. Explicit cap / tiered award statements ("最多得X分" / "答出任意2点得X分")
-    if all_caps and not has_matching_total and not rub_subtotals_match and not rub_combined_match and max(all_caps) != expected:
+    if all_caps and not has_matching_total and not rub_combined_match and max(all_caps) != expected:
         return f"采分点标注最高得分（{max(all_caps):g} 分）与题分（{expected:g} 分）不一致，请核对。"
 
     # 3. Rubric item scores ("要点一（2分）" / "要点二（2分）")
@@ -386,6 +432,7 @@ def check_paper(
             )
 
     seen_sections: dict[tuple[str, str], tuple[str, str]] = {}
+    seen_basic_sections: dict[str, tuple[str, str]] = {}
     all_questions_meta: list[dict[str, Any]] = []
     all_passages: list[tuple[str, str, str, str]] = []  # (grp_id, sec_id, sec_title, norm_passage)
     flagged_bias_sections: set[str] = set()
@@ -397,18 +444,23 @@ def check_paper(
         sec_title = sec.get("title") or ""
         norm_title = normalize_section_title(sec_title)
         sec_key = (norm_title, sec_type)
+        has_passage = _section_has_shared_passage(sec)
+        basic_key = _basic_dup_section_key(norm_title, sec_type, has_passage)
         if norm_title and not (norm_title == "普通题组" and sec_type == "general"):
-            if sec_key in seen_sections:
-                first_id, first_title = seen_sections[sec_key]
+            dup_info = seen_sections.get(sec_key) or (seen_basic_sections.get(basic_key) if basic_key else None)
+            if dup_info is not None:
+                first_id, first_title = dup_info
                 add_issue(
                     "warning",
                     "duplicate_section",
                     sec_id,
                     "title",
-                    f"大题“{sec_title}”（题型 {sec_type}）与“{first_title}”同名同题型重复拆分，建议归位合并（首次出现：{first_id}）。",
+                    f"大题“{sec_title}”（题型 {sec_type}）与“{first_title}”同题型重复拆分，建议归位合并（首次出现：{first_id}）。",
                 )
             else:
                 seen_sections[sec_key] = (sec_id, sec_title)
+                if basic_key:
+                    seen_basic_sections[basic_key] = (sec_id, sec_title)
         if sec_type not in KNOWN_SECTION_TYPES:
             add_issue(
                 "warning",

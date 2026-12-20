@@ -317,9 +317,14 @@ export function snapshotToTypstSource(
             lines.push(`#text(fill: rgb("#374151"))[解析：${richTextToTypst(q.explanation)}]`);
           }
           if (q.rubric && q.rubric.length > 0) {
-            lines.push(
-              `#text(fill: rgb("#374151"))[评分标准：${richTextToTypst(q.rubric.join("；"))}]`
-            );
+            const cleanRubric = q.rubric
+              .map((r) => String(r || "").trim().replace(/^(?:(?:评分(?:标准|要点|细则)?|采分点)\s*[:：]\s*)+/, "").trim())
+              .filter(Boolean);
+            if (cleanRubric.length > 0) {
+              lines.push(
+                `#text(fill: rgb("#374151"))[评分标准：${richTextToTypst(cleanRubric.join("；"))}]`
+              );
+            }
           }
         }
       }

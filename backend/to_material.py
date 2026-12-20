@@ -10,6 +10,7 @@ from typing import Any
 
 from backend.draft_check import _SCORE_UNIT_EXCLUDE_FOLLOW, effective_question_score
 from backend.print_rules import is_binary_tf_options, is_true_false_question, map_tf_answer_from_options
+from backend.text_parser import strip_rubric_prefix
 
 
 _SUBJECT_NAMES = {
@@ -303,7 +304,7 @@ def _project_question(
             answers = [map_tf_answer_from_options(a, raw_options) for a in answers]
         projected["answers"] = answers
         projected["explanation"] = (q.get("explanation") or "") if audience == "teacher" else ""
-        rubric_lines = q.get("rubric") or []
+        rubric_lines = [s for s in (strip_rubric_prefix(r) for r in (q.get("rubric") or [])) if s]
         if audience == "teacher" and rubric_lines:
             n = len(rubric_lines)
             if score_dec > 0:

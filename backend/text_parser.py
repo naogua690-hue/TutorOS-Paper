@@ -82,6 +82,12 @@ _POINTS_RE = re.compile(r"^分值\s*[:：]\s*(.*)$")
 _ANSWER_RE = re.compile(r"^答案\s*[:：]\s*(.*)$")
 _EXPLANATION_RE = re.compile(r"^解析\s*[:：]\s*(.*)$")
 _RUBRIC_RE = re.compile(r"^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$")
+_RUBRIC_LEADING_PREFIX_RE = re.compile(r"^(?:(?:评分(?:标准|要点|细则)?|采分点)\s*[:：]\s*)+")
+
+
+def strip_rubric_prefix(text: str) -> str:
+    """Strip one or more leading rubric labels such as '评分：' or '评分标准：'."""
+    return _RUBRIC_LEADING_PREFIX_RE.sub("", str(text or "").strip()).strip()
 _IMAGE_RE = re.compile(r"^图\s*[:：]\s*([a-f0-9]{64})(?:\s*\|\s*(.*))?$")
 _FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*$")
 
@@ -566,7 +572,8 @@ def parse_paste_text(
             if current_question is None:
                 add_unparsed(start, end, "无归属的评分字段")
             else:
-                items = [s.strip() for s in re.split(r"[|；;]+", m.group(1)) if s.strip()]
+                items = [strip_rubric_prefix(s) for s in re.split(r"[|；;]+", m.group(1))]
+                items = [s for s in items if s]
                 current_question["rubric"].extend(items)
                 current_question["span"]["end"] = end
             active_target = None

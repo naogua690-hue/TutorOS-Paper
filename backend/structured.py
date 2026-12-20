@@ -1,7 +1,7 @@
 """Normalize the small model response into the same editable text as external AI."""
 import json
 import re
-from .text_parser import KNOWN_SECTION_TYPES
+from .text_parser import KNOWN_SECTION_TYPES, strip_rubric_prefix
 
 _SECTION_TYPE_LABELS = {
     "choice": "选择题",
@@ -30,7 +30,7 @@ title 为卷名，sections 为大题数组。每个大题含 name（不含序号
 小题按顺序写 stem（不含题号）、explanation（简明解法；常见可接受缩写如 wasn't watching 须注明）、answer（与解法结论一致的最终答案）三个字符串；若同一大题内各小问分值不同（如史料分析 3 小问分别为 6、10、10 分），可在小题上另附可选数字字段 points（单问分值），此时 section.points 填各小问均值或第一问分值，严禁把整个材料大题的总分（如 25 或 30 分）误填为 section.points；写作题必须另附 rubric 字符串数组（简明评分要点，至少 2 条）。主观题、材料题、计算/解答题在 answer、explanation 或 rubric 中标注采分点分值时，每道小题的采分点合计必须严格等于该题的实际分值（禁止题分与采分点分值矛盾）。判断题必须使用 true_false 类型，严禁附 options 数组，答案直接填 正确/错误 或 √/×（或对/错、T/F）。只有确需 3～4 项以上选择时才附 options 字符串数组，按顺序列出且不带字母，答案用对应大写字母。多空答案用 | 分隔。数学表达式用 $ 包围，JSON 中的 LaTeX 反斜线必须正确转义。
 可用题型代码：""" + ", ".join(sorted(KNOWN_SECTION_TYPES)) + """
 配图协议（仅按需使用，纯文字题严禁配图）：只有数学（几何/函数/数轴/统计）、物理/科学（受力分析/折线/柱状图）、社会/地理（柱状/折线/饼图）确需配图时，才在小题上附 diagram 对象（或共享材料大题上附 section.diagram）。可用 kind：triangle、quadrilateral、circle、number_line、function、conic、solid_geometry、force_diagram、bar、line、pie，可附简短中文 alt。几何图严禁标出待证直角/平行/等长或待求答案数值。极简示例：
-- {"kind":"triangle","points":[[0,3],[0,0],[4,0]],"labels":["A","B","C"],"edge_labels":[{"edge":"AB","text":"3"},{"edge":"BC","text":"4"}]}
+- {"kind":"triangle","construct":{"type":"isosceles_triangle","base":6,"height":5},"labels":["A","B","C"],"derived_points":[{"name":"D","kind":"midpoint","of":"BC"},{"name":"E","kind":"foot","from":"D","to":"AB"},{"name":"F","kind":"foot","from":"D","to":"AC"}],"extra_segments":["DE","DF"],"right_angles":["DEB","DFC"],"equal_segments":[["AB","AC"]]}（题干中出现的辅助点、中点、垂足、连线须用 derived_points 和 extra_segments 画出，但待证结论严禁提前标出）
 - {"kind":"force_diagram","scene":"incline","angle":30,"forces":[{"label":"G","angle":-90},{"label":"N","angle":60},{"label":"f","angle":150}]}
 - {"kind":"bar","labels":["甲","乙","丙"],"values":[12,18,9],"y_label":"人数"}
 （function 用 expression/x_range/y_range；circle 用 radius/diameter/vertices/segments；line/pie 同 bar 填 labels/values。）"""
@@ -95,6 +95,83 @@ def extract_teacher_requirement(prompt):
     return prompt.strip()
 
 
+_NON_QUESTION_NOUN_PREFIX_RE = re.compile(
+    r"^(?:人|名|位|次|种|点|条|处|页|张|份|本|天|年|月|周|行|句|字|词|组|篇|套|倍|层|段|步|类|个?人|个?学生|个?老师|个?选项|个?步骤|个?原因|个?条件|个?方面|个?要点)"
+)
+_ITEM_COUNT_WITH_UNIT_RE = re.compile(
+    r"(?<!每)(?<!第)([一二两三四五六七八九十\d]{1,2})\s*(?:道|个)\s*(?:小)?([^\s，,、；;。+＋（）()]{0,10})"
+)
+_INLINE_SUB_COUNT_RE = re.compile(
+    r"(?<!每)(?<!第)([一二两三四五六七八九十\d]{1,2})\s*(?:小?问|空)(?![格白间中])"
+)
+_PAREN_SUB_COUNT_RE = re.compile(
+    r"[（(]\s*(?:共|含)?\s*([一二两三四五六七八九十\d]{1,2})\s*(?:道|个)?\s*(?:小)?(?:题|空|问)\s*[）)]"
+)
+
+
+_TOTAL_COUNT_RE = re.compile(
+    r"(?<!每)(?<!本篇)(?<!每篇)(?<!其中)共(?:输出|出|有|计)?\s*([一二两三四五六七八九十\d]{1,3})\s*(?:道|个|小题)?\s*(?:小)?(?:题|练习)"
+)
+
+
+def _extract_clause_question_count(clause):
+    """Extract the question count represented by one clause of a compound prompt, or None."""
+    inner = _PAREN_SUB_COUNT_RE.findall(clause)
+    if len(inner) == 1:
+        val = _parse_cn_or_digit(inner[0])
+        if val and 1 <= val <= 100:
+            return val
+    # Check explicit "N 道/个 [question-like]" (prefer last when preceded by container like "1篇阅读3道简答题")
+    item_matches = []
+    for m in _ITEM_COUNT_WITH_UNIT_RE.finditer(clause):
+        tail = m.group(2) or ""
+        if tail and _NON_QUESTION_NOUN_PREFIX_RE.match(tail):
+            continue
+        # Skip bare "N个" unless followed by a question/exercise noun
+        unit_char = clause[m.end(1) : m.end(1) + 2].strip()
+        if unit_char.startswith("个") and not re.search(r"题|练习|问|空|写作|写话|作文|修改|选择|单选|多选|填空|判断|简答|解答|计算|证明|翻译|分析|探究", tail):
+            continue
+        val = _parse_cn_or_digit(m.group(1))
+        if val and 1 <= val <= 100:
+            item_matches.append(val)
+    if item_matches:
+        return item_matches[-1]
+    inline_total = _TOTAL_COUNT_RE.findall(clause)
+    if len(inline_total) == 1:
+        val = _parse_cn_or_digit(inline_total[0])
+        if val and 1 <= val <= 100:
+            return val
+    sub_matches = _INLINE_SUB_COUNT_RE.findall(clause)
+    if len(sub_matches) == 1:
+        val = _parse_cn_or_digit(sub_matches[0])
+        if val and 1 <= val <= 100:
+            return val
+    return None
+
+
+def _split_top_level_clauses(text):
+    """Split requirement clauses on common list separators while keeping parentheses intact."""
+    parts = []
+    buf = []
+    depth = 0
+    for ch in text:
+        if ch in "（(":
+            depth += 1
+        elif ch in "）)" and depth > 0:
+            depth -= 1
+        if depth == 0 and ch in "+＋、,，;；。":
+            seg = "".join(buf).strip()
+            if seg:
+                parts.append(seg)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
 def detect_requested_count(raw_requirement):
     """Extract an unambiguous total question count ONLY from raw teacher requirement text."""
     text = extract_teacher_requirement(raw_requirement)
@@ -103,47 +180,62 @@ def detect_requested_count(raw_requirement):
     # Strip duration/word/sentence specifications so they are never confused with question counts.
     cleaned = re.sub(r"\d+\s*(?:分钟|小时|min(?:utes?)?|个?单词|词|words?|字|个?句子|句)", " ", text, flags=re.I)
 
-    # 1. Explicit total count expression ("共 6 题" / "共输出 6 题")
-    total_matches = re.findall(r"共(?:输出|出)?\s*([一二两三四五六七八九十\d]{1,3})\s*(?:道|个|小题)?\s*(?:小)?(?:题|练习)", cleaned)
+    # 1. Explicit total count expression outside parentheses and not attached to a passage clause
+    # (e.g. "共 6 题" / "共输出 6 题", but NOT "含1篇阅读理解共3题、2道选择题").
+    clauses = _split_top_level_clauses(cleaned)
+    total_matches = []
+    for clause in clauses:
+        unparen_clause = re.sub(r"[（(][^（）()]*[）)]", " ", clause)
+        if re.search(r"[一二两三四五六七八九十\d]\s*篇", unparen_clause):
+            continue
+        total_matches.extend(_TOTAL_COUNT_RE.findall(unparen_clause))
     if len(total_matches) == 1:
         val = _parse_cn_or_digit(total_matches[0])
         if val and 1 <= val <= 100:
             return val
 
-    # 2. Compound breakdown joined by '+' / '＋' (e.g. "1 篇阅读（3 题）+ 1 篇语法填空（5 空）+ 1 道短写作")
-    if "+" in cleaned or "＋" in cleaned:
-        parts = [p.strip() for p in re.split(r"[+＋]", cleaned) if p.strip()]
-        if len(parts) >= 2:
-            subtotal = 0
-            matched_all = True
-            for part in parts:
-                inner = re.search(r"[（(]\s*(\d{1,2})\s*(?:道)?\s*(?:题|空|问)\s*[）)]", part)
-                if inner:
-                    subtotal += int(inner.group(1))
-                    continue
-                single = re.search(r"([一二两三四五六七八九十\d]{1,2})\s*(?:道|个|篇)(?:短)?(?:写作|作文|小?题|小?练习|填空|选择|简答|解答)", part)
-                if single:
-                    val = _parse_cn_or_digit(single.group(1))
-                    if val and 1 <= val <= 100:
-                        subtotal += val
-                        continue
-                matched_all = False
-                break
-            if matched_all and 1 <= subtotal <= 100:
+    # 2. Compound breakdown joined by '+' / '＋' / '、' / '，' / '；'
+    # (e.g. "1 篇阅读（3 题）+ 1 篇语法填空（5 空）+ 1 道短写作", "含2道病句修改、1篇课外阅读3道简答题、1道写话")
+    if len(clauses) >= 2:
+        item_counts = []
+        has_incomplete_passage = False
+        for clause in clauses:
+            cnt = _extract_clause_question_count(clause)
+            if cnt is not None:
+                item_counts.append(cnt)
+            elif re.search(r"[一二两三四五六七八九十\d]\s*篇", clause):
+                has_incomplete_passage = True
+        if len(item_counts) >= 2:
+            if has_incomplete_passage:
+                return None
+            subtotal = sum(item_counts)
+            if 1 <= subtotal <= 100:
                 return subtotal
+        # If there are multiple breakdown clauses mentioning a passage without count, don't grab a single sub-item.
+        if has_incomplete_passage:
+            return None
 
     # 3. Single standalone count expression ("6 题" / "6道题" / "四道小练习")
+    if len(clauses) == 1:
+        cnt = _extract_clause_question_count(clauses[0])
+        if cnt is not None:
+            return cnt
     standalone_patterns = [
         r"(?:出|给|来|做|用)\s*([一二两三四五六七八九十\d]{1,2})\s*(?:道|个)(?:小)?(?:练习|题|填空|选择|简答|解答)",
         r"(?<![篇组大\d])([一二两三四五六七八九十\d]{1,2})\s*道(?:小)?(?:题|练习|填空|选择|简答|解答)",
         r"(?:^|[，,；;。、\s])(\d{1,2})\s*题(?=[，,；;。、\s]|$)",
     ]
+    found_single = []
     for pattern in standalone_patterns:
         matches = re.findall(pattern, cleaned)
         if len(matches) == 1:
             val = _parse_cn_or_digit(matches[0])
             if val and 1 <= val <= 100:
-                return val
+                found_single.append(val)
+    if len(found_single) == 1:
+        return found_single[0]
+    if found_single and len(set(found_single)) == 1:
+        return found_single[0]
     return None
 
 
@@ -263,17 +355,25 @@ def _unambiguous_rubric_sum(rubric_items: list[str]) -> float | None:
     """Return exact sum when every rubric item carries an unconditional score."""
     if not rubric_items:
         return None
-    ambig = re.compile(r"任意|任选|任答|最多|至多|最高|封顶|上限|每(?:个|一)?[点条句处空项问]|扣\s*\d|减\s*\d|共(?:计)?\s*\d")
-    score_re = re.compile(r"(?:得|给|计|占|[（(\[【])\s*(\d+(?:\.\d+)?)\s*分(?:\s*[）)\]】])?")
+    from backend.to_material import extract_explicit_line_score
     total = 0.0
     for item in rubric_items:
-        if ambig.search(item):
+        cleaned = strip_rubric_prefix(item)
+        val = extract_explicit_line_score(cleaned)
+        if val is None:
             return None
-        matches = score_re.findall(item)
-        if len(matches) != 1:
-            return None
-        total += float(matches[0])
+        total += float(val)
     return round(total, 2) if total > 0 else None
+
+
+def _parse_rubric_items(raw_rubric) -> list[str]:
+    if isinstance(raw_rubric, list):
+        items = [strip_rubric_prefix(field(r)) for r in raw_rubric]
+    elif isinstance(raw_rubric, str) and raw_rubric.strip():
+        items = [strip_rubric_prefix(s) for s in re.split(r"[|；;\n]+", raw_rubric)]
+    else:
+        items = []
+    return [s for s in items if s]
 
 
 def _fmt_points(value: float) -> str:
@@ -282,7 +382,7 @@ def _fmt_points(value: float) -> str:
 
 def _clean_diagram_alt(value, default="题图"):
     text = re.sub(r"[\r\n]+", " ", str(value or "")).replace("|", "/").strip()
-    return text[:40] or default
+    return text[:100] or default
 
 
 def _try_render_diagram(raw_spec, *, alt, stem="", answers=None, save_asset=None, label="题图"):
@@ -294,10 +394,11 @@ def _try_render_diagram(raw_spec, *, alt, stem="", answers=None, save_asset=None
         return None, None, [f"{label}规格不是 JSON 对象，已跳过配图。"]
     clean_alt = _clean_diagram_alt(raw_spec.get("alt") or alt, default="题图")
     try:
-        from backend.diagrams import render_diagram, sanitize_diagram_contract
+        from backend.diagrams import check_diagram_completeness, render_diagram, sanitize_diagram_contract
         sanitized = sanitize_diagram_contract(raw_spec, stem=stem, answers=answers)
         if sanitized != raw_spec:
             notes.append(f"{label}已自动移除可能泄题的待证结论或答案标注。")
+        notes.extend(f"{label}：{msg}" for msg in check_diagram_completeness(sanitized, stem))
         png_bytes = render_diagram(sanitized, alt=clean_alt, stem=stem, answers=answers, sanitize=False)
         if save_asset is None:
             return None, clean_alt, notes
@@ -344,6 +445,38 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                         break
         number = 0
         score = 0.0
+        has_confirmed_score = isinstance(limits, dict) and any(
+            isinstance(limits.get(k), (int, float)) and not isinstance(limits.get(k), bool) and limits.get(k) > 0
+            for k in ("points", "score")
+        )
+        raw_target_pts = target.get("points")
+        target_pts_num = (
+            float(raw_target_pts)
+            if isinstance(raw_target_pts, (int, float)) and not isinstance(raw_target_pts, bool) and raw_target_pts > 0
+            else None
+        )
+        raw_paper_total = 0.0
+        for _sec in sections:
+            if not isinstance(_sec, dict):
+                continue
+            _qs = _sec.get("questions")
+            if not isinstance(_qs, list):
+                continue
+            _sp = _sec.get("points")
+            _sp_num = float(1 if _sp is None or _sp == "" else _sp)
+            for _q in _qs:
+                if not isinstance(_q, dict):
+                    continue
+                _qp = _q.get("points")
+                if _qp not in (None, ""):
+                    try:
+                        _qf = float(_qp)
+                        if _qf > 0:
+                            raw_paper_total += _qf
+                            continue
+                    except (TypeError, ValueError):
+                        pass
+                raw_paper_total += _sp_num
         for section in sections:
             if not isinstance(section, dict):
                 raise ValueError
@@ -355,15 +488,39 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                 points = 1
             sec_name = field(section.get("name")) or _SECTION_TYPE_LABELS.get(kind, "综合")
             sec_instr = field(section.get("instruction"))
+            questions = section.get("questions")
+            if not isinstance(questions, list):
+                raise ValueError
+            sec_points_num = float(points)
+            # Calibrate single-question subjective/writing section when explicit rubric sum exceeds section.points.
+            if (
+                kind in {"writing", "short_answer", "task_reading", "solution", "calculation", "general"}
+                and len(questions) == 1
+                and isinstance(questions[0], dict)
+                and questions[0].get("points") in (None, "")
+            ):
+                single_rubric_items = _parse_rubric_items(questions[0].get("rubric"))
+                single_r_sum = _unambiguous_rubric_sum(single_rubric_items)
+                if single_r_sum is not None and single_r_sum > sec_points_num + 0.001:
+                    adjusted_total = raw_paper_total + (single_r_sum - sec_points_num)
+                    closer_to_target = (
+                        target_pts_num is not None
+                        and abs(adjusted_total - target_pts_num) < abs(raw_paper_total - target_pts_num) - 0.001
+                    )
+                    if not has_confirmed_score or closer_to_target:
+                        old_pts = sec_points_num
+                        sec_points_num = single_r_sum
+                        raw_paper_total = adjusted_total
+                        points = _fmt_points(single_r_sum)
+                        warnings.append(
+                            f"大题“{sec_name}”原分值 {_fmt_points(old_pts)} 分低于评分要点显式合计 {_fmt_points(single_r_sum)} 分，已自动校准为 {_fmt_points(single_r_sum)} 分，请核对。"
+                        )
             lines.append("大题：" + sec_name + " | " + _SECTION_TYPE_LABELS.get(kind, kind) + " | " + field(points))
             if sec_instr:
                 lines.append("说明：" + sec_instr)
             passage_text = _strip_passage_wrappers(section.get("passage")) if section.get("passage") else ""
             if passage_text:
                 lines.extend(["材料：", passage_text, "材料结束"])
-            questions = section.get("questions")
-            if not isinstance(questions, list):
-                raise ValueError
             sec_diagram_item = None
             raw_sec_diag = section.get("diagram")
             if raw_sec_diag is not None and raw_sec_diag != "":
@@ -391,7 +548,6 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                         lines.append(f"图：{sec_aid} | {sec_alt}")
                     else:
                         sec_diagram_item = (sec_aid, sec_alt)
-            sec_points_num = float(points)
             # Detect exact section-total-in-section.points mistake when model wrote explicit per-question rubrics.
             inferred_q_points: dict[int, float] = {}
             if (
@@ -399,17 +555,7 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                 and len(questions) >= 2
                 and all(isinstance(q, dict) and q.get("points") in (None, "") for q in questions)
             ):
-                rubric_sums = []
-                for q in questions:
-                    rr = q.get("rubric")
-                    r_items = (
-                        [field(r) for r in rr if field(r)]
-                        if isinstance(rr, list)
-                        else [s.strip() for s in re.split(r"[|；;\n]+", rr) if s.strip()]
-                        if isinstance(rr, str) and rr.strip()
-                        else []
-                    )
-                    rubric_sums.append(_unambiguous_rubric_sum(r_items))
+                rubric_sums = [_unambiguous_rubric_sum(_parse_rubric_items(q.get("rubric"))) for q in questions]
                 if all(v is not None for v in rubric_sums) and abs(sum(rubric_sums) - sec_points_num) < 0.001:
                     inferred_q_points = {idx: float(val) for idx, val in enumerate(rubric_sums)}
                     warnings.append(
@@ -477,13 +623,7 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                 for i, option in enumerate(options):
                     lines.append(chr(65 + i) + ". " + field(option))
                 lines.extend(["答案：" + q_answer, "解析：" + q_expl])
-                rubric_raw = q.get("rubric")
-                if isinstance(rubric_raw, list):
-                    rubric_items = [field(r) for r in rubric_raw if field(r)]
-                elif isinstance(rubric_raw, str) and rubric_raw.strip():
-                    rubric_items = [s.strip() for s in re.split(r"[|；;\n]+", rubric_raw) if s.strip()]
-                else:
-                    rubric_items = []
+                rubric_items = _parse_rubric_items(q.get("rubric"))
                 if rubric_items:
                     lines.append("评分：" + "；".join(rubric_items))
                 elif kind == "writing":

@@ -13,6 +13,76 @@ _ANGLE_90_RE = re.compile(r"(?:\\angle|∠)\s*([A-Z]{3})\s*=\s*90")
 _PARALLEL_PAIR_RE = re.compile(r"([A-Z]{2})\s*(?://|∥|\\parallel|平行于?)\s*([A-Z]{2})")
 _EQUAL_PAIR_RE = re.compile(r"([A-Z]{2})\s*=\s*([A-Z]{2})(?![A-Z0-9])")
 
+_GEOM_KINDS = {"triangle", "quadrilateral", "circle", "solid_geometry"}
+_GEOM_POINT_PATTERNS = (
+    re.compile(r"(?:点|垂足为?|交于点?|交.{1,5}于)\s*([A-Z])(?![a-z0-9])"),
+    re.compile(r"([A-Z])\s*是\s*[A-Z]{2}\s*(?:上|的)?(?:一点|中点|三等分点)"),
+    re.compile(r"中点\s*([A-Z])(?![a-z0-9])"),
+    re.compile(r"(?:^|[，,；;。：:△∠\s]|求证|证明)([A-Z]{2})\s*(?:⊥|\\perp|∥|\\parallel|=)(?![a-z])"),
+    re.compile(r"(?:⊥|\\perp|∥|\\parallel|=)\s*([A-Z]{2})(?![A-Za-z0-9])"),
+    re.compile(r"(?:连结|连接|作)\s*([A-Z]{2})(?![A-Za-z0-9])"),
+)
+_SOLID_DEFAULT_VERTICES = {
+    "cube": {"A", "B", "C", "D", "A1", "B1", "C1", "D1"},
+    "cuboid": {"A", "B", "C", "D", "A1", "B1", "C1", "D1"},
+    "pyramid": {"A", "B", "C", "D", "P", "O"},
+    "triangular_prism": {"A", "B", "C", "A1", "B1", "C1"},
+}
+
+
+def check_diagram_completeness(spec, stem: str = "") -> list[str]:
+    """Non-blocking check warning when a geometry stem references multiple auxiliary points absent from spec."""
+    if not isinstance(spec, dict) or not stem:
+        return []
+    from backend.subject_diagrams import _normalize_diagram_spec
+
+    norm = _normalize_diagram_spec(spec)
+    kind = str(norm.get("kind") or "").strip().lower()
+    if kind not in _GEOM_KINDS:
+        return []
+
+    declared: set[str] = set()
+    if kind == "circle":
+        declared.add(str(norm.get("label", "O")).strip() or "O")
+        for v in norm.get("vertices") or ():
+            if isinstance(v, dict) and v.get("name"):
+                declared.add(str(v["name"]).strip())
+        diameters = []
+        if norm.get("diameter"):
+            diameters.append(norm["diameter"])
+        diameters.extend(norm.get("diameters") or ())
+        for d in diameters:
+            edge = d.get("edge") or d.get("name") if isinstance(d, dict) else d
+            declared.update(re.findall(r"[A-Z][0-9']?", str(edge or "")))
+    elif kind == "solid_geometry":
+        shape = str(norm.get("shape", "cube")).strip().lower()
+        declared.update(_SOLID_DEFAULT_VERTICES.get(shape, set()))
+    else:
+        default_labels = ["A", "B", "C"] if kind == "triangle" else ["A", "B", "C", "D"]
+        construct = norm.get("construct") if isinstance(norm.get("construct"), dict) else {}
+        labels = norm.get("labels") or construct.get("labels") or default_labels
+        for lbl in labels:
+            declared.add(str(lbl).strip())
+
+    for aux_name in (norm.get("auxiliary_points") or {}):
+        declared.add(str(aux_name).strip())
+    for item in (norm.get("derived_points") or ()):
+        if isinstance(item, dict) and item.get("name"):
+            declared.add(str(item["name"]).strip())
+
+    plain_stem = str(stem or "").replace("$", "")
+    referenced: set[str] = set()
+    for m in re.finditer(r"(?:△|\\triangle|∠|\\angle)\s*([A-Z]{3})", plain_stem):
+        referenced.update(m.group(1))
+    for pat in _GEOM_POINT_PATTERNS:
+        for m in pat.finditer(plain_stem):
+            referenced.update(m.group(1))
+
+    missing = sorted(pt for pt in referenced if pt not in declared)
+    if len(missing) >= 2:
+        return [f"题图可能缺少题干提及的辅助点 {', '.join(missing)}，请检查配图完整性。"]
+    return []
+
 
 def inspect_diagram_image(
     raw: bytes,

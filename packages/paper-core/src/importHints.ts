@@ -89,6 +89,31 @@ export interface AppendPaperOptions {
   mergeMatchingSections?: boolean;
 }
 
+const NUMBERED_PART_SECTION_RE = /[（(][一二三四五六七八九十\d]+[）)]\s*$|第[一二三四五六七八九十\d]+部分/;
+const SYNONYM_SECTION_TITLES: Record<string, Record<string, string>> = {
+  choice: {
+    选择: "选择题",
+    选择题: "选择题",
+    单选: "选择题",
+    单选题: "选择题",
+    单项选择: "选择题",
+    单项选择题: "选择题",
+  },
+  fill: {
+    填空: "填空题",
+    填空题: "填空题",
+  },
+};
+
+function hasSharedPassage(sec: PaperDocument["sections"][number]): boolean {
+  return sec.groups.some(
+    (g) =>
+      Boolean(g.passage_body?.trim()) ||
+      Boolean(g.word_bank && g.word_bank.length > 0) ||
+      Boolean(g.task_options && g.task_options.length > 0)
+  );
+}
+
 export function appendPaper(
   base: PaperDocument,
   incoming: PaperDocument,
@@ -123,21 +148,37 @@ export function appendPaper(
   }
 
   const mergedSections = base.sections.map((s) => structuredClone(s));
-  const sectionKey = (s: { title: string; section_type: string }) => {
+  const sectionKey = (s: PaperDocument["sections"][number]) => {
     const normTitle = stripLeadingSectionNumeral(s.title);
     if (!normTitle || (normTitle === "普通题组" && s.section_type === "general")) return "";
     return `${s.section_type}::${normTitle}`;
   };
+  const basicSectionKey = (s: PaperDocument["sections"][number]) => {
+    if (hasSharedPassage(s)) return "";
+    const normTitle = stripLeadingSectionNumeral(s.title);
+    if (!normTitle || NUMBERED_PART_SECTION_RE.test(normTitle)) return "";
+    if (s.section_type === "true_false") return "syn::true_false";
+    const synMap = SYNONYM_SECTION_TITLES[s.section_type];
+    const canonical = synMap?.[normTitle];
+    if (canonical) return `syn::${s.section_type}::${canonical}`;
+    return "";
+  };
   const baseByKey = new Map<string, number>();
+  const baseByBasicKey = new Map<string, number>();
   mergedSections.forEach((s, idx) => {
     const key = sectionKey(s);
     if (key && !baseByKey.has(key)) baseByKey.set(key, idx);
+    const bKey = basicSectionKey(s);
+    if (bKey && !baseByBasicKey.has(bKey)) baseByBasicKey.set(bKey, idx);
   });
 
   const mergedSectionIds: string[] = [];
   for (const sec of part.sections) {
     const key = mergeMatchingSections ? sectionKey(sec) : "";
-    const targetIdx = key ? baseByKey.get(key) : undefined;
+    const bKey = mergeMatchingSections ? basicSectionKey(sec) : "";
+    const targetIdx =
+      (key ? baseByKey.get(key) : undefined) ??
+      (bKey ? baseByBasicKey.get(bKey) : undefined);
     if (targetIdx !== undefined) {
       const target = mergedSections[targetIdx];
       // Preserve explicit question score when merging into a section with a different score_each.
@@ -153,7 +194,9 @@ export function appendPaper(
       ids.set(sec.id, target.id);
     } else {
       mergedSections.push(sec);
-      if (key && !baseByKey.has(key)) baseByKey.set(key, mergedSections.length - 1);
+      const newIdx = mergedSections.length - 1;
+      if (key && !baseByKey.has(key)) baseByKey.set(key, newIdx);
+      if (bKey && !baseByBasicKey.has(bKey)) baseByBasicKey.set(bKey, newIdx);
     }
   }
 

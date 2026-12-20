@@ -419,13 +419,47 @@ def right_triangle_from_text(text):
 def _nice_scale(peak, ticks=4):
     raw_step = peak / ticks
     magnitude = 10 ** math.floor(math.log10(raw_step))
-    for factor in (1, 2, 2.5, 5, 10):
+    for factor in (1, 2, 5, 10):
         step = factor * magnitude
         if step >= raw_step - 1e-12:
             y_max = math.ceil(peak / step - 1e-12) * step
             count = max(1, int(round(y_max / step)))
             return y_max, count, step
     return peak, ticks, raw_step
+
+
+def _nice_axis_ticks(low, high, target_ticks=8, *, include_bounds=False):
+    """Generate clean 1/2/5×10^k ticks for coordinate axes and number lines (prefers integers)."""
+    span = high - low
+    if span <= 0:
+        return [], 1.0
+    raw_step = span / max(2, target_ticks)
+    magnitude = 10 ** math.floor(math.log10(raw_step))
+    candidates = [factor * magnitude for factor in (1, 2, 5, 10) if factor * magnitude >= raw_step - 1e-12]
+    step = float(candidates[0]) if candidates else raw_step
+    if span >= 2:
+        for cand in candidates:
+            if abs(cand - round(cand)) < 1e-9 and span / cand >= 3:
+                step = float(round(cand))
+                break
+    start_k = math.ceil(low / step - 1e-9)
+    end_k = math.floor(high / step + 1e-9)
+    ticks = []
+    for k in range(start_k, end_k + 1):
+        val = k * step
+        if abs(val) < 1e-12:
+            val = 0.0
+        elif abs(val - round(val)) < 1e-9:
+            val = float(round(val))
+        else:
+            val = round(val, 10)
+        if include_bounds:
+            if low - 1e-9 <= val <= high + 1e-9:
+                ticks.append(val)
+        else:
+            if low + 1e-9 <= val <= high - 1e-9:
+                ticks.append(val)
+    return ticks, step
 
 
 _QUAD_KIND_ALIASES = {"parallelogram", "rectangle", "square", "rhombus", "trapezoid", "polygon"}
@@ -656,8 +690,8 @@ def render(spec):
             low, high = _range(spec.get("range", [-5, 5]))
             at = lambda x: 118 + (x - low) / (high - low) * 1244
             arrow((86, 480), (1410, 480))
-            for i in range(11):
-                v = low + (high - low) * i / 10
+            nl_ticks, _ = _nice_axis_ticks(low, high, target_ticks=10, include_bounds=True)
+            for v in nl_ticks:
                 x = at(v)
                 line(((x, 467), (x, 493)))
                 label((x, 551), f"{v:g}")
@@ -780,12 +814,13 @@ def render(spec):
                 parsed_curves.append((c_spec, formula, poly_obj, fn))
 
             y_axis, x_axis = min(max(0, xmin), xmax), min(max(0, ymin), ymax)
+            x_ticks, x_step = _nice_axis_ticks(xmin, xmax, target_ticks=8)
+            y_ticks, y_step = _nice_axis_ticks(ymin, ymax, target_ticks=8)
             show_grid = bool(spec.get("grid", all_poly_deg1 and len(parsed_curves) == 1))
             if show_grid:
-                for index in range(1, 10):
-                    tx = xmin + (xmax - xmin) * index / 10
-                    ty = ymin + (ymax - ymin) * index / 10
+                for tx in x_ticks:
                     draw.line((xy(tx, ymin), xy(tx, ymax)), fill=228, width=2)
+                for ty in y_ticks:
                     draw.line((xy(xmin, ty), xy(xmax, ty)), fill=228, width=2)
             arrow(xy(xmin, x_axis), xy(xmax, x_axis))
             arrow(xy(y_axis, ymin), xy(y_axis, ymax), vertical=True)
@@ -813,17 +848,22 @@ def render(spec):
                                 draw.line(((x_cur, p_l[1]), (min(p_r[0], x_cur + 12), p_l[1])), fill=80, width=3)
 
             ticks = []
-            for index in range(1, 10):
-                for axis_low, axis_high, axis, is_x in ((xmin, xmax, x_axis, True), (ymin, ymax, y_axis, False)):
-                    tick = axis_low + (axis_high - axis_low) * index / 10
-                    if abs(tick) < 1e-12:
-                        continue
-                    px, py = xy(tick, axis) if is_x else xy(axis, tick)
-                    line(((px, py - 6), (px, py + 6)) if is_x else ((px - 6, py), (px + 6, py)), 3)
-                    positions = [((px, py + 28), "mm"), ((px, py - 28), "mm")] if is_x else [
-                        ((px - 15, py), "rm"), ((px + 15, py), "lm"), ((px - 15, py + 22), "rm"),
-                        ((px - 15, py - 22), "rm"), ((px + 15, py + 22), "lm"), ((px + 15, py - 22), "lm")]
-                    ticks.append((f"{tick:g}", positions))
+            for tick in x_ticks:
+                if abs(tick) < 1e-12 or tick > xmax - x_step * 0.15:
+                    continue
+                px, py = xy(tick, x_axis)
+                line(((px, py - 6), (px, py + 6)), 3)
+                positions = [((px, py + 28), "mm"), ((px, py - 28), "mm")]
+                ticks.append((f"{tick:g}", positions))
+            for tick in y_ticks:
+                if abs(tick) < 1e-12 or tick > ymax - y_step * 0.15:
+                    continue
+                px, py = xy(y_axis, tick)
+                line(((px - 6, py), (px + 6, py)), 3)
+                positions = [
+                    ((px - 15, py), "rm"), ((px + 15, py), "lm"), ((px - 15, py + 22), "rm"),
+                    ((px - 15, py - 22), "rm"), ((px + 15, py + 22), "lm"), ((px + 15, py - 22), "lm")]
+                ticks.append((f"{tick:g}", positions))
             if xmin < 0 < xmax and ymin < 0 < ymax:
                 px, py = xy(0, 0)
                 ticks.append(("0", [((px - 15, py + 28), "rm"), ((px + 15, py + 28), "lm"),
@@ -1080,6 +1120,27 @@ def render(spec):
                 base_l, base_r = (320, 720), (1180, 720)
                 apex = (1180, max(160.0, 720 - 860 * math.tan(rad)))
                 line((base_l, base_r, apex, base_l), 5)
+                if "angle" in spec and 0 < ang < 85:
+                    actual_ang = math.degrees(math.atan2(base_l[1] - apex[1], apex[0] - base_l[0]))
+                    arc_r = 96.0
+                    draw.arc(
+                        (base_l[0] - arc_r, base_l[1] - arc_r, base_l[0] + arc_r, base_l[1] + arc_r),
+                        start=-actual_ang,
+                        end=0,
+                        fill=0,
+                        width=3,
+                    )
+                    bis_rad = math.radians(actual_ang * 0.5)
+                    lx = base_l[0] + (arc_r + 54) * math.cos(bis_rad)
+                    ly = base_l[1] - (arc_r + 54) * math.sin(bis_rad)
+                    ang_text = f"θ={ang:g}°"
+                    place_free(
+                        [((lx, ly), "mm"), ((lx + 18, ly - 10), "lm"), ((base_l[0] + 150, base_l[1] - 34), "lm")],
+                        ang_text,
+                        face=small_font,
+                        halo=True,
+                        fallback=True,
+                    )
                 ux, uy = math.cos(rad), -math.sin(rad)
                 nx, ny = -math.sin(rad), -math.cos(rad)
                 mid_x, mid_y = (base_l[0] + apex[0]) * 0.5, (base_l[1] + apex[1]) * 0.5
@@ -1138,7 +1199,7 @@ def render(spec):
                     )
                     angle += sweep
             else:
-                left_x, right_x, top_y, bottom_y = 175, 1390, 130, 740
+                left_x, right_x, top_y, bottom_y = 175, 1390, 168, 740
                 peak = max(values)
                 if spec.get("y_max") is not None:
                     y_max = _number(spec["y_max"])
@@ -1149,12 +1210,12 @@ def render(spec):
                 else:
                     y_max, tick_count, tick_step = _nice_scale(peak, ticks=4)
                 if spec.get("title"):
-                    label((750, 40), spec["title"], face=title_font)
+                    label((750, 38), spec["title"], face=title_font)
                 y_label = str(spec.get("y_label") or "").strip()
                 unit = str(spec.get("unit") or "").strip()
                 y_caption = f"{y_label}（{unit}）" if y_label and unit else (y_label or (f"单位：{unit}" if unit else ""))
                 if y_caption:
-                    label((left_x + 16, top_y - 38), y_caption, anchor="lm", face=font)
+                    label((left_x + 26, top_y - 68), y_caption, anchor="lm", face=font)
                 for tick_idx in range(1, tick_count + 1):
                     tv = tick_step * tick_idx
                     ty = bottom_y - (bottom_y - top_y) * (tv / y_max)
