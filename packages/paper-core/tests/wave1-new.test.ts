@@ -10,6 +10,7 @@ import {
   regionSpecContextLine,
   teachingBrief,
 } from "../src/prompt.ts"
+import { formatTokenUsage, humanizeProtocolLine } from "../src/paperDisplay.ts"
 
 test("true_false parser strips binary options and preserves Yes/No choice", () => {
   const raw = [
@@ -98,4 +99,24 @@ test("prompt supports true_false protocol and region spec injection", () => {
   assert.match(full, /true_false/)
   assert.match(full, /不要附带“正确\/错误”二选一选项/)
   assert.match(full, /阅读 2 篇/)
+})
+
+test("formatTokenUsage and humanizeProtocolLine stay concise and teacher-friendly", () => {
+  assert.equal(formatTokenUsage({ usage_known: true, tokens: 1280, prompt_tokens: 320, completion_tokens: 960 }), "本次消耗 1,280 tokens")
+  assert.equal(formatTokenUsage({ usage_known: true, prompt_tokens: 400, completion_tokens: 880 }), "本次消耗 1,280 tokens")
+  assert.equal(formatTokenUsage({ usage_known: true, tokens: 0, prompt_tokens: 0, completion_tokens: 0 }), "本次消耗 0 tokens")
+  assert.equal(formatTokenUsage({ usage_known: false, tokens: 1280 }), "")
+  assert.equal(formatTokenUsage({ usage_known: true, tokens: null }), "")
+  assert.equal(formatTokenUsage(undefined), "")
+
+  assert.equal(humanizeProtocolLine("大题：判断题 | true_false | 2"), "大题：判断题 | 判断题 | 2")
+  assert.equal(humanizeProtocolLine("大题：短文阅读 | reading | 3"), "大题：短文阅读 | 阅读理解 | 3")
+  assert.equal(humanizeProtocolLine("大题：语法填空 | grammar"), "大题：语法填空 | 语法填空")
+  assert.equal(humanizeProtocolLine("大题：判断题 | 判断题 | 2"), "大题：判断题 | 判断题 | 2")
+  assert.equal(humanizeProtocolLine("大题：自定义 | custom_tag | 2"), "大题：自定义 | custom_tag | 2")
+  assert.equal(humanizeProtocolLine("普通文本 true_false"), "普通文本 true_false")
+
+  const parsed = parsePasteTextOffline("标题：小测\n大题：判断题 | 判断题 | 2\n1. 1+1=2。\n答案：正确\n解析：基础。", { subject_id: "math" })
+  assert.equal(parsed.draft.sections[0].section_type, "true_false")
+  assert.equal(parsed.draft.meta.minutes, undefined)
 })

@@ -303,6 +303,7 @@ export function Workspace() {
   function handleDocChange(next: PaperDocument, checks = issues) {
     setHistory(prev => pushHistory(prev, { doc: next, issues: checks }));
     setStatusError(null);
+    setToastMsg(prev => (prev && prev.startsWith("已整理 ") ? null : prev));
   }
 
   function jump(id: string) {
@@ -1175,7 +1176,7 @@ export function Workspace() {
         }:undefined}
         working={setWorking} recent={paperList} offline={runtimeMode==="offline"} open={handleOpenPaper}
         blank={startBlank} back={()=>setScreen("edit")}
-        done={(result,mode)=>{
+        done={(result,mode,usageNote)=>{
           try{sessionStorage.removeItem("paper.raw")}catch{}
           const incoming=result.draft
           const create=()=>{
@@ -1190,7 +1191,7 @@ export function Workspace() {
             }else handleDocChange(updateMeta(incoming,identity(doc.meta)),result.checks.issues)
             setDocumentEpoch(v=>v+1);setScreen("edit");setMobilePane("edit")
           }
-          showToast("已整理 "+result.summary.question_count+" 道题"+(result.summary.missing_answer_count?"，其中 "+result.summary.missing_answer_count+" 题缺答案":""))
+          showToast("已整理 "+result.summary.question_count+" 道题"+(result.summary.missing_answer_count?"，其中 "+result.summary.missing_answer_count+" 题缺答案":"")+(usageNote?" · "+usageNote:""))
         }}/>:<>
       <div className="mobile-tabs">
         <button type="button" className="btn btn-sm" onClick={()=>setMobilePane(mobilePane==="outline"?"edit":"outline")}>{mobilePane==="outline"?"回到试卷":"大纲"}</button>

@@ -1,3 +1,5 @@
+import { getSectionTypeLabel } from "./constants.ts";
+
 export function formatDraftTime(iso: string): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -23,6 +25,36 @@ export function typedConditions(text: string) {
     grade: grades.size === 1 ? [...grades][0] : "",
     duration: times.size === 1 ? [...times][0].replace(/\s/g, "") : "",
   };
+}
+
+export interface UsageInfo {
+  tokens?: number | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  usage_known?: boolean;
+}
+
+export function formatTokenUsage(usage?: UsageInfo | null): string {
+  if (!usage || !usage.usage_known) return "";
+  const total =
+    typeof usage.tokens === "number" && Number.isFinite(usage.tokens)
+      ? usage.tokens
+      : typeof usage.prompt_tokens === "number" &&
+          typeof usage.completion_tokens === "number" &&
+          Number.isFinite(usage.prompt_tokens) &&
+          Number.isFinite(usage.completion_tokens)
+        ? usage.prompt_tokens + usage.completion_tokens
+        : null;
+  if (total === null || total < 0) return "";
+  return `本次消耗 ${Math.round(total).toLocaleString("en-US")} tokens`;
+}
+
+export function humanizeProtocolLine(line: string): string {
+  return line.replace(/^(\s*大题\s*[:：][^|\r\n]*\|\s*)([a-z][a-z_]*)(\s*(?:\||$))/i, (_m, prefix, code, suffix) => {
+    const label = getSectionTypeLabel(code.toLowerCase());
+    if (label === code.toLowerCase()) return _m;
+    return `${prefix}${label.replace(/\s*\([^)]+\)\s*$/, "")}${suffix}`;
+  });
 }
 
 export const audienceNames = { student: "学生卷", teacher: "教师版", teacher_quick: "简答版" };

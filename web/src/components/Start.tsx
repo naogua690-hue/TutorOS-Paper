@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import type { PaperDocument, PaperListItem, PrintProfile, ParseResponse } from "../../../contracts/types"
 import { parseDraft } from "./PasteImport"
 import {usePages} from "./capture"
-import { formatDraftTime, gradeForStage, typedConditions } from "../../../packages/paper-core/src/paperDisplay"
+import { formatDraftTime, formatTokenUsage, gradeForStage, humanizeProtocolLine, typedConditions } from "../../../packages/paper-core/src/paperDisplay"
 import {useConnection} from "./Connection"
 import {RegionSpecDialog,type RegionSpecItem} from "./RegionSpecDialog"
 import {RegionPicker} from "./RegionPicker"
@@ -36,7 +36,7 @@ type Props={
   paper?:PaperDocument; variant:string;current:boolean; offline:boolean; recent:PaperListItem[]; profile:PrintProfile
   initial:"home"|"paste"|"add"; subject:string
   resume?:()=>void; open:(id:string)=>void; blank:(subject:string)=>void; back:()=>void
-  done:(result:ParseResponse,mode:string)=>void; working:(busy:boolean)=>void
+  done:(result:ParseResponse,mode:string,usageNote?:string)=>void; working:(busy:boolean)=>void
 }
 function remembered(key:string, fallback=""){
   try{return sessionStorage.getItem("paper."+key)??fallback}catch{return fallback}
@@ -80,6 +80,7 @@ export function Start(p:Props){
     setReviewing(true)
   }
   const [pending,setPending]=useState<ParseResponse>()
+  const [usageNote,setUsageNote]=useState("")
   const lock=useRef(false)
   const area=useRef<HTMLTextAreaElement>(null)
   const originalQuestion=useRef<HTMLTextAreaElement>(null)
@@ -159,8 +160,8 @@ export function Start(p:Props){
   useEffect(()=>{if(!p.variant)remember(wishKey,text)},[text,wishKey,p.variant])
   useEffect(()=>remember("raw",raw),[raw])
   function working(msg:string){lock.current=!!msg; setBusy(msg);p.working(!!msg)}
-  async function organize(value:string,subj=kind,truncated=false,warning="",minutes?:number){
-    setRaw(value);remember("raw",value);setPaste(true);setError("");setPending(undefined)
+  async function organize(value:string,subj=kind,truncated=false,warning="",minutes?:number,tokenNote=""){
+    setRaw(value);remember("raw",value);setPaste(true);setError("");setPending(undefined);setUsageNote(tokenNote)
     working("正在整理试题…")
     try{
       const opts={subject_id:subj,entry:"paste" as const,...p.profile}
@@ -177,13 +178,13 @@ export function Start(p:Props){
         setPending(result)
         if(warning)setError(warning)
         else if(truncated)setError("回答可能不完整，请对照原文检查。")
-      }else {setRaw("");remember("raw","");p.done(result,"new")}
+      }else {setRaw("");remember("raw","");setUsageNote("");p.done(result,"new",tokenNote)}
     }catch(e){setError(e instanceof Error?e.message:"暂时无法整理，请检查原文。")}
     finally{working("")}
   }
   async function generate(content:string,subjectId=assistant?.subject??kind){
     if(lock.current)return
-    working("正在出题，请稍候…");setError("")
+    working("正在出题，请稍候…");setError("");setUsageNote("")
     try{
       const response=await fetch("/api/ai/generate",{
         signal:AbortSignal.timeout(180_000),method:"POST",
@@ -196,7 +197,8 @@ export function Start(p:Props){
       if(typeof data.text!=="string"||!data.text.trim())throw Error("未收到试题，已保留要求。")
       setQuestion("")
       setGenerated(true)
-      await organize(data.text,subjectId,data.truncated||data.needs_review,data.warning,data.minutes)
+      const tokenNote=formatTokenUsage(data)
+      await organize(data.text,subjectId,data.truncated||data.needs_review,data.warning,data.minutes,tokenNote)
     }catch(e){
       working("")
       setError(e instanceof Error && !(e instanceof TypeError || e instanceof SyntaxError || e instanceof DOMException)
@@ -363,23 +365,28 @@ export function Start(p:Props){
               const t=e.currentTarget
               if(t.value&&t.selectionEnd-t.selectionStart!==t.value.length)return
               e.preventDefault();void organize(value)}}/>
-          <div className="tools"><button onClick={()=>{setGenerated(false);setPaste(false);setPending(undefined);setError("")}}>‹ 返回</button>{select}
-          <button onClick={()=>{setRaw("");setPending(undefined);setError("")}}>清空</button>
+          <div className="tools"><button onClick={()=>{setGenerated(false);setPaste(false);setPending(undefined);setUsageNote("");setError("")}}>‹ 返回</button>{select}
+          <button onClick={()=>{setRaw("");setPending(undefined);setUsageNote("");setError("")}}>清空</button>
           <button className="stamp" disabled={!raw.trim()} onClick={()=>organize(raw)}>整理试题</button></div>
         </div>
-        {pending&&<div className="guide">
-          <strong>{pending.draft.meta.title} · {pending.summary.question_count} 题 {total} 分</strong>
+        {pending&&<div className="guide reviewCard">
+          <div className="reviewHead">
+            <strong>{pending.draft.meta.title} · 共 {pending.summary.question_count} 题 {total} 分</strong>
+            {usageNote&&<small className="tokenNote">{usageNote}</small>}
+          </div>
           {pending.draft.unparsed_blocks.length>0&&<p>以下原文尚未归位，不会打印。请确认卷名和分值，或修改原文后重新整理。</p>}
           {pending.draft.unparsed_blocks.map((b,i)=>{
             const hint=importHint(pending.draft,i)
             return <div className="importLine" key={b.span.start}>
-              <span>{b.raw}</span>
+              <span>{humanizeProtocolLine(b.raw)}</span>
               {hint&&<button onClick={()=>adopt(i)}>{hint.label}</button>}
             </div>
           })}
-          {p.current&&<button className="stamp" onClick={()=>p.done(pending,"append")}>作为新大题追加</button>}
-          <button onClick={()=>p.done(pending,"new")}>新建独立试卷</button>
-          {p.current&&<div className="replacePaper"><button onClick={()=>{if(confirm("替换整卷会移除当前所有题目，确认替换？"))p.done(pending,"replace")}}>替换整卷</button></div>}
+          <div className="reviewActions">
+            {p.current&&<button className="stamp" onClick={()=>p.done(pending,"append",usageNote)}>作为新大题追加</button>}
+            <button onClick={()=>p.done(pending,"new",usageNote)}>新建独立试卷</button>
+          </div>
+          {p.current&&<div className="replacePaper"><button onClick={()=>{if(confirm("替换整卷会移除当前所有题目，确认替换？"))p.done(pending,"replace",usageNote)}}>替换整卷</button></div>}
         </div>}
         <div className="shortcuts"><button onClick={()=>{if(!raw||confirm("用数学示例替换输入框中的原文？"))void organize(SAMPLE_MATH,"math")}}>数学示例</button>
         <button onClick={()=>{if(!raw||confirm("用英语示例替换输入框中的原文？"))void organize(SAMPLE_ENGLISH,"english")}}>英语示例</button>

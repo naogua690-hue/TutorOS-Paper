@@ -394,3 +394,119 @@ def test_general_open_subjective_questions_get_answer_lines():
     word_doc = Document(io.BytesIO(docx_bytes))
     line_paras = [p for p in word_doc.paragraphs if getattr(p.style, "style_id", "") == "TOSLine"]
     assert len(line_paras) >= 3
+
+
+def test_paper_ai_generate_returns_token_breakdown_and_passthrough(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    payload = json.dumps({
+        "title": "小测",
+        "target": {"count": 1, "points": 2},
+        "sections": [
+            {
+                "name": "判断题",
+                "type": "true_false",
+                "points": 2,
+                "questions": [
+                    {"stem": "2 是偶数。", "answer": "正确", "explanation": "定义。"}
+                ],
+            }
+        ],
+    })
+    fake = MagicMock()
+    fake.settings = SimpleNamespace(model="deepseek-chat", max_tokens=4096, provider="DeepSeek", base_url="https://api.deepseek.com")
+    monkeypatch.setattr(paper_ai, "client", lambda: fake)
+
+    # Known usage returns exact integer breakdown and total.
+    fake.chat.return_value = SimpleNamespace(
+        content=payload,
+        served_model="deepseek-chat",
+        usage_known=True,
+        prompt_tokens=320,
+        completion_tokens=960,
+        finish_reason="stop",
+    )
+    res = paper_ai.generate("出一道判断题", subject_id="math")
+    assert res["tokens"] == 1280
+    assert res["prompt_tokens"] == 320
+    assert res["completion_tokens"] == 960
+    assert res["usage_known"] is True
+    assert "大题：判断题 | 判断题 | 2" in res["text"]
+    assert "| true_false |" not in res["text"]
+
+    # Round-trip through backend paste parser preserves section_type == "true_false".
+    parsed = parse_paste_text(res["text"], subject_id="math")["draft"]
+    assert parsed["sections"][0]["section_type"] == "true_false"
+
+    # Unknown or invalid usage returns None / False cleanly (backward-compatible).
+    fake.chat.return_value = SimpleNamespace(
+        content=payload,
+        served_model="deepseek-chat",
+        usage_known=False,
+        prompt_tokens=10,
+        completion_tokens=20,
+        finish_reason="stop",
+    )
+    unknown = paper_ai.generate("出一道判断题", subject_id="math")
+    assert unknown["tokens"] is None
+    assert unknown["prompt_tokens"] is None
+    assert unknown["completion_tokens"] is None
+    assert unknown["usage_known"] is False
+
+    # Missing/bool attributes when usage_known=True still degrade safely to None / False.
+    fake.chat.return_value = SimpleNamespace(
+        content=payload,
+        served_model="deepseek-chat",
+        usage_known=True,
+        prompt_tokens=True,
+        completion_tokens=50,
+        finish_reason="stop",
+    )
+    bad_usage = paper_ai.generate("出一道判断题", subject_id="math")
+    assert bad_usage["tokens"] is None
+    assert bad_usage["prompt_tokens"] is None
+    assert bad_usage["completion_tokens"] is None
+    assert bad_usage["usage_known"] is False
+
+    # Verify /api/ai/generate HTTP route passes token fields through verbatim.
+    fake.chat.return_value = SimpleNamespace(
+        content=payload,
+        served_model="deepseek-chat",
+        usage_known=True,
+        prompt_tokens=400,
+        completion_tokens=880,
+        finish_reason="stop",
+    )
+    c = TestClient(create_app())
+    resp = c.post(
+        "/api/ai/generate",
+        headers={"x-paper-action": "generate", "origin": "http://testserver"},
+        json={"prompt": "出一道判断题", "subject_id": "math"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["tokens"] == 1280
+    assert body["prompt_tokens"] == 400
+    assert body["completion_tokens"] == 880
+    assert body["usage_known"] is True
+
+
+def test_structured_unpack_uses_chinese_section_labels():
+    payload = {
+        "title": "综合检测",
+        "target": {"count": 3, "points": 17},
+        "sections": [
+            {"name": "判断正误", "type": "true_false", "points": 2, "questions": [{"stem": "地球是球体。", "answer": "正确", "explanation": "常识。"}]},
+            {"name": "短文阅读", "type": "reading", "points": 5, "questions": [{"stem": "主旨是什么？", "options": ["A", "B", "C"], "answer": "A", "explanation": "首句。"}]},
+            {"name": "写作表达", "type": "writing", "points": 10, "questions": [{"stem": "写一段话。", "answer": "范文", "explanation": "扣题。", "rubric": ["内容完整", "语言通顺"]}]},
+        ],
+    }
+    res = unpack(json.dumps(payload))
+    assert "大题：判断正误 | 判断题 | 2" in res["text"]
+    assert "大题：短文阅读 | 阅读理解 | 5" in res["text"]
+    assert "大题：写作表达 | 书面表达 | 10" in res["text"]
+    for code in ("| true_false |", "| reading |", "| writing |"):
+        assert code not in res["text"]
+    parsed = parse_paste_text(res["text"], subject_id="english")["draft"]
+    assert [s["section_type"] for s in parsed["sections"]] == ["true_false", "reading", "writing"]

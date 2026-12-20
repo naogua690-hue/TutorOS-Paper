@@ -117,7 +117,7 @@
 .sceneRow {display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .fine {line-height:1.8}
 .document-scroll {padding:0}
-.document-flow {padding:0 12px 60px}
+.document-flow {padding:0 12px calc(112px + env(safe-area-inset-bottom))}
 .mobile-tabs button {font-size:12px;min-width:42px}
 .proof .preview-toolbar {padding:5px;gap:4px}
 .proof .seg-btn {font-size:12px;padding:7px}
@@ -407,6 +407,10 @@
   .desk .importLine button:not(.btn) {white-space:normal;background:#e5efeb;color:#174f40;font-weight:600}
   .replacePaper {margin-top:20px;padding-top:10px;border-top:1px solid var(--border);text-align:right}
   .desk .replacePaper button:not(.btn) {color:#854834}
+  .reviewHead {display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;gap:6px 12px;margin-bottom:14px}
+  .tokenNote {color:#5b6a64;font-size:12px;font-weight:400;white-space:nowrap}
+  .reviewActions {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px 14px;margin-top:14px}
+  .reviewCard .importLine + .reviewActions {margin-top:16px}
   .clarify input {margin:10px 0;padding:10px 8px}
   .clarify input:focus,.guide textarea:focus {outline:2px solid #39877366;border-color:#276451;border-radius:5px}
   .clarify label {display:block;text-align:left}
@@ -447,4 +451,5 @@
   .editTools {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center}
   .editTools button {padding:7px 2px}
   .editTotal {font-size:13px}
+  .deleteNotice {bottom:max(12px,env(safe-area-inset-bottom));max-width:calc(100vw - 24px);padding:4px 8px 4px 16px}
 }

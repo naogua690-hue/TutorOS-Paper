@@ -381,9 +381,9 @@ export function Editor({
               className="input"
               type="number"
               min={1}
-              style={{ width: 84 }}
+              style={{ width: 96 }}
               value={doc.meta.minutes ?? ""}
-              placeholder="90"
+              placeholder="未设时长"
               onChange={(e) => {
                 const v = parseInt(e.target.value, 10);
                 onChange(edit.updateMeta(doc, { minutes: v >= 1 ? v : undefined }));

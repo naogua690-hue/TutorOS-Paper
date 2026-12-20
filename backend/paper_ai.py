@@ -80,8 +80,25 @@ def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw
         if not reply.content.strip():
             raise HTTPException(502, "AI 没有返回试题，请保留要求并检查模型配置。")
         result = unpack(reply.content, effective_limits or None, raw_requirement=source_req) if task=="generate" else parse_reply(reply.content, task=="author")
+        raw_prompt_tokens = getattr(reply, "prompt_tokens", None)
+        raw_completion_tokens = getattr(reply, "completion_tokens", None)
+        usage_valid = (
+            bool(getattr(reply, "usage_known", False))
+            and isinstance(raw_prompt_tokens, int)
+            and not isinstance(raw_prompt_tokens, bool)
+            and isinstance(raw_completion_tokens, int)
+            and not isinstance(raw_completion_tokens, bool)
+            and raw_prompt_tokens >= 0
+            and raw_completion_tokens >= 0
+        )
+        prompt_tokens = raw_prompt_tokens if usage_valid else None
+        completion_tokens = raw_completion_tokens if usage_valid else None
+        total_tokens = (prompt_tokens + completion_tokens) if usage_valid else None
         return {**result, "model": reply.served_model or ai.settings.model,
-                "tokens": reply.prompt_tokens + reply.completion_tokens if reply.usage_known else None,
+                "tokens": total_tokens,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "usage_known": usage_valid,
                 "truncated": reply.finish_reason == "length"}
     except HTTPException:
         raise
