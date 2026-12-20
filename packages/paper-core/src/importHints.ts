@@ -1,7 +1,7 @@
 import { generateEntityId } from "./document.ts";
 import { computeNumbering, resolveQuestionScore } from "./numbering.ts";
 import type { PaperDocument, CheckIssue } from "./types.ts";
-import { SUBJECT_OPTIONS, gradeFromTitle, stripLeadingSectionNumeral } from "./constants.ts";
+import { SUBJECT_OPTIONS, gradeFromTitle, isBinaryTfOptions, stripLeadingSectionNumeral } from "./constants.ts";
 import { defaultQtype, normalizeSectionType } from "./parser.ts";
 
 const headingPattern = /^([^（）()，,。:：]{1,24}?)\s*[（(]?\s*每(?:小)?题\s*(\d+(?:\.\d+)?)\s*分\s*[）)]?$/;
@@ -105,6 +105,34 @@ const SYNONYM_SECTION_TITLES: Record<string, Record<string, string>> = {
   },
 };
 
+const LEADING_QUESTION_NO_RE = /^\s*(?:第\s*\d+\s*题[：:、.．\s]*|\d+\s*[.．、)）]\s*)/;
+const TRAILING_EMPTY_PARENS_RE = /(?:[\s\u3000]*[（(][\s\u3000]*[）)])+[\s\u3000]*$/;
+const STEM_DEDUP_STRIP_RE = /[\s\u3000$＄，,。．.；;：:、！？!?'"“”‘’（）()［］\[\]【】《》〈〉「」『』{}…·_＿]+/g;
+
+export function normalizeStemForDedup(stem: string): string {
+  return String(stem || "")
+    .replace(LEADING_QUESTION_NO_RE, "")
+    .replace(TRAILING_EMPTY_PARENS_RE, "")
+    .replace(STEM_DEDUP_STRIP_RE, "")
+    .toLowerCase();
+}
+
+function questionDedupKey(
+  q: PaperDocument["sections"][number]["groups"][number]["questions"][number]
+): string {
+  const normStem = normalizeStemForDedup(q.stem || "");
+  if (!normStem || normStem.length < 4 || /^\d+$/.test(normStem)) return "";
+  if (q.options && q.options.length > 0 && !isBinaryTfOptions(q.options)) {
+    const normOpts = q.options
+      .map((o) => normalizeStemForDedup(o.text || ""))
+      .filter(Boolean)
+      .sort()
+      .join("|");
+    return normOpts ? `${normStem}||${normOpts}` : normStem;
+  }
+  return normStem;
+}
+
 function hasSharedPassage(sec: PaperDocument["sections"][number]): boolean {
   return sec.groups.some(
     (g) =>
@@ -172,8 +200,51 @@ export function appendPaper(
     if (bKey && !baseByBasicKey.has(bKey)) baseByBasicKey.set(bKey, idx);
   });
 
-  const mergedSectionIds: string[] = [];
+  const seenDedupKeys = new Set<string>();
+  for (const s of mergedSections) {
+    for (const g of s.groups) {
+      for (const q of g.questions) {
+        const dKey = questionDedupKey(q);
+        if (dKey) seenDedupKeys.add(dKey);
+      }
+    }
+  }
+
+  let dedupedCount = 0;
+  const droppedIds = new Set<string>();
+  const keptIncomingSections: PaperDocument["sections"] = [];
   for (const sec of part.sections) {
+    const keptGroups: typeof sec.groups = [];
+    for (const g of sec.groups) {
+      const keptQuestions: typeof g.questions = [];
+      for (const q of g.questions) {
+        const dKey = questionDedupKey(q);
+        if (dKey && seenDedupKeys.has(dKey)) {
+          dedupedCount += 1;
+          droppedIds.add(q.id);
+          for (const sub of q.subparts) droppedIds.add(sub.id);
+          continue;
+        }
+        if (dKey) seenDedupKeys.add(dKey);
+        keptQuestions.push(q);
+      }
+      if (keptQuestions.length > 0) {
+        g.questions = keptQuestions;
+        keptGroups.push(g);
+      } else {
+        droppedIds.add(g.id);
+      }
+    }
+    if (keptGroups.length > 0) {
+      sec.groups = keptGroups;
+      keptIncomingSections.push(sec);
+    } else {
+      droppedIds.add(sec.id);
+    }
+  }
+
+  const mergedSectionIds: string[] = [];
+  for (const sec of keptIncomingSections) {
     const key = mergeMatchingSections ? sectionKey(sec) : "";
     const bKey = mergeMatchingSections ? basicSectionKey(sec) : "";
     const targetIdx =
@@ -209,25 +280,31 @@ export function appendPaper(
 
   const finalNumbering = computeNumbering(mergedDoc);
   const remapIssueList = (list: CheckIssue[], mapIds: boolean) =>
-    list.map((issue) => {
-      const entityId = mapIds ? (ids.get(issue.entity_id) ?? issue.entity_id) : issue.entity_id;
-      const groupId = issue.group_id
-        ? mapIds
-          ? (ids.get(issue.group_id) ?? issue.group_id)
-          : issue.group_id
-        : undefined;
-      const mappedNo = finalNumbering.questionNoById[entityId];
-      const n = mappedNo ?? issue.question_no;
-      return {
-        ...issue,
-        entity_id: entityId,
-        group_id: groupId,
-        question_no: n,
-        message: n != null && mappedNo != null
-          ? issue.message.replace(/^第\s*\d+\s*题/, "第 " + n + " 题")
-          : issue.message,
-      };
-    });
+    list
+      .filter((issue) => {
+        if (!mapIds) return true;
+        const mappedEntity = ids.get(issue.entity_id) ?? issue.entity_id;
+        return !droppedIds.has(mappedEntity);
+      })
+      .map((issue) => {
+        const entityId = mapIds ? (ids.get(issue.entity_id) ?? issue.entity_id) : issue.entity_id;
+        const groupId = issue.group_id
+          ? mapIds
+            ? (ids.get(issue.group_id) ?? issue.group_id)
+            : issue.group_id
+          : undefined;
+        const mappedNo = finalNumbering.questionNoById[entityId];
+        const n = mappedNo ?? issue.question_no;
+        return {
+          ...issue,
+          entity_id: entityId,
+          group_id: groupId,
+          question_no: n,
+          message: n != null && mappedNo != null
+            ? issue.message.replace(/^第\s*\d+\s*题/, "第 " + n + " 题")
+            : issue.message,
+        };
+      });
 
   const appendedIssues = remapIssueList(checks, true);
   const remappedExisting = remapIssueList(existingChecks, false);
@@ -235,6 +312,7 @@ export function appendPaper(
     issues: appendedIssues,
     existingIssues: remappedExisting,
     mergedCount: mergedSectionIds.length,
+    dedupedCount,
     doc: mergedDoc,
   };
 }

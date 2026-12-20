@@ -311,3 +311,115 @@ def test_p1_05_compound_requested_count_and_subquestion_subtotals():
     doc_bad["sections"][0]["groups"][0]["questions"][0]["explanation"] = "（1）共 6 分；（2）共 6 分。"
     report_bad = check_paper(doc_bad)
     assert any(w["code"] == "rubric_score_mismatch" for w in report_bad["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# R2-P1-02: duplicate_stem non-blocking warning in draft_check
+# ---------------------------------------------------------------------------
+
+def test_r2_p1_02_duplicate_stem_warning():
+    raw = (
+        "标题：温州社会补题检查\n"
+        "大题：一、判断题 | 判断题 | 2\n"
+        "1. 1689年英国通过《权利法案》。\n答案：正确\n解析：史实。\n"
+        "2. 瓦特改良了蒸汽机。\n答案：正确\n解析：史实。\n"
+        "3. 1689年，英国通过《权利法案》（ ）\n答案：正确\n解析：重复题干。\n"
+    )
+    doc = parse_paste_text(raw, subject_id="zj_social")["draft"]
+    report = check_paper(doc)
+    assert report["errors"] == []
+    dups = [w for w in report["warnings"] if w["code"] == "duplicate_stem"]
+    assert len(dups) == 1
+    assert dups[0]["level"] == "warning"
+    assert dups[0]["question_no"] == 3
+    assert "第 1 题" in dups[0]["message"]
+
+    # Inline blank-only stems like (1) must not trigger duplicate_stem
+    doc_blanks = {
+        "meta": {"title": "语法填空", "subject_id": "english"},
+        "sections": [
+            {
+                "id": "sec_1",
+                "title": "语法填空",
+                "section_type": "grammar",
+                "score_each": 1,
+                "groups": [
+                    {
+                        "id": "grp_1",
+                        "passage_body": "She (1)____ home.",
+                        "questions": [
+                            {"id": "q1", "qtype": "fill", "stem": "(1)", "options": [], "answers": ["goes"], "explanation": "", "rubric": [], "subparts": [], "media": []},
+                        ],
+                    },
+                    {
+                        "id": "grp_2",
+                        "passage_body": "He (1)____ home.",
+                        "questions": [
+                            {"id": "q2", "qtype": "fill", "stem": "（1）", "options": [], "answers": ["runs"], "explanation": "", "rubric": [], "subparts": [], "media": []},
+                        ],
+                    },
+                ],
+            }
+        ],
+    }
+    report_blanks = check_paper(doc_blanks)
+    assert not any(w["code"] == "duplicate_stem" for w in report_blanks["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# P2-01: parenthetical score with comma lead-in clause in draft_check
+# ---------------------------------------------------------------------------
+
+def test_p2_01_paren_score_with_comma_lead_in():
+    doc = {
+        "meta": {"title": "高中物理计算", "subject_id": "physics"},
+        "sections": [
+            {
+                "id": "sec_1",
+                "title": "计算题",
+                "section_type": "calculation",
+                "score_each": 6,
+                "groups": [
+                    {
+                        "id": "grp_1",
+                        "questions": [
+                            {
+                                "id": "q3",
+                                "qtype": "calculation",
+                                "stem": "求滑块在斜面上的加速度。",
+                                "options": [],
+                                "answers": ["a = 2 m/s^2"],
+                                "explanation": "先画图（受力分析正确，2分），再列牛顿第二定律（列出公式，得2分），代入数据解得结果（结果正确，2分）。",
+                                "rubric": [
+                                    "受力图规范（受力分析正确，2分）",
+                                    "方程正确（列出公式，得2分）",
+                                    "计算准确（结果正确，2分）",
+                                ],
+                                "subparts": [],
+                                "media": [],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    report = check_paper(doc)
+    assert not any(w["code"] == "rubric_score_mismatch" for w in report["warnings"])
+
+    # Real mismatch (2 + 2 = 4 != 6) still warns
+    doc_bad = json.loads(json.dumps(doc, ensure_ascii=False))
+    q_bad = doc_bad["sections"][0]["groups"][0]["questions"][0]
+    q_bad["explanation"] = "（受力分析正确，2分），（列出公式，得2分）。"
+    q_bad["rubric"] = []
+    report_bad = check_paper(doc_bad)
+    assert any(w["code"] == "rubric_score_mismatch" for w in report_bad["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# P3-01: Chinese essay grid top margin
+# ---------------------------------------------------------------------------
+
+def test_p3_01_essay_grid_top_margin():
+    typ = Path("tutoros_typst/templates/components/answer_area.typ").read_text(encoding="utf-8")
+    assert "v(5pt)\n    align(center, table(" in typ or "v(5pt)\r\n    align(center, table(" in typ

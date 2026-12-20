@@ -28,6 +28,7 @@
         ))
       }
     }
+    v(5pt)
     align(center, table(columns: (cell,) * columns, rows: row-heights, inset: 0pt, stroke: rule, ..cells))
   } else {
     layout(size => {

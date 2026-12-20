@@ -120,7 +120,7 @@ _DEDUCT_SCORE_RE = re.compile(
     rf"(?:扣|减|少得|失)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
 )
 _PAREN_SCORE_RE = re.compile(
-    rf"[（(\[【]\s*(?:(?:可?得|给|计|占|共(?:计)?|满分(?:为)?|合计|总计)\s*)?(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
+    rf"[（(\[【]\s*(?:[^）)\]】；;]*[，,]\s*)?(?:(?:可?得|给|计|占|共(?:计)?|满分(?:为)?|合计|总计)\s*)?(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
 )
 _AWARD_CLAUSE_RE = re.compile(
     rf"(?:答(?:出|对|到)|写出|列出|列式|写对|算对|正确|完整|给|计|赋|记|(?<![获赢未不少])得)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
@@ -128,8 +128,17 @@ _AWARD_CLAUSE_RE = re.compile(
 _ALT_CAP_HINT_RE = re.compile(r"任意|任选|任答|最多|至多|最高|封顶|上限|其中[一二两三四五六七八九十\d]+(?:要点|[点条句处个项方面])")
 _STEM_SCORING_PROBLEM_RE = re.compile(r"(?:答对|答错|投中|投篮|比赛|得分|胜一?场|负一?场|平一?场).{0,10}\d+(?:\.\d+)?\s*分")
 _RUBRIC_ITEM_SCORE_RE = re.compile(
-    rf"(?:[（(\[【:：]\s*(?:可?得|给|计|占)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]?$|(?:^|[,，；;\s])(?:可?得|给|计|共)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}|(?<![获赢未不少])得\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[。；;]?$)"
+    rf"(?:[（(\[【:：]\s*(?:[^）)\]】；;]*[，,]\s*)?(?:可?得|给|计|占)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]?$|(?:^|[,，；;\s])(?:可?得|给|计|共)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}|(?<![获赢未不少])得\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[。；;]?$)"
 )
+_LEADING_QNO_RE = re.compile(r"^\s*(?:第\s*\d+\s*题[：:、.．\s]*|\d+\s*[.．、)）]\s*)")
+_TRAILING_EMPTY_PARENS_RE = re.compile(r"(?:[\s\u3000]*[（(][\s\u3000]*[）)])+[\s\u3000]*$")
+_STEM_DUP_STRIP_RE = re.compile(r"[\s\u3000$＄，,。．.；;：:、！？!?'\"“”‘’（）()［］\[\]【】《》〈〉「」『』{}…·_＿]+")
+
+
+def _normalize_stem_for_dup(stem: str) -> str:
+    t = _LEADING_QNO_RE.sub("", str(stem or ""))
+    t = _TRAILING_EMPTY_PARENS_RE.sub("", t)
+    return _STEM_DUP_STRIP_RE.sub("", t).lower()
 
 
 def check_math_syntax(text: str) -> list[str]:
@@ -654,6 +663,26 @@ def check_paper(
                     first_no,
                 )
         run_start = run_end
+
+    # Non-blocking warning: duplicate normalized question stems across the paper
+    seen_stems: dict[str, int] = {}
+    for qm in all_questions_meta:
+        norm_stem = _normalize_stem_for_dup(qm["stem"])
+        if not norm_stem or len(norm_stem) < 4 or norm_stem.isdigit():
+            continue
+        if norm_stem in seen_stems:
+            first_no = seen_stems[norm_stem]
+            add_issue(
+                "warning",
+                "duplicate_stem",
+                qm["id"],
+                "stem",
+                f"第 {qm['q_no']} 题与第 {first_no} 题题干归一化后完全重复，请核对。",
+                qm["q_no"],
+                qm["grp_id"],
+            )
+        else:
+            seen_stems[norm_stem] = qm["q_no"]
 
     # Non-blocking warning: cross-question answer leak detection (06/08/09 patterns)
     seen_leaks: set[tuple[str, str]] = set()
