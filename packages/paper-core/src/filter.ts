@@ -21,6 +21,44 @@ import type {
   PaperDocument,
 } from "./types.ts";
 
+const STUDENT_ONLY_IMG_PREFIX = "【学生题图】";
+const TEACHER_ONLY_IMG_PREFIX = "【教师解析图】";
+
+function filterMediaForAudience(
+  media: PaperDocument["sections"][number]["groups"][number]["media"],
+  audience: Audience
+) {
+  const hasTeacherVariant = media.some(
+    (m) => m.type === "image" && (m.alt || "").startsWith(TEACHER_ONLY_IMG_PREFIX)
+  );
+  const out: Array<
+    | { type: "table"; rows: string[][] }
+    | { type: "image"; asset_id: string; alt: string }
+  > = [];
+  for (const m of media) {
+    if (m.type === "table") {
+      out.push({ type: "table", rows: m.rows.map((r) => [...r]) });
+      continue;
+    }
+    const alt = m.alt || "题图";
+    const isT = alt.startsWith(TEACHER_ONLY_IMG_PREFIX);
+    const isS = alt.startsWith(STUDENT_ONLY_IMG_PREFIX);
+    if (audience === "student") {
+      if (isT) continue;
+      const clean = isS ? alt.slice(STUDENT_ONLY_IMG_PREFIX.length).trim() || "题图" : alt;
+      out.push({ type: "image", asset_id: m.asset_id, alt: clean });
+    } else {
+      if (isS && hasTeacherVariant) continue;
+      const clean = alt
+        .replace(TEACHER_ONLY_IMG_PREFIX, "")
+        .replace(STUDENT_ONLY_IMG_PREFIX, "")
+        .trim() || "题图";
+      out.push({ type: "image", asset_id: m.asset_id, alt: clean });
+    }
+  }
+  return out;
+}
+
 export function projectDocumentForAudience(
   doc: PaperDocument,
   audience: Audience
@@ -40,20 +78,12 @@ export function projectDocumentForAudience(
           qtype: isTf ? "true_false" : q.qtype,
           stem: audience === "student" && isTf ? normalizeTrueFalseStem(q.stem) : q.stem,
           options: stripOpts ? [] : q.options.map((opt) => ({ key: opt.key, text: opt.text })),
-          media: q.media.map((m) =>
-            m.type === "table"
-              ? { type: "table", rows: m.rows.map((r) => [...r]) }
-              : { type: "image", asset_id: m.asset_id, alt: m.alt }
-          ),
+          media: filterMediaForAudience(q.media, audience),
           subparts: q.subparts.map((part) => {
             const pBase: FilteredQuestion["subparts"][number] = {
               id: part.id,
               stem: part.stem,
-              media: part.media.map((m) =>
-                m.type === "table"
-                  ? { type: "table", rows: m.rows.map((r) => [...r]) }
-                  : { type: "image", asset_id: m.asset_id, alt: m.alt }
-              ),
+              media: filterMediaForAudience(part.media, audience),
             };
             if (part.points_value !== undefined) {
               pBase.points_value = part.points_value;
@@ -94,11 +124,7 @@ export function projectDocumentForAudience(
       const projectedGroup: FilteredGroup = {
         id: grp.id,
         passage_body: resolvedPassage,
-        media: grp.media.map((m) =>
-          m.type === "table"
-            ? { type: "table", rows: m.rows.map((r) => [...r]) }
-            : { type: "image", asset_id: m.asset_id, alt: m.alt }
-        ),
+        media: filterMediaForAudience(grp.media, audience),
         questions,
       };
       if (grp.word_bank && grp.word_bank.length > 0) {

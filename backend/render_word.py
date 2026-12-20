@@ -98,11 +98,15 @@ def _native(text: str, style: dict) -> str:
         raw = m[0]
         if raw.startswith("$"):
             return math(raw.strip("$"))
+        if re.fullmatch(r"[A-Za-z]_(?:\{[A-Za-z0-9']{1,3}\}|\d{1,2}|[A-Z][0-9]?)", raw):
+            base, sub = raw.split("_", 1)
+            sub_body = sub if sub.startswith("{") else "{" + sub + "}"
+            return "$" + base + "_" + sub_body + "$"
         return normalize_option(raw, chemistry=style.get("chemistry", False))
 
     return re.sub(
-        r"(?<!\\)\${1,2}[^$\n]+\${1,2}|(?<![a-zA-Z0-9\\])(?:[A-Za-z0-9]+\^-?\d+|"
-        r"(?:√|sqrt)\d+|(?:[A-Z][a-z]?[₀-₉\d]*){1,5}[₀-₉\d]+|[a-zA-Z0-9]+/[0-9]+)(?![a-zA-Z0-9])",
+        r"(?<!\\)\${1,2}[^$\n]+\${1,2}|(?<![a-zA-Z0-9_\\])(?:[A-Za-z]_(?:\{[A-Za-z0-9']{1,3}\}|\d{1,2}|[A-Z][0-9]?)|"
+        r"[A-Za-z0-9]+\^-?\d+|(?:√|sqrt)\d+|(?:[A-Z][a-z]?[₀-₉\d]*){1,5}[₀-₉\d]+|[a-zA-Z0-9]+/[0-9]+)(?![a-zA-Z0-9_])",
         convert,
         text,
     )
@@ -149,8 +153,8 @@ def _styles(doc, profile: dict) -> None:
         if role in {"Material", "Criterion", "Option", "Part", "Analysis"}:
             fmt.left_indent = Mm(6)
         if role in {"Analysis", "Criterion"}:
-            fmt.space_after = Pt(2)
-            fmt.line_spacing = Pt(18)
+            fmt.space_after = Pt(profile.get("analysis_after_pt", 2))
+            fmt.line_spacing = Pt(profile.get("analysis_line_pt", 18))
             fmt.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
         if role == "Option":
             fmt.space_after = Pt(0)
@@ -280,7 +284,8 @@ def _essay_grid(doc, rows: int, cell_mm: float, *, start_cells: int = 0) -> None
         for cell in row.cells:
             cell.width = Mm(cell_mm)
         total_cells = start_cells + r_idx * ESSAY_COLUMNS
-        if total_cells % 200 == 0:
+        show_mark = total_cells % 200 == 0 or (start_cells == 0 and rows <= 16 and total_cells == 100)
+        if show_mark:
             m_row = grid.add_row()
             m_row.height = Mm(3.6)
             m_row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
@@ -358,6 +363,25 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
             return f"___{n}___" if kind == "cloze" else f"({n}) __________"
 
         body = blank_pat.sub(replace, body)
+    blocks = list(_stem_blocks(body))
+    has_table_block = any(not isinstance(b, str) for b in blocks)
+    if has_table_block and kind not in ("cloze", "grammar", "word_bank"):
+        for b_idx, blk in enumerate(blocks):
+            if not isinstance(blk, str):
+                columns, data = blk
+                table(doc, columns, data, [min(4.2, 17 / max(1, len(columns)))] * len(columns), centered=True)
+                continue
+            for line in [s.strip() for s in blk.splitlines() if s.strip()]:
+                p = doc.add_paragraph(style="TOSPassage")
+                if kind == "reading":
+                    p.paragraph_format.first_line_indent = Pt(2 * profile["body_pt"])
+                rich_text(p, _native(line, profile))
+                wrap = OxmlElement("w:wordWrap")
+                wrap.set(qn("w:val"), "1")
+                p._p.get_or_add_pPr().append(wrap)
+                if keep_with_questions and b_idx == len(blocks) - 1:
+                    p.paragraph_format.keep_with_next = True
+        return
     lines = [s.strip() for s in body.splitlines() if s.strip()]
     count = 0
     for pos, line in enumerate(lines):
@@ -512,14 +536,10 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         if short:
             _space(doc, allocations[i - 1], working=area == "working", follow=(compact or keep_whole_parts) and i < len(parts))
     if area == "essay_grid":
+        if chain:
+            chain[-1].paragraph_format.space_after = Pt(max(8, profile.get("gap_pt", 4)))
         height = essay_cell_mm(stem, direction, profile, lines)
-        if lines > 45 or (height == 5 and lines > 40):
-            first = max(10, (lines // 20) * 10) if lines >= 40 else lines // 2
-            _essay_grid(doc, first, essay_cell_mm(stem, direction, profile, first), start_cells=0)
-            doc.add_paragraph(style="TOSSpace").paragraph_format.page_break_before = True
-            _essay_grid(doc, lines - first, ESSAY_CELL_MM, start_cells=first * ESSAY_COLUMNS)
-        else:
-            _essay_grid(doc, lines, height, start_cells=0)
+        _essay_grid(doc, lines, height, start_cells=0)
     elif area in ("working", "lines") and (not parts or not short):
         _space(doc, lines, working=area == "working")
 
@@ -528,10 +548,39 @@ def _teacher_text(value: str) -> str:
     return re.sub(r'(?i)\A\s*["\']?(?:answers?|explanation)["\']?\s*[:：]\s*', "", str(value or "")).strip()
 
 
-def _teacher(doc, no, q, score, profile, quick):
+def _is_english_writing(text: str) -> bool:
+    if not text:
+        return False
+    latin = len(re.findall(r"[A-Za-z]", text))
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", text))
+    return latin >= 30 and latin > cjk * 2
+
+
+def _split_teacher_essay_lines(text: str) -> list[str]:
+    """Convert Chinese semicolons erroneously used as paragraph breaks in English model essays."""
+    if _is_english_writing(text):
+        normalized = re.sub(r"\s*；\s*", "\n", text)
+    else:
+        normalized = text
+    return [line.strip() for line in normalized.splitlines() if line.strip()]
+
+
+def _split_math_steps(text: str) -> list[str]:
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    if len(lines) > 1:
+        return lines
+    if re.search(r"（[1-9]\d*）|\([1-9]\d*\)|①|②|解[:：]", text):
+        parts = [p.strip() for p in re.split(r"(?=(?:（[1-9]\d*）|[①②③④⑤]))", text) if p.strip()]
+        if len(parts) > 1:
+            return parts
+    return lines
+
+
+def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | None = None):
     answers = [_teacher_text(a) for a in q.get("answers") or []]
     payload = q.get("payload") or {}
     parts = payload.get("subparts") or []
+    is_writing = q.get("qtype") == "writing"
     multi = len(answers) > 1 and (len(parts) == len(answers) or q["qtype"] == "solution")
     p = doc.add_paragraph(style="TOSAnswer")
     p.add_run(f"{no}.（{score:g} 分）").bold = True
@@ -545,24 +594,59 @@ def _teacher(doc, no, q, score, profile, quick):
                 sub.add_run(f"（{j}）").bold = True
             rich_text(sub, _native(answer, profile))
             sub.paragraph_format.keep_together = True
+    elif is_writing and len(answers) == 1 and (_is_english_writing(answers[0]) or "\n" in answers[0]):
+        essay_lines = _split_teacher_essay_lines(answers[0])
+        if len(essay_lines) > 1:
+            p.add_run("参考范文").bold = True
+            p.paragraph_format.keep_with_next = True
+            for eline in essay_lines:
+                ep = doc.add_paragraph(style="TOSCriterion")
+                rich_text(ep, _native(eline, profile))
+        else:
+            rich_text(p, _native(essay_lines[0] if essay_lines else "", profile), bold=False)
     else:
         content = "；".join(answers)
         if q.get("options") and len(answers) == 1 and answers[0] in tuple("ABCDEFGH"):
             idx = ord(answers[0]) - 65
             if 0 <= idx < len(q["options"]):
                 content += "　" + q["options"][idx]
-        rich_text(p, _native(content, profile), bold=(q.get("qtype") != "writing"))
+        if is_writing and _is_english_writing(content):
+            essay_lines = _split_teacher_essay_lines(content)
+            if len(essay_lines) > 1:
+                p.add_run("参考范文").bold = True
+                p.paragraph_format.keep_with_next = True
+                for eline in essay_lines:
+                    ep = doc.add_paragraph(style="TOSCriterion")
+                    rich_text(ep, _native(eline, profile))
+            else:
+                rich_text(p, _native(content, profile), bold=False)
+        else:
+            rich_text(p, _native(content, profile), bold=(not is_writing))
+    if not quick and image_resolver is not None:
+        for block in payload.get("content", []):
+            if block.get("type") == "image":
+                fig_p = doc.add_paragraph(style="TOSStem")
+                _picture(fig_p, image_resolver, block, compact=True)
     explanation = re.sub(r"(?:【|\[)?题库\s*#\s*\d+(?:】|\])?", "", q.get("explanation") or "").strip()
     explanation = _teacher_text(explanation)
     answer_text = "；".join(answers)
-    if explanation and answer_text and (q.get("qtype") == "writing" or len(answer_text) >= 80):
+    if explanation and answer_text and (is_writing or len(answer_text) >= 80):
         if "【参考范文】" in explanation and answer_text[:60] in explanation:
             explanation = re.sub(r"\n*【参考范文】[\s\S]*$", "", explanation).strip()
     if not quick and explanation and explanation not in answers:
         if not multi and len("".join(answers)) < 280:
             p.paragraph_format.keep_with_next = True
-        a = doc.add_paragraph(style="TOSAnalysis")
-        rich_text(a, _native(explanation, profile))
+        if is_writing and _is_english_writing(explanation):
+            for line in _split_teacher_essay_lines(explanation):
+                a = doc.add_paragraph(style="TOSAnalysis")
+                rich_text(a, _native(line, profile))
+        elif q.get("qtype") in ("solution", "calculation") and score >= 4:
+            for line in _split_math_steps(explanation):
+                a = doc.add_paragraph(style="TOSAnalysis")
+                rich_text(a, _native(line, profile))
+        else:
+            a = doc.add_paragraph(style="TOSAnalysis")
+            rich_text(a, _native(explanation, profile))
     if quick or q.get("options"):
         return
     methods = payload.get("rubric", {}).get("methods", [])
@@ -644,6 +728,15 @@ def render_word_bytes(
     if student and not compact and 1 <= total_q <= 8 and not has_long:
         profile["line_pt"] = max(profile["line_pt"], 24)
         profile["stem_space_pt"] = 10
+    elif not student:
+        # Tighter teacher edition typography avoids sparse 4-line orphan trailing rubric pages.
+        profile["body_pt"] = min(profile["body_pt"], 10.5)
+        profile["line_pt"] = min(profile["line_pt"], 16.0)
+        profile["gap_pt"] = min(profile["gap_pt"], 2.0)
+        profile["margin_y_mm"] = min(profile["margin_y_mm"], 15)
+        profile["direction_pt"] = min(profile["direction_pt"], 9.5)
+        profile["analysis_line_pt"] = 14.5
+        profile["analysis_after_pt"] = 1.0
     doc = setup_document([], "", None, exam_layout=True, unified=True)
     doc.sections[0].left_margin = doc.sections[0].right_margin = Mm(profile["margin_x_mm"])
     doc.sections[0].top_margin = doc.sections[0].bottom_margin = Mm(profile["margin_y_mm"])
@@ -729,7 +822,7 @@ def render_word_bytes(
             questions = group["questions"]
             passage = group.get("passage_body")
             group_choice_cols = _group_choice_columns(questions) if (kind == "reading" or passage) else section_choice_cols
-            shared = passage_payload(questions[0]) if student else {}
+            shared = passage_payload(questions[0])
             keep_reading_group = bool(
                 student
                 and kind == "reading"
@@ -750,10 +843,10 @@ def render_word_bytes(
                     show_label=len(bundles) > 1,
                     keep_with_questions=keep_reading_group,
                 )
-            if student and shared:
+            if shared and (student or image_resolver is not None):
                 for block in shared.get("content", []):
                     if block.get("type") == "image":
-                        _picture(doc.add_paragraph(style="TOSStem"), image_resolver, block, compact=bool(compact))
+                        _picture(doc.add_paragraph(style="TOSStem"), image_resolver, block, compact=bool(compact) or not student)
             if (
                 student
                 and kind == "cloze"
@@ -773,7 +866,7 @@ def render_word_bytes(
                 _scale_math(q, score)
                 if not student:
                     before = len(doc.paragraphs)
-                    _teacher(doc, no, q, score, profile, audience == "teacher_quick")
+                    _teacher(doc, no, q, score, profile, audience == "teacher_quick", image_resolver=image_resolver)
                     solution = doc.paragraphs[before:]
                     if len(solution) <= 9 and sum(len(p.text) for p in solution) <= 450:
                         for p in solution[:-1]:

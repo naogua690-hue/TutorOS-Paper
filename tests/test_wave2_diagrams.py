@@ -119,8 +119,8 @@ def test_prompt_guidance_and_reasoning_preserved():
                 "title": "斜面木块受力",
                 "forces": [
                     {"label": "G", "angle": -90, "length": 180},
-                    {"label": "N", "angle": 60, "length": 156},
-                    {"label": "f", "angle": 150, "length": 90},
+                    {"label": "N", "angle": 120, "length": 156},
+                    {"label": "f", "angle": 30, "length": 90},
                 ],
             },
         ),
@@ -380,7 +380,7 @@ def test_end_to_end_word_and_pdf_with_real_diagrams(tmp_path: Path):
     store = PaperStore(tmp_path / "store")
     specs = [
         ("数学几何", {"kind": "triangle", "points": [[0, 3], [0, 0], [4, 0]], "labels": ["A", "B", "C"], "right_angles": ["ABC"]}),
-        ("物理受力", {"kind": "force_diagram", "scene": "incline", "angle": 30, "forces": [{"label": "G", "angle": -90}, {"label": "N", "angle": 60}]}),
+        ("物理受力", {"kind": "force_diagram", "scene": "incline", "angle": 30, "forces": [{"label": "G", "angle": -90}, {"label": "N", "angle": 120}]}),
         ("社会统计", {"kind": "bar", "labels": ["A", "B", "C"], "values": [10, 20, 15], "title": "统计图"}),
     ]
     payload = {

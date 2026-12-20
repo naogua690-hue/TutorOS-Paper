@@ -1183,15 +1183,17 @@ export function Workspace() {
             startBlank(incoming.meta.subject_id)
             handleDocChange(incoming,result.checks.issues)
           }
+          let appendNote=""
           if(mode==="new"){if(isHome)create();else runWithDirtyGuard(create)}
           else {
             if(mode==="append"){
               const appended=appendPaper(doc,incoming,result.checks.issues,{mergeMatchingSections},issues)
               handleDocChange(appended.doc,[...appended.existingIssues,...appended.issues])
+              appendNote=appended.dedupNote||""
             }else handleDocChange(updateMeta(incoming,identity(doc.meta)),result.checks.issues)
             setDocumentEpoch(v=>v+1);setScreen("edit");setMobilePane("edit")
           }
-          showToast("已整理 "+result.summary.question_count+" 道题"+(result.summary.missing_answer_count?"，其中 "+result.summary.missing_answer_count+" 题缺答案":"")+(usageNote?" · "+usageNote:""))
+          showToast("已整理 "+result.summary.question_count+" 道题"+(result.summary.missing_answer_count?"，其中 "+result.summary.missing_answer_count+" 题缺答案":"")+(appendNote?" · "+appendNote:"")+(usageNote?" · "+usageNote:""))
         }}/>:<>
       <div className="mobile-tabs">
         <button type="button" className="btn btn-sm" onClick={()=>setMobilePane(mobilePane==="outline"?"edit":"outline")}>{mobilePane==="outline"?"回到试卷":"大纲"}</button>

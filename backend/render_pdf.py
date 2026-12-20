@@ -165,12 +165,13 @@ def render_locked_document(
                 raise RuntimeError(f"Typst PDF 编译失败：{exc}") from exc
 
     result, _ = _compile_pdf(bool(compact))
-    if audience == "student" and not compact:
-        pages, _tail, is_blank = _pdf_page_stats(result.pdf_bytes)
-        if pages > 1 and is_blank:
+    if not compact:
+        pages, tail_chars, is_blank = _pdf_page_stats(result.pdf_bytes)
+        should_retry = pages > 1 and (is_blank or (audience == "teacher" and 0 < tail_chars < 180))
+        if should_retry:
             compact_result, _ = _compile_pdf(True)
             c_pages, _c_tail, c_blank = _pdf_page_stats(compact_result.pdf_bytes)
-            if 0 < c_pages < pages or (c_pages == pages and not c_blank):
+            if 0 < c_pages < pages or (c_pages == pages and not c_blank and audience == "student"):
                 result = compact_result
 
     out = RenderOutput(

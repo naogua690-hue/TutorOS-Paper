@@ -422,4 +422,4 @@ def test_p2_01_paren_score_with_comma_lead_in():
 
 def test_p3_01_essay_grid_top_margin():
     typ = Path("tutoros_typst/templates/components/answer_area.typ").read_text(encoding="utf-8")
-    assert "v(5pt)\n    align(center, table(" in typ or "v(5pt)\r\n    align(center, table(" in typ
+    assert "v(8pt)\n    align(center, table(" in typ or "v(8pt)\r\n    align(center, table(" in typ

@@ -17,7 +17,8 @@
         cells.push([])
       }
       let count = start-cells + (r + 1) * columns
-      if columns == 20 and calc.rem(count, 200) == 0 {
+      let show-mark = columns == 20 and (calc.rem(count, 200) == 0 or (start-cells == 0 and lines <= 16 and count == 100))
+      if show-mark {
         row-heights.push(3.8mm)
         cells.push(table.cell(
           colspan: columns,
@@ -28,7 +29,7 @@
         ))
       }
     }
-    v(5pt)
+    v(8pt)
     align(center, table(columns: (cell,) * columns, rows: row-heights, inset: 0pt, stroke: rule, ..cells))
   } else {
     layout(size => {

@@ -25,13 +25,13 @@ SYSTEM = """你是教师的命题助手。按教师本次目标设计练习，�
 先写 target 对象，count、points、minutes 分别为从教师原话提取的全卷小题总数、总分、时长分钟数（阿拉伯数字，未指定填 null）。严格核实 target.points 等于各大题 points * len(questions) 之和。
 题量与语篇规则：要求 N 道独立单题就出 N 个独立小题，不拼大组；要求 1 篇 N 空语法填空/完形则必须写 1 篇连贯短文放入 passage 字段且恰好 N 个空（(1)____ … (N)____），questions 对应恰好 N 项（stem 写 (1)、(2)… 或空位提示词），严禁拆成互不相关的单句。
 教学意图与防泄题：若教师强调自己写/造句/排查漏写助动词等自主产出，须用半开放看词写句或补全整句，不要退化为括号动词填空。卷头 title（隐性诊断用中性主题名）、大题 instruction 及学生 stem 中严禁出现中文教学提示、中英文语法/时态点名（如 Use the past continuous tense.）、目标时态示例（如 was/were doing）或同句结构示范，且学生题面禁含答案与解析。
-命题质量提醒：阅读题设问前提尽量能在原文准确定位；理科题注意补齐力方向、定义域、实验点数与数据比例等条件以保证答案唯一；语文同音字/形近字填空尽量给出备选字或拼音以减少歧义；跨题间尽量避免相互泄答，同一大题选择题答案字母适当分散。
+命题质量提醒：阅读题设问前提必须能在原文准确定位，严禁编造原文不存在的“反复出现/多次提到”；“找出相关句子”类题目须说明唯一指向或教师卷容纳全部合理位置；开放题采分点兼顾正反合理表态。语文病句修改每句必须含真实可改语病，严禁出现“无语病/无需修改”；同音字/形近字填空尽量给出备选字或拼音以减少歧义。英语按学段约束语法范围（如八年级不滥用过去完成时/过去将来时），语法填空收紧上下文避免多解并在教师卷注明可接受替代词；写作题全部评分硬要求必须写进学生卷题干，杜绝隐藏评分标准。理科题补齐力方向、定义域、实验点数与数据比例等条件以保证答案唯一；连接体题明确轻绳只能承受拉力不能推物块，受拉力的物块必须在牵引方向前方；数学主观大题须提供分步/小问采分点拆分（rubric）。社会/地理非官方核实统计数据必须显式标明“（模拟数据）”，历史史实与制度表述严谨准确。工时校核：按题型与字数合理给定 minutes（如600字作文约30–35分钟、10分主观阅读约10分钟/题）。跨题间尽量避免相互泄答，同一大题选择题答案字母适当分散。
 title 为卷名，sections 为大题数组。每个大题含 name（不含序号，不与 instruction 逐字重复）、type（题型代码）、points（单道小题的分数，严禁把整个材料大题的总分如 25 分误填为每小问分值）、instruction（简洁作答动作，不擅自加“每空一词”；单题写作保持中性简短或留空，且与 stem 要求口径一致）、questions（小题数组）。仅共享材料的大题另有 passage 字符串，每篇独立成组；英语阅读/完形/语篇语法填空必须写足连贯自然的语篇。
 小题按顺序写 stem（不含题号）、explanation（简明解法；常见可接受缩写如 wasn't watching 须注明）、answer（与解法结论一致的最终答案）三个字符串；若同一大题内各小问分值不同（如史料分析 3 小问分别为 6、10、10 分），可在小题上另附可选数字字段 points（单问分值），此时 section.points 填各小问均值或第一问分值，严禁把整个材料大题的总分（如 25 或 30 分）误填为 section.points；写作题必须另附 rubric 字符串数组（简明评分要点，至少 2 条）。主观题、材料题、计算/解答题在 answer、explanation 或 rubric 中标注采分点分值时，每道小题的采分点合计必须严格等于该题的实际分值（禁止题分与采分点分值矛盾）。判断题必须使用 true_false 类型，严禁附 options 数组，答案直接填 正确/错误 或 √/×（或对/错、T/F）。只有确需 3～4 项以上选择时才附 options 字符串数组，按顺序列出且不带字母，答案用对应大写字母。多空答案用 | 分隔。数学表达式用 $ 包围，JSON 中的 LaTeX 反斜线必须正确转义。
 可用题型代码：""" + ", ".join(sorted(KNOWN_SECTION_TYPES)) + """
 配图协议（仅按需使用，纯文字题严禁配图）：只有数学（几何/函数/数轴/统计）、物理/科学（受力分析/折线/柱状图）、社会/地理（柱状/折线/饼图）确需配图时，才在小题上附 diagram 对象（或共享材料大题上附 section.diagram）。可用 kind：triangle、quadrilateral、circle、number_line、function、conic、solid_geometry、force_diagram、bar、line、pie，可附简短中文 alt。几何图严禁标出待证直角/平行/等长或待求答案数值。极简示例：
 - {"kind":"triangle","construct":{"type":"isosceles_triangle","base":6,"height":5},"labels":["A","B","C"],"derived_points":[{"name":"D","kind":"midpoint","of":"BC"},{"name":"E","kind":"foot","from":"D","to":"AB"},{"name":"F","kind":"foot","from":"D","to":"AC"}],"extra_segments":["DE","DF"],"right_angles":["DEB","DFC"],"equal_segments":[["AB","AC"]]}（题干中出现的辅助点、中点、垂足、连线须用 derived_points 和 extra_segments 画出，但待证结论严禁提前标出）
-- {"kind":"force_diagram","scene":"incline","angle":30,"forces":[{"label":"G","angle":-90},{"label":"N","angle":60},{"label":"f","angle":150}]}
+- {"kind":"force_diagram","scene":"incline","angle":30,"forces":[{"label":"G","angle":-90},{"label":"N","angle":120},{"label":"f","angle":30}]}（左低右高倾角 θ 的斜面：重力 G 固定 -90°，支持力 N 垂直斜面向上 90°+θ，摩擦力 f 沿斜面向上 +θ 或沿斜面向下 θ-180°；学生卷仅画底座与物块，教师卷画完整受力箭头）
 - {"kind":"bar","labels":["甲","乙","丙"],"values":[12,18,9],"y_label":"人数"}
 （function 用 expression/x_range/y_range；circle 用 radius/diameter/vertices/segments；line/pie 同 bar 填 labels/values。）"""
 
@@ -386,29 +386,55 @@ def _clean_diagram_alt(value, default="题图"):
 
 
 def _try_render_diagram(raw_spec, *, alt, stem="", answers=None, save_asset=None, label="题图"):
-    """Validate/sanitize/render a diagram spec and persist via save_asset. Never raises."""
+    """Validate/sanitize/render a diagram spec (with student/teacher split when applicable). Never raises."""
     if raw_spec is None or raw_spec == "":
-        return None, None, []
+        return [], []
     notes = []
     if not isinstance(raw_spec, dict):
-        return None, None, [f"{label}规格不是 JSON 对象，已跳过配图。"]
+        return [], [f"{label}规格不是 JSON 对象，已跳过配图。"]
     clean_alt = _clean_diagram_alt(raw_spec.get("alt") or alt, default="题图")
     try:
-        from backend.diagrams import check_diagram_completeness, render_diagram, sanitize_diagram_contract
-        sanitized = sanitize_diagram_contract(raw_spec, stem=stem, answers=answers)
-        if sanitized != raw_spec:
-            notes.append(f"{label}已自动移除可能泄题的待证结论或答案标注。")
-        notes.extend(f"{label}：{msg}" for msg in check_diagram_completeness(sanitized, stem))
-        png_bytes = render_diagram(sanitized, alt=clean_alt, stem=stem, answers=answers, sanitize=False)
-        if save_asset is None:
-            return None, clean_alt, notes
-        asset_id = save_asset(png_bytes)
-        if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{64}", asset_id):
-            raise ValueError("资产 ID 格式无效。")
-        return asset_id, clean_alt, notes
+        from backend.diagrams import (
+            STUDENT_ONLY_IMG_PREFIX,
+            TEACHER_ONLY_IMG_PREFIX,
+            build_split_diagram_specs,
+            check_diagram_completeness,
+            render_diagram,
+        )
+        student_spec, teacher_spec, split_notes = build_split_diagram_specs(raw_spec, stem=stem, answers=answers)
+        notes.extend(f"{label}：{msg}" for msg in split_notes)
+        if student_spec is not None:
+            notes.extend(f"{label}：{msg}" for msg in check_diagram_completeness(student_spec, stem))
+        entries = []
+        if student_spec is not None and teacher_spec is not None:
+            s_bytes = render_diagram(student_spec, alt=clean_alt, stem=stem, answers=answers, sanitize=False)
+            t_bytes = render_diagram(teacher_spec, alt=clean_alt, stem=stem, answers=answers, sanitize=False)
+            if save_asset is not None:
+                s_aid = save_asset(s_bytes)
+                t_aid = save_asset(t_bytes)
+                for aid in (s_aid, t_aid):
+                    if not isinstance(aid, str) or not re.fullmatch(r"[a-f0-9]{64}", aid):
+                        raise ValueError("资产 ID 格式无效。")
+                entries.append((s_aid, f"{STUDENT_ONLY_IMG_PREFIX}{clean_alt}"))
+                entries.append((t_aid, f"{TEACHER_ONLY_IMG_PREFIX}{clean_alt}"))
+        elif teacher_spec is not None:
+            t_bytes = render_diagram(teacher_spec, alt=clean_alt, stem=stem, answers=answers, sanitize=False)
+            if save_asset is not None:
+                t_aid = save_asset(t_bytes)
+                if not isinstance(t_aid, str) or not re.fullmatch(r"[a-f0-9]{64}", t_aid):
+                    raise ValueError("资产 ID 格式无效。")
+                entries.append((t_aid, f"{TEACHER_ONLY_IMG_PREFIX}{clean_alt}"))
+        elif student_spec is not None:
+            png_bytes = render_diagram(student_spec, alt=clean_alt, stem=stem, answers=answers, sanitize=False)
+            if save_asset is not None:
+                asset_id = save_asset(png_bytes)
+                if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{64}", asset_id):
+                    raise ValueError("资产 ID 格式无效。")
+                entries.append((asset_id, clean_alt))
+        return entries, notes
     except Exception as exc:
         notes.append(f"{label}未能生成（已跳过配图）：{exc}")
-        return None, clean_alt, notes
+        return [], notes
 
 
 def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
@@ -419,6 +445,34 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
         sections = data.get("sections")
         if not isinstance(sections, list):
             raise ValueError
+        # Optional supplement count truncation (never runs for normal full-paper generation).
+        warnings = []
+        truncate_count = None
+        if isinstance(limits, dict) and limits.get("truncate_count") is True:
+            c_lim = limits.get("count")
+            if type(c_lim) is int and c_lim > 0:
+                truncate_count = c_lim
+        if truncate_count is not None:
+            orig_total = sum(len(s.get("questions") or []) for s in sections if isinstance(s, dict) and isinstance(s.get("questions"), list))
+            if orig_total > truncate_count:
+                kept_sections = []
+                remaining = truncate_count
+                for s in sections:
+                    if not isinstance(s, dict) or not isinstance(s.get("questions"), list):
+                        continue
+                    qs = s["questions"]
+                    if remaining <= 0:
+                        break
+                    if len(qs) <= remaining:
+                        kept_sections.append(s)
+                        remaining -= len(qs)
+                    else:
+                        trimmed = dict(s)
+                        trimmed["questions"] = qs[:remaining]
+                        kept_sections.append(trimmed)
+                        remaining = 0
+                sections = kept_sections
+                warnings.append(f"补题要求 {truncate_count} 题，AI 实际输出 {orig_total} 题，已按目标数量自动截断保留前 {truncate_count} 题。")
         first_section_name = ""
         for sec in sections:
             if isinstance(sec, dict):
@@ -431,7 +485,6 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
         target = data.get("target")
         if not isinstance(target, dict):
             target = {}
-        warnings = []
         raw_req = extract_teacher_requirement(raw_requirement) if raw_requirement else ""
         if title:
             for m in _TENSE_NAME_RE.finditer(title):
@@ -534,7 +587,7 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                     for part in field(q.get("answer")).split("|")
                     if part
                 ]
-                sec_aid, sec_alt, sec_notes = _try_render_diagram(
+                sec_imgs, sec_notes = _try_render_diagram(
                     raw_sec_diag,
                     alt=f"{sec_name}配图",
                     stem=sec_stems,
@@ -543,11 +596,12 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                     label=f"大题“{sec_name}”配图",
                 )
                 warnings.extend(sec_notes)
-                if sec_aid:
+                if sec_imgs:
                     if passage_text:
-                        lines.append(f"图：{sec_aid} | {sec_alt}")
+                        for s_aid, s_alt in sec_imgs:
+                            lines.append(f"图：{s_aid} | {s_alt}")
                     else:
-                        sec_diagram_item = (sec_aid, sec_alt)
+                        sec_diagram_item = sec_imgs
             # Detect exact section-total-in-section.points mistake when model wrote explicit per-question rubrics.
             inferred_q_points: dict[int, float] = {}
             if (
@@ -597,11 +651,12 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                 if q_pts is not None:
                     lines.append("分值：" + _fmt_points(q_pts))
                 if sec_diagram_item is not None:
-                    lines.append(f"图：{sec_diagram_item[0]} | {sec_diagram_item[1]}")
+                    for s_aid, s_alt in sec_diagram_item:
+                        lines.append(f"图：{s_aid} | {s_alt}")
                     sec_diagram_item = None
                 raw_q_diag = q.get("diagram")
                 if raw_q_diag is not None and raw_q_diag != "":
-                    q_aid, q_alt, q_notes = _try_render_diagram(
+                    q_imgs, q_notes = _try_render_diagram(
                         raw_q_diag,
                         alt=f"第 {number} 题配图",
                         stem=q_stem,
@@ -610,7 +665,7 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                         label=f"第 {number} 题配图",
                     )
                     warnings.extend(q_notes)
-                    if q_aid:
+                    for q_aid, q_alt in q_imgs:
                         lines.append(f"图：{q_aid} | {q_alt}")
                 options = q.get("options") or []
                 if not isinstance(options, list) or len(options) > 8:
@@ -645,6 +700,29 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                 minutes = extract_duration_minutes(raw_req)
             if type(minutes) is int and 0 < minutes <= 600:
                 result["minutes"] = minutes
+                # Soft workload sanity warning (non-blocking).
+                essay_words = 0
+                subj_pts = 0.0
+                for s in sections:
+                    if not isinstance(s, dict):
+                        continue
+                    st = str(s.get("type") or "general").lower()
+                    sp = float(s.get("points") or 0)
+                    for q in s.get("questions") or []:
+                        if not isinstance(q, dict):
+                            continue
+                        qp = float(q["points"]) if q.get("points") not in (None, "") else sp
+                        qstem = str(q.get("stem") or "")
+                        if st == "writing":
+                            wm = re.findall(r"(\d{1,4})\s*(?:个?单词|词|words?|字)", qstem, re.I)
+                            if wm:
+                                essay_words = max(essay_words, max(int(v) for v in wm))
+                        elif st in ("reading", "short_answer", "solution", "calculation", "task_reading") and not q.get("options"):
+                            subj_pts += qp
+                est_low = (max(25.0, essay_words / 20.0) if essay_words >= 400 else 0.0) + subj_pts * 0.95
+                if est_low >= 30 and minutes < int(round(est_low / 5.0) * 5) - 5:
+                    rec_low = int(round(est_low / 5.0) * 5)
+                    warnings.append(f"建议时长 {minutes} 分钟可能偏紧（按题量与字数估算至少约 {rec_low}–{rec_low + 10} 分钟），请核对。")
             if warnings:
                 result["warnings"] = warnings
                 result["warning"] = " ".join(warnings)

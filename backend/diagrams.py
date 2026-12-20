@@ -7,7 +7,19 @@ from PIL import Image
 from backend.subject_diagrams import render as render_subject_diagram
 
 
+STUDENT_ONLY_IMG_PREFIX = "【学生题图】"
+TEACHER_ONLY_IMG_PREFIX = "【教师解析图】"
+
 _PROOF_SPLIT_RE = re.compile(r"(?:求证|证明|试说明|判断|探究)[^。！？\n]*")
+_INTERCEPT_ASK_RE = re.compile(r"(?:与\s*(?:x|y|坐标)\s*轴.*交点|求.*交点坐标|求.*截距|坐标轴交点)")
+_REFERS_TO_FIGURE_RE = re.compile(r"如图|下图|图所示|根据图像|由图|图中")
+_COORD_LABEL_RE = re.compile(r"^\s*\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*\)\s*$")
+
+
+def stem_asks_intercepts_without_figure(stem: str) -> bool:
+    """True when a question asks for axis intercepts without explicitly referring to a given figure."""
+    plain = str(stem or "").replace("$", "")
+    return bool(_INTERCEPT_ASK_RE.search(plain)) and not bool(_REFERS_TO_FIGURE_RE.search(plain))
 _PERP_PAIR_RE = re.compile(r"([A-Z]{2})\s*(?:\\perp|⊥|垂直于?)\s*([A-Z]{2})")
 _ANGLE_90_RE = re.compile(r"(?:\\angle|∠)\s*([A-Z]{3})\s*=\s*90")
 _PARALLEL_PAIR_RE = re.compile(r"([A-Z]{2})\s*(?://|∥|\\parallel|平行于?)\s*([A-Z]{2})")
@@ -365,7 +377,66 @@ def sanitize_diagram_contract(spec, *, stem: str = "", answers=None):
                             and re.sub(r"[\s$°]+", "", str(m.get("text", m.get("label", "")))) not in norm_stem_deg
                         )
                     ]
+    kind = str(cleaned.get("kind") or "").strip().lower()
+    if kind == "function" and stem_asks_intercepts_without_figure(stem):
+        cleaned["hide_ticks"] = True
+        cleaned["grid"] = False
+        cleaned["mark_intercepts"] = False
+        cleaned["show_equation"] = False
+        cleaned["equal_aspect"] = True
+        cleaned.pop("equation_label", None)
+        cleaned.pop("label", None)
+        raw_pts = cleaned.get("points")
+        if isinstance(raw_pts, list) and raw_pts:
+            letters = iter("ABCDEFGH")
+            relabeled = []
+            for pt in raw_pts:
+                if isinstance(pt, dict) and "x" in pt and "y" in pt:
+                    new_pt = dict(pt)
+                    lbl = str(new_pt.get("label") or "")
+                    if not lbl or _COORD_LABEL_RE.match(lbl):
+                        try:
+                            new_pt["label"] = next(letters)
+                        except StopIteration:
+                            new_pt["label"] = ""
+                    relabeled.append(new_pt)
+            cleaned["points"] = relabeled
     return cleaned
+
+
+def build_split_diagram_specs(spec, *, stem: str = "", answers=None):
+    """Return (student_spec, teacher_spec, notes) enforcing student/teacher diagram split.
+
+    - force_diagram: student gets base scene (no force arrows), teacher gets full force-vector diagram.
+    - function asking for intercepts without '如图': student gets None (no leak), teacher gets full diagram.
+    - all other kinds: student gets sanitized spec, teacher reuses it (teacher_spec=None).
+    """
+    if not isinstance(spec, dict):
+        return spec, None, []
+    notes: list[str] = []
+    sanitized = sanitize_diagram_contract(spec, stem=stem, answers=answers)
+    if sanitized != spec:
+        notes.append("题图已自动移除可能泄题的待证结论或答案标注。")
+    kind = str(spec.get("kind") or "").strip().lower()
+    if kind == "force_diagram":
+        has_forces = bool(spec.get("forces")) or spec.get("show_forces", True) is not False
+        if has_forces:
+            student_spec = dict(sanitized)
+            student_spec["show_forces"] = False
+            student_spec.pop("forces", None)
+            teacher_spec = dict(spec)
+            teacher_spec["show_forces"] = True
+            return student_spec, teacher_spec, notes
+        return sanitized, None, notes
+    if kind == "function" and stem_asks_intercepts_without_figure(stem):
+        teacher_spec = dict(spec)
+        teacher_spec["hide_ticks"] = False
+        teacher_spec["equal_aspect"] = True
+        if teacher_spec.get("mark_intercepts") is None:
+            teacher_spec["mark_intercepts"] = True
+        notes.append("函数题要求求坐标轴交点且未写“如图”，学生卷已隐藏防泄答，完整解析图仅嵌入教师卷。")
+        return None, teacher_spec, notes
+    return sanitized, None, notes
 
 
 def render_diagram(spec: dict, *, alt: str = "题图", stem: str = "", answers=None, sanitize: bool = False) -> bytes:

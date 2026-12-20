@@ -127,7 +127,8 @@ def table(doc, headers, rows, widths=None, *, compact: bool = False, centered: b
             border.set(qn("w:" + key), value)
         borders.append(border)
     result._tbl.tblPr.append(borders)
-    for row in result.rows:
+    keep_whole = len(rows) <= 8
+    for r_idx, row in enumerate(result.rows):
         row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
         for index, cell in enumerate(row.cells):
             if widths:
@@ -145,6 +146,8 @@ def table(doc, headers, rows, widths=None, *, compact: bool = False, centered: b
                     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 paragraph.paragraph_format.space_before = Pt(0)
                 paragraph.paragraph_format.space_after = Pt(0 if compact else 3)
+                if keep_whole and r_idx < len(result.rows) - 1:
+                    paragraph.paragraph_format.keep_with_next = True
                 if compact:
                     paragraph.paragraph_format.line_spacing = 1.05
     spacer = doc.add_paragraph()
@@ -165,6 +168,20 @@ def _table_row(line: str):
     edges = [-1, *boundaries, len(line)]
     cells = [line[left + 1 : right].strip() for left, right in zip(edges, edges[1:])]
     return cells[int(not cells[0]) : len(cells) - int(not cells[-1])]
+
+
+def _pseudo_table_row(line: str) -> list[str]:
+    """Parse tab- or multi-space-aligned pseudo-table lines (e.g. social material data rows)."""
+    raw = str(line or "").strip()
+    if not raw or "|" in raw:
+        return []
+    if "\t" in raw:
+        cells = [c.strip() for c in re.split(r"\t+", raw) if c.strip()]
+    elif re.search(r"[ ]{2,}|\u3000{2,}", raw):
+        cells = [c.strip() for c in re.split(r"[ ]{2,}|\u3000{2,}", raw) if c.strip()]
+    else:
+        return []
+    return cells if 2 <= len(cells) <= 8 else []
 
 
 def _stem_blocks(text: str):
@@ -189,6 +206,20 @@ def _stem_blocks(text: str):
                     yield "\n".join(pending)
                     pending = []
                 yield header, rows
+                index = end
+                continue
+        p_header = _pseudo_table_row(lines[index])
+        if p_header:
+            end = index + 1
+            p_rows = []
+            while end < len(lines) and len(prow := _pseudo_table_row(lines[end])) == len(p_header):
+                p_rows.append(prow)
+                end += 1
+            if len(p_rows) >= 2 and any(re.search(r"\d", cell) for r in p_rows for cell in r):
+                if pending:
+                    yield "\n".join(pending)
+                    pending = []
+                yield p_header, p_rows
                 index = end
                 continue
         pending.append(lines[index])

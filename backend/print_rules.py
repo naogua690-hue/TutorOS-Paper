@@ -45,7 +45,8 @@ def print_profile(base, *, compact: bool = False):
 
 
 ESSAY_COLUMNS = 20
-ESSAY_CELL_MM = 7
+ESSAY_CELL_MM = 8.0
+ESSAY_MIN_CELL_MM = 8.0
 ESSAY_ROWS = 30
 ESSAY_MIN_ROWS = 10
 
@@ -65,14 +66,77 @@ def extract_duration_minutes(text: str) -> int | None:
     return None
 
 
+def _round_to_5(value: float) -> int:
+    return max(5, int(round(value / 5.0) * 5))
+
+
+def estimate_recommended_minutes(doc: dict) -> tuple[int, int]:
+    """Estimate a realistic (min_minutes, max_minutes) exam duration range from PaperDocument."""
+    low = 0.0
+    high = 0.0
+    word_pat = re.compile(r"(\d{1,4})\s*(?:个?单词|词|words?|字)", re.I)
+    for sec in doc.get("sections") or []:
+        sec_type = str(sec.get("section_type") or "general").strip().lower()
+        score_each = sec.get("score_each")
+        for grp in sec.get("groups") or []:
+            passage = (grp.get("passage_body") or "").strip()
+            if passage:
+                p_len = len(re.sub(r"\s+", "", passage))
+                if sec_type in ("reading", "cloze", "grammar", "word_bank", "task_reading"):
+                    read_min = min(6.0, max(1.0, p_len / 280.0))
+                    low += read_min * 0.7
+                    high += read_min * 1.1
+            for q in grp.get("questions") or []:
+                pts = q.get("points_value")
+                if pts is None:
+                    sub_pts = [p.get("points_value") for p in (q.get("subparts") or []) if p.get("points_value") is not None]
+                    pts = sum(float(v) for v in sub_pts) if sub_pts else (float(score_each) if score_each is not None else 0.0)
+                else:
+                    pts = float(pts)
+                stem = str(q.get("stem") or "")
+                qtype = str(q.get("qtype") or sec_type).strip().lower()
+                if sec_type == "writing" or qtype == "writing":
+                    sizes = [int(v) for v in word_pat.findall(stem)]
+                    wc = max(sizes) if sizes else 0
+                    if wc >= 400:
+                        # e.g. 600字 ≈ 30–35 min, 800字 ≈ 40–45 min
+                        base = wc / 20.0
+                        low += max(25.0, base)
+                        high += max(30.0, base + 5.0)
+                    elif wc >= 150:
+                        low += 12.0
+                        high += 16.0
+                    elif wc >= 60:
+                        low += 10.0
+                        high += 14.0
+                    else:
+                        low += 8.0
+                        high += 12.0
+                elif sec_type in ("reading", "short_answer", "solution", "calculation", "task_reading") and not q.get("options"):
+                    eff_pts = pts if pts > 0 else 4.0
+                    low += max(2.0, eff_pts * 0.95)
+                    high += max(3.0, eff_pts * 1.18)
+                elif sec_type == "translation":
+                    low += max(1.5, pts * 0.6 if pts > 0 else 2.0)
+                    high += max(2.5, pts * 0.9 if pts > 0 else 3.0)
+                else:
+                    # choice, true_false, fill, grammar, cloze, word_bank, reading MCQ
+                    low += 0.8
+                    high += 1.2
+    if high <= 0:
+        return (10, 15)
+    r_low = _round_to_5(low)
+    r_high = max(r_low + 5, _round_to_5(high)) if high - low >= 4 else _round_to_5(high)
+    return (r_low, r_high)
+
+
 def essay_cell_mm(stem, direction, profile, rows=ESSAY_ROWS):
-    # Reserve title, directions, milestone marker strips and wrapped prompt lines on A4.
-    width = 210 - 2 * profile["margin_x_mm"]
-    chars = max(1, int(width / (profile["body_pt"] * 25.4 / 72)) - 2)
-    lines = sum(max(1, ceil(len(line) / chars)) for line in (direction + "\n" + stem).splitlines())
-    marker_mm = (rows // 10) * 3.8
-    available = 297 - 2 * profile["margin_y_mm"] - 22 - marker_mm - lines * profile["line_pt"] * 25.4 / 72
-    return max(5, min(ESSAY_CELL_MM, int(available * 10 / max(1, rows)) / 10))
+    """Return physical cell width/height in mm for a 20-column Chinese essay grid (hard floor >= 8.0mm)."""
+    printable_w = 210.0 - 2.0 * float(profile.get("margin_x_mm", 18))
+    max_fit = printable_w / float(ESSAY_COLUMNS)
+    if max_fit >= ESSAY_MIN_CELL_MM:
+        return ESSAY_CELL_MM
+    return ESSAY_MIN_CELL_MM
 
 
 _CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -293,22 +357,24 @@ def print_instruction(base, kind):
     if kind in {"choice", "reading"}:
         rules.append("给足条件与设问，不拆到 parts。题干不直接给答案。逐项代回确认只有一个正确选项。每个选项独立，不用“以上皆是”等依赖顺序的选项。解析按内容说明理由，不引用选项字母。")
     if kind == "reading":
-        rules.append("阅读理解设问中的前提、引用原话和人物动作须能在原文中准确定位，避免无据引申。")
+        rules.append("阅读理解设问中的前提、引用原话和人物动作须能在原文中准确定位，严禁编造原文不存在的“反复出现/多次提到”；“找出相关句子”类题目须说明唯一指向或教师卷容纳全部合理位置；开放题采分点兼顾正反合理表态。")
     if base == "english" and kind == "choice":
         rules.append("完整读回填好答案的句子，核对动词与修饰语、词性和比较范围。每题一空，排除同样成立的口语变体。")
+    if base == "english" and kind in {"grammar", "cloze", "writing"}:
+        rules.append("按学段约束语法范围（如八年级不滥用过去完成时/过去将来时）；语法填空收紧上下文避免多解，确有可接受替代词须在教师卷明确列出；作文全部评分要求须写进学生卷题干，杜绝隐藏评分标准。")
     if kind == "fill":
         rules.append("每个作答位置用 ____ 标记，不用空格或答案代替空位。")
     if kind == "writing":
-        rules.append("题面明写字数范围、情境与具体任务。范文和采分点只放在教师答案中。")
+        rules.append("题面明写字数范围、情境、具体任务与所有评分硬要求（如要点个数、开头结尾要求），杜绝隐藏评分标准。范文和采分点只放在教师答案中。")
     if base == "chinese" and kind == "short_answer":
-        rules.append("同篇文本只在本组 passage 给一次，按自然段或诗行换行，不预编段号；题干只写设问。同音字/形近字辨析题请提供备选字或拼音，避免无提示多解。")
+        rules.append("同篇文本只在本组 passage 给一次，按自然段或诗行换行，不预编段号；题干只写设问。同音字/形近字辨析题请提供备选字或拼音，避免无提示多解。病句修改每句必须含真实可改语病，严禁出现“无语病/无需修改”。")
     if base == "zj_social" and kind == "short_answer":
-        rules.append("材料一、材料二各起一段放在 stem，给具体事实和必要年份。小问放在 parts，不在 stem 重复。"
+        rules.append("材料一、材料二各起一段放在 stem，给具体事实和必要年份；非官方核实统计数据必须显式标明“（模拟数据）”；历史史实与制度表述严谨准确。小问放在 parts，不在 stem 重复。"
                      "参考答案按小问列出关键词、证据及采分点，各点换行。")
     if base in {"physics", "chemistry", "zj_science"}:
-        rules.append(r"量符号用数学斜体，单位、化学式元素用 \mathrm 正体，数字下标规范。计算题给足常数、方向、初始状态和单位，确保条件齐全、答案唯一。实验写清预处理、控制变量、点数/段数一致与观测条件，结论不能超出证据。")
+        rules.append(r"量符号用数学斜体，单位、化学式元素用 \mathrm 正体，数字下标规范。计算题给足常数、方向、初始状态和单位，确保条件齐全、答案唯一。连接体题明确轻绳只能承受拉力不能推物块，受拉力的物块必须在牵引方向前方。实验写清预处理、控制变量、点数/段数一致与观测条件，结论不能超出证据。")
     if base == "math":
-        rules.append(r"分式写 \frac{分子}{分母}，根式写 \sqrt{}，方程组用 cases，变量与标准函数分开。注意标明定义域与取值范围，确保条件齐全、答案唯一。")
+        rules.append(r"分式写 \frac{分子}{分母}，根式写 \sqrt{}，方程组用 cases，变量与标准函数分开。注意标明定义域与取值范围，确保条件齐全、答案唯一。主观大题教师卷须提供分步/小问采分点拆分。")
     return "\n".join(rules)
 
 

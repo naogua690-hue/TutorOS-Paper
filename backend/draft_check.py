@@ -2,11 +2,44 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from collections import Counter
 from decimal import Decimal
 import re
 from typing import Any, Callable
 
+from backend.print_rules import estimate_recommended_minutes, is_binary_tf_options
 from backend.text_parser import KNOWN_SECTION_TYPES
+
+
+NEAR_DUP_THRESHOLD = 0.65
+
+
+def stem_similarity(a: str, b: str) -> float:
+    """Character bigram Dice coefficient (0..1) on already-normalized strings."""
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if len(a) < 2 or len(b) < 2:
+        return 0.0
+    bg_a = Counter(a[i : i + 2] for i in range(len(a) - 1))
+    bg_b = Counter(b[i : i + 2] for i in range(len(b) - 1))
+    overlap = sum((bg_a & bg_b).values())
+    total = sum(bg_a.values()) + sum(bg_b.values())
+    return (2.0 * overlap / total) if total > 0 else 0.0
+
+
+def _question_dup_signature(stem: str, options: list[dict[str, Any]] | None) -> str:
+    norm_stem = _normalize_stem_for_dup(stem)
+    if not norm_stem or len(norm_stem) < 4 or norm_stem.isdigit():
+        return ""
+    if options and not is_binary_tf_options(options):
+        norm_opts = sorted(
+            o_norm for o_norm in (_normalize_stem_for_dup(o.get("text") or "") for o in options) if o_norm
+        )
+        if norm_opts:
+            return f"{norm_stem}||{'|'.join(norm_opts)}"
+    return norm_stem
 
 
 # Allowed LaTeX commands across KaTeX / OMML / Typst round-trip subset
@@ -664,12 +697,14 @@ def check_paper(
                 )
         run_start = run_end
 
-    # Non-blocking warning: duplicate normalized question stems across the paper
+    # Non-blocking warning: duplicate or near-duplicate (>= 0.65) question stems across the paper
     seen_stems: dict[str, int] = {}
+    seen_sigs: list[tuple[int, str, str]] = []  # (q_no, norm_stem, dup_sig)
     for qm in all_questions_meta:
         norm_stem = _normalize_stem_for_dup(qm["stem"])
         if not norm_stem or len(norm_stem) < 4 or norm_stem.isdigit():
             continue
+        dup_sig = _question_dup_signature(qm["stem"], qm["options"])
         if norm_stem in seen_stems:
             first_no = seen_stems[norm_stem]
             add_issue(
@@ -681,8 +716,45 @@ def check_paper(
                 qm["q_no"],
                 qm["grp_id"],
             )
-        else:
-            seen_stems[norm_stem] = qm["q_no"]
+            continue
+        matched_near = None
+        if dup_sig and len(norm_stem) >= 6:
+            for prev_no, prev_stem, prev_sig in seen_sigs:
+                if abs(len(dup_sig) - len(prev_sig)) > max(len(dup_sig), len(prev_sig)) * 0.55:
+                    continue
+                sim = stem_similarity(dup_sig, prev_sig)
+                if sim >= NEAR_DUP_THRESHOLD:
+                    matched_near = (prev_no, sim)
+                    break
+        if matched_near is not None:
+            prev_no, sim = matched_near
+            add_issue(
+                "warning",
+                "duplicate_stem",
+                qm["id"],
+                "stem",
+                f"第 {qm['q_no']} 题与第 {prev_no} 题高度相似（相似度 {int(round(sim * 100))}%），疑似近义重复，请核对。",
+                qm["q_no"],
+                qm["grp_id"],
+            )
+        seen_stems[norm_stem] = qm["q_no"]
+        seen_sigs.append((qm["q_no"], norm_stem, dup_sig))
+
+    # Non-blocking warning: workload duration calibration check
+    meta_minutes = (doc.get("meta") or {}).get("minutes")
+    if not (isinstance(meta_minutes, int) and not isinstance(meta_minutes, bool) and 0 < meta_minutes <= 600):
+        from backend.print_rules import extract_duration_minutes
+        meta_minutes = extract_duration_minutes(str((doc.get("meta") or {}).get("title") or ""))
+    if isinstance(meta_minutes, int) and not isinstance(meta_minutes, bool) and 0 < meta_minutes <= 600:
+        rec_low, rec_high = estimate_recommended_minutes(doc)
+        if meta_minutes < rec_low - 5:
+            add_issue(
+                "warning",
+                "duration_underestimated",
+                (doc.get("meta") or {}).get("id") or "paper",
+                "minutes",
+                f"卷面建议时长 {meta_minutes} 分钟可能偏紧（按题型与字数估算建议约 {rec_low}–{rec_high} 分钟），请核对。",
+            )
 
     # Non-blocking warning: cross-question answer leak detection (06/08/09 patterns)
     seen_leaks: set[tuple[str, str]] = set()

@@ -566,6 +566,40 @@ def _normalize_derived_point(item, fallback_name=""):
     return entry
 
 
+def _classify_force_role(label: str) -> str | None:
+    s = re.sub(r"[\s${}_]+", "", str(label or "")).lower()
+    if s in {"g", "mg", "w", "gravity", "重力", "g1", "g2"}:
+        return "gravity"
+    if s in {"n", "fn", "f支", "n支", "支持力", "弹力"}:
+        return "normal"
+    if s in {"f", "ff", "f摩", "f静", "f滑", "fs", "fk", "μn", "摩擦力", "静摩擦力", "滑动摩擦力"}:
+        return "friction"
+    return None
+
+
+def resolve_incline_force_angle(label: str, incline_deg: float, raw_angle: float | None = None, *, friction_dir: str = "") -> float:
+    """Resolve canonical force vector angle (deg, math CCW from +x) on a left-to-right incline rising at incline_deg."""
+    role = _classify_force_role(label)
+    if role == "gravity":
+        return -90.0
+    if role == "normal":
+        return 90.0 + incline_deg
+    if role == "friction":
+        fdir = str(friction_dir or "").strip().lower()
+        if fdir in {"down", "downslope", "沿斜面向下", "向下"}:
+            return incline_deg - 180.0
+        if fdir in {"up", "upslope", "沿斜面向上", "向上"}:
+            return incline_deg
+        if raw_angle is not None:
+            norm = ((raw_angle + 180.0) % 360.0) - 180.0
+            down_target = ((incline_deg - 180.0 + 180.0) % 360.0) - 180.0
+            diff_down = abs(((norm - down_target + 180.0) % 360.0) - 180.0)
+            if diff_down <= 25.0:
+                return incline_deg - 180.0
+        return incline_deg
+    return -90.0 if raw_angle is None else float(raw_angle)
+
+
 def _normalize_diagram_spec(raw):
     """Tolerate common LLM schema variations so valid geometry/diagram ideas render cleanly."""
     spec = dict(raw)
@@ -716,7 +750,7 @@ def render(spec):
             x_range, y_range = spec.get("x_range", [-5, 5]), spec.get("y_range", [-5, 5])
             xmin, xmax = _range(x_range)
             ymin, ymax = _range(y_range)
-            xy = transform(x_range, y_range)
+            xy = transform(x_range, y_range, equal=bool(spec.get("equal_aspect", True)))
             variable = sp.Symbol("x", real=True)
             _fn_locals = {
                 "x": variable,
@@ -816,7 +850,8 @@ def render(spec):
             y_axis, x_axis = min(max(0, xmin), xmax), min(max(0, ymin), ymax)
             x_ticks, x_step = _nice_axis_ticks(xmin, xmax, target_ticks=8)
             y_ticks, y_step = _nice_axis_ticks(ymin, ymax, target_ticks=8)
-            show_grid = bool(spec.get("grid", all_poly_deg1 and len(parsed_curves) == 1))
+            hide_ticks = bool(spec.get("hide_ticks", False))
+            show_grid = False if hide_ticks else bool(spec.get("grid", all_poly_deg1 and len(parsed_curves) == 1))
             if show_grid:
                 for tx in x_ticks:
                     draw.line((xy(tx, ymin), xy(tx, ymax)), fill=228, width=2)
@@ -848,25 +883,27 @@ def render(spec):
                                 draw.line(((x_cur, p_l[1]), (min(p_r[0], x_cur + 12), p_l[1])), fill=80, width=3)
 
             ticks = []
-            for tick in x_ticks:
-                if abs(tick) < 1e-12 or tick > xmax - x_step * 0.15:
-                    continue
-                px, py = xy(tick, x_axis)
-                line(((px, py - 6), (px, py + 6)), 3)
-                positions = [((px, py + 28), "mm"), ((px, py - 28), "mm")]
-                ticks.append((f"{tick:g}", positions))
-            for tick in y_ticks:
-                if abs(tick) < 1e-12 or tick > ymax - y_step * 0.15:
-                    continue
-                px, py = xy(y_axis, tick)
-                line(((px - 6, py), (px + 6, py)), 3)
-                positions = [
-                    ((px - 15, py), "rm"), ((px + 15, py), "lm"), ((px - 15, py + 22), "rm"),
-                    ((px - 15, py - 22), "rm"), ((px + 15, py + 22), "lm"), ((px + 15, py - 22), "lm")]
-                ticks.append((f"{tick:g}", positions))
+            if not hide_ticks:
+                for tick in x_ticks:
+                    if abs(tick) < 1e-12 or tick > xmax - x_step * 0.15:
+                        continue
+                    px, py = xy(tick, x_axis)
+                    line(((px, py - 6), (px, py + 6)), 3)
+                    positions = [((px, py + 28), "mm"), ((px, py - 28), "mm")]
+                    ticks.append((f"{tick:g}", positions))
+                for tick in y_ticks:
+                    if abs(tick) < 1e-12 or tick > ymax - y_step * 0.15:
+                        continue
+                    px, py = xy(y_axis, tick)
+                    line(((px - 6, py), (px + 6, py)), 3)
+                    positions = [
+                        ((px - 15, py), "rm"), ((px + 15, py), "lm"), ((px - 15, py + 22), "rm"),
+                        ((px - 15, py - 22), "rm"), ((px + 15, py + 22), "lm"), ((px + 15, py - 22), "lm")]
+                    ticks.append((f"{tick:g}", positions))
             if xmin < 0 < xmax and ymin < 0 < ymax:
                 px, py = xy(0, 0)
-                ticks.append(("0", [((px - 15, py + 28), "rm"), ((px + 15, py + 28), "lm"),
+                origin_label = "O" if hide_ticks else "0"
+                ticks.append((origin_label, [((px - 15, py + 28), "rm"), ((px + 15, py + 28), "lm"),
                                     ((px - 15, py - 28), "rm"), ((px + 15, py - 28), "lm")]))
 
             y_jump_limit = (ymax - ymin) * 0.45
@@ -1113,15 +1150,26 @@ def render(spec):
                 label((48, 36), spec["title"], anchor="lm", face=title_font)
         elif kind == "force_diagram":
             scene = str(spec.get("scene", "incline")).strip().lower()
+            show_forces = bool(spec.get("show_forces", True)) and str(spec.get("mode", "")).strip().lower() != "base"
+            friction_dir = str(spec.get("friction_direction") or spec.get("motion_friction") or "").strip().lower()
+            if not friction_dir:
+                motion = str(spec.get("motion") or "").strip().lower()
+                if motion in {"up", "sliding_up", "上滑"}:
+                    friction_dir = "down"
+                elif motion in {"down", "sliding_down", "rest", "static", "下滑", "静止"}:
+                    friction_dir = "up"
             cx, cy = 750.0, 450.0
+            contact_x, contact_y = 750.0, 510.0
+            actual_ang = 0.0
             if scene == "incline":
                 ang = _number(spec.get("angle", 30))
                 rad = math.radians(ang)
                 base_l, base_r = (320, 720), (1180, 720)
                 apex = (1180, max(160.0, 720 - 860 * math.tan(rad)))
                 line((base_l, base_r, apex, base_l), 5)
+                actual_ang = math.degrees(math.atan2(base_l[1] - apex[1], apex[0] - base_l[0]))
+                actual_rad = math.radians(actual_ang)
                 if "angle" in spec and 0 < ang < 85:
-                    actual_ang = math.degrees(math.atan2(base_l[1] - apex[1], apex[0] - base_l[0]))
                     arc_r = 96.0
                     draw.arc(
                         (base_l[0] - arc_r, base_l[1] - arc_r, base_l[0] + arc_r, base_l[1] + arc_r),
@@ -1141,8 +1189,8 @@ def render(spec):
                         halo=True,
                         fallback=True,
                     )
-                ux, uy = math.cos(rad), -math.sin(rad)
-                nx, ny = -math.sin(rad), -math.cos(rad)
+                ux, uy = math.cos(actual_rad), -math.sin(actual_rad)
+                nx, ny = -math.sin(actual_rad), -math.cos(actual_rad)
                 mid_x, mid_y = (base_l[0] + apex[0]) * 0.5, (base_l[1] + apex[1]) * 0.5
                 bw, bh = 110.0, 66.0
                 b_pts = [
@@ -1153,22 +1201,42 @@ def render(spec):
                 ]
                 draw.polygon(b_pts, fill=240, outline=0, width=4)
                 cx, cy = mid_x + nx * bh / 2, mid_y + ny * bh / 2
+                contact_x, contact_y = mid_x, mid_y
             else:
                 draw.rectangle((660, 390, 840, 510), fill=240, outline=0, width=5)
                 line(((280, 510), (1220, 510)), 5)
-            draw.ellipse((cx - 7, cy - 7, cx + 7, cy + 7), fill=0)
-            for force in spec.get("forces", [{"label": "G", "angle": -90}, {"label": "N", "angle": 90}]):
-                f_label = str(force.get("label", "F"))[:12]
-                f_rad = math.radians(_number(force.get("angle", -90)))
-                f_len = _number(force.get("length", 170))
-                ex, ey = cx + f_len * math.cos(f_rad), cy - f_len * math.sin(f_rad)
-                line(((cx, cy), (ex, ey)), 5)
-                ux, uy = math.cos(f_rad), -math.sin(f_rad)
-                nx_a, ny_a = -uy, ux
-                draw.polygon([(ex, ey), (ex - ux * 22 + nx_a * 11, ey - uy * 22 + ny_a * 11),
-                              (ex - ux * 22 - nx_a * 11, ey - uy * 22 - ny_a * 11)], fill=0)
-                place_free([((ex + ux * 28, ey + uy * 28), "mm"),
-                            ((ex + nx_a * 28, ey + ny_a * 28), "mm")], f_label, face=font, halo=True, fallback=True)
+            if show_forces:
+                draw.ellipse((cx - 7, cy - 7, cx + 7, cy + 7), fill=0)
+                for force in spec.get("forces", [{"label": "G", "angle": -90}, {"label": "N", "angle": 90 + actual_ang if scene == "incline" else 90}]):
+                    f_label = str(force.get("label", "F"))[:12]
+                    raw_ang = _number(force.get("angle", -90)) if force.get("angle") is not None else None
+                    role = _classify_force_role(f_label)
+                    if scene == "incline":
+                        f_deg = resolve_incline_force_angle(f_label, actual_ang, raw_ang, friction_dir=friction_dir)
+                        ox, oy = (contact_x, contact_y) if role in {"normal", "friction"} else (cx, cy)
+                    else:
+                        if role == "gravity":
+                            f_deg = -90.0
+                            ox, oy = cx, cy
+                        elif role == "normal":
+                            f_deg = 90.0
+                            ox, oy = contact_x, contact_y
+                        elif role == "friction":
+                            f_deg = 0.0 if (raw_ang is not None and abs(((raw_ang + 180.0) % 360.0) - 180.0) <= 30.0) else 180.0
+                            ox, oy = contact_x, contact_y
+                        else:
+                            f_deg = -90.0 if raw_ang is None else raw_ang
+                            ox, oy = cx, cy
+                    f_rad = math.radians(f_deg)
+                    f_len = _number(force.get("length", 170))
+                    ex, ey = ox + f_len * math.cos(f_rad), oy - f_len * math.sin(f_rad)
+                    line(((ox, oy), (ex, ey)), 5)
+                    ux_a, uy_a = math.cos(f_rad), -math.sin(f_rad)
+                    nx_a, ny_a = -uy_a, ux_a
+                    draw.polygon([(ex, ey), (ex - ux_a * 22 + nx_a * 11, ey - uy_a * 22 + ny_a * 11),
+                                  (ex - ux_a * 22 - nx_a * 11, ey - uy_a * 22 - ny_a * 11)], fill=0)
+                    place_free([((ex + ux_a * 28, ey + uy_a * 28), "mm"),
+                                ((ex + nx_a * 28, ey + ny_a * 28), "mm")], f_label, face=font, halo=True, fallback=True)
             if spec.get("title"):
                 label((750, 38), spec["title"], face=title_font)
         elif kind in {"bar", "line", "pie"}:
@@ -1199,7 +1267,7 @@ def render(spec):
                     )
                     angle += sweep
             else:
-                left_x, right_x, top_y, bottom_y = 175, 1390, 168, 740
+                left_x, right_x, top_y, bottom_y = 175, 1390, 190, 740
                 peak = max(values)
                 if spec.get("y_max") is not None:
                     y_max = _number(spec["y_max"])
@@ -1208,7 +1276,8 @@ def render(spec):
                     tick_count = 4
                     tick_step = y_max / tick_count
                 else:
-                    y_max, tick_count, tick_step = _nice_scale(peak, ticks=4)
+                    # Reserve 15%-20%+ headroom above the tallest bar so value labels never fall inside the bar.
+                    y_max, tick_count, tick_step = _nice_scale(peak * 1.18, ticks=4)
                 if spec.get("title"):
                     label((750, 38), spec["title"], face=title_font)
                 y_label = str(spec.get("y_label") or "").strip()
@@ -1255,9 +1324,9 @@ def render(spec):
                     for x, y in points:
                         draw.ellipse((x - 8, y - 8, x + 8, y + 8), fill=0)
                 for (x, y), value in zip(points, values):
-                    candidates = [((x, y - 28), "mm"), ((x, y - 48), "mm"), ((x, y + 32), "mm")]
-                    if y < top_y + 40:
-                        candidates = [((x, y + 32), "mm"), ((x, y - 24), "mm")]
+                    candidates = [((x, y - 28), "mm"), ((x, y - 50), "mm")]
+                    if y < 96:
+                        candidates.append(((x, y + 32), "mm"))
                     place_free(candidates, f"{value:g}", face=small_font if dense_x else font, halo=True, fallback=True)
         elif kind in {"triangle", "circle", "quadrilateral"}:
             world_points, raw_edges, automatic, circle_info = _construct_geometry(spec)

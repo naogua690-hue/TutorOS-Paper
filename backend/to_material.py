@@ -9,8 +9,33 @@ import re
 from typing import Any
 
 from backend.draft_check import _SCORE_UNIT_EXCLUDE_FOLLOW, effective_question_score
+from backend.diagrams import STUDENT_ONLY_IMG_PREFIX, TEACHER_ONLY_IMG_PREFIX
 from backend.print_rules import is_binary_tf_options, is_true_false_question, map_tf_answer_from_options
 from backend.text_parser import strip_rubric_prefix
+
+
+def _filter_media_images_for_audience(media_list: list[dict[str, Any]], audience: str) -> list[dict[str, Any]]:
+    """Select student/teacher image variants using alt prefix tags without changing the JSON schema."""
+    imgs = [m for m in (media_list or []) if m.get("type") == "image"]
+    if not imgs:
+        return []
+    is_student = audience == "student"
+    has_teacher_variant = any(str(m.get("alt") or "").startswith(TEACHER_ONLY_IMG_PREFIX) for m in imgs)
+    out: list[dict[str, Any]] = []
+    for m in imgs:
+        alt = str(m.get("alt") or "题图")
+        is_t = alt.startswith(TEACHER_ONLY_IMG_PREFIX)
+        is_s = alt.startswith(STUDENT_ONLY_IMG_PREFIX)
+        if is_student:
+            if is_t:
+                continue
+            clean_alt = alt.removeprefix(STUDENT_ONLY_IMG_PREFIX).strip() or "题图"
+        else:
+            if is_s and has_teacher_variant:
+                continue
+            clean_alt = alt.removeprefix(TEACHER_ONLY_IMG_PREFIX).removeprefix(STUDENT_ONLY_IMG_PREFIX).strip() or "题图"
+        out.append({"type": "image", "storage": "local_store", "asset_id": m["asset_id"], "alt": clean_alt})
+    return out
 
 
 _SUBJECT_NAMES = {
@@ -207,17 +232,10 @@ def _project_question(
     q_images: list[dict[str, Any]] = []
     q_tables: list[str] = []
 
+    for m in _filter_media_images_for_audience(q.get("media") or [], audience):
+        q_images.append(m)
     for m in q.get("media") or []:
-        if m["type"] == "image":
-            q_images.append(
-                {
-                    "type": "image",
-                    "storage": "local_store",
-                    "asset_id": m["asset_id"],
-                    "alt": m.get("alt") or "题图",
-                }
-            )
-        elif m["type"] == "table":
+        if m["type"] == "table":
             q_tables.append(_table_to_markdown(m["rows"]))
 
     if q_tables:
@@ -232,16 +250,11 @@ def _project_question(
         if p.get("points_value") is not None:
             p_entry["points"] = p["points_value"]
         subparts_out.append(p_entry)
-        for pm in p.get("media") or []:
-            if pm["type"] == "image":
-                q_images.append(
-                    {
-                        "type": "image",
-                        "storage": "local_store",
-                        "asset_id": pm["asset_id"],
-                        "alt": pm.get("alt") or "分问题图",
-                    }
-                )
+        for pm in _filter_media_images_for_audience(p.get("media") or [], audience):
+            pm_copy = dict(pm)
+            if not pm_copy.get("alt") or pm_copy["alt"] == "题图":
+                pm_copy["alt"] = "分问题图"
+            q_images.append(pm_copy)
         if audience != "student":
             p_ans = "；".join(p.get("answers") or [])
             if p_ans:
@@ -400,16 +413,10 @@ def to_material(doc: dict[str, Any], audience: str = "student") -> dict[str, Any
 
         projected_groups: list[dict[str, Any]] = []
         for grp in sec.get("groups", []):
-            shared_images = [
-                {
-                    "type": "image",
-                    "storage": "local_store",
-                    "asset_id": m["asset_id"],
-                    "alt": m.get("alt") or "材料题图",
-                }
-                for m in (grp.get("media") or [])
-                if m["type"] == "image"
-            ]
+            shared_images = _filter_media_images_for_audience(grp.get("media") or [], audience)
+            for si in shared_images:
+                if not si.get("alt") or si["alt"] == "题图":
+                    si["alt"] = "材料题图"
             passage_body = _build_group_passage(grp)
             grp_questions: list[dict[str, Any]] = []
             for idx_in_grp, q in enumerate(grp.get("questions", [])):

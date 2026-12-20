@@ -194,10 +194,15 @@ export function Start(p:Props){
     if(lock.current)return
     working("正在出题，请稍候…");setError("");setUsageNote("")
     try{
+      const isSupplement = Boolean(p.paper && !p.variant);
       const response=await fetch("/api/ai/generate",{
         signal:AbortSignal.timeout(180_000),method:"POST",
         headers:{"Content-Type":"application/json","X-Paper-Action":"generate"},
-        body:JSON.stringify({prompt:content,subject_id:subjectId})
+        body:JSON.stringify({
+          prompt:content,
+          subject_id:subjectId,
+          ...(isSupplement?{limits:{truncate_count:true},raw_requirement:text.trim()}:{}),
+        })
       })
       const data=await response.json()
       if(!response.ok)throw Error(typeof data.detail==="string"?data.detail:"暂时无法出题，要求已保留，请稍后再试。")

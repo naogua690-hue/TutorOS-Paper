@@ -87,6 +87,34 @@ export function removeBlockIssue(issues: CheckIssue[], index: number, before: Pa
 
 export interface AppendPaperOptions {
   mergeMatchingSections?: boolean;
+  /** Optional cap on number of incoming questions to keep after dedup (for + AI 补题). */
+  maxCount?: number;
+}
+
+export const NEAR_DUP_THRESHOLD = 0.65;
+
+/** Character bigram Dice similarity (0..1) on already-normalized strings. */
+export function stemSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const bgA = new Map<string, number>();
+  for (let i = 0; i < a.length - 1; i++) {
+    const g = a.slice(i, i + 2);
+    bgA.set(g, (bgA.get(g) ?? 0) + 1);
+  }
+  const bgB = new Map<string, number>();
+  for (let i = 0; i < b.length - 1; i++) {
+    const g = b.slice(i, i + 2);
+    bgB.set(g, (bgB.get(g) ?? 0) + 1);
+  }
+  let overlap = 0;
+  for (const [g, countA] of bgA.entries()) {
+    const countB = bgB.get(g);
+    if (countB) overlap += Math.min(countA, countB);
+  }
+  const total = (a.length - 1) + (b.length - 1);
+  return total > 0 ? (2 * overlap) / total : 0;
 }
 
 const NUMBERED_PART_SECTION_RE = /[（(][一二三四五六七八九十\d]+[）)]\s*$|第[一二三四五六七八九十\d]+部分/;
@@ -201,16 +229,27 @@ export function appendPaper(
   });
 
   const seenDedupKeys = new Set<string>();
+  const seenDedupSigs: string[] = [];
   for (const s of mergedSections) {
     for (const g of s.groups) {
       for (const q of g.questions) {
         const dKey = questionDedupKey(q);
-        if (dKey) seenDedupKeys.add(dKey);
+        if (dKey) {
+          seenDedupKeys.add(dKey);
+          seenDedupSigs.push(dKey);
+        }
       }
     }
   }
 
   let dedupedCount = 0;
+  let nearDedupedCount = 0;
+  let truncatedCount = 0;
+  const maxCount =
+    typeof options.maxCount === "number" && Number.isFinite(options.maxCount) && options.maxCount > 0
+      ? Math.floor(options.maxCount)
+      : undefined;
+  let keptTotal = 0;
   const droppedIds = new Set<string>();
   const keptIncomingSections: PaperDocument["sections"] = [];
   for (const sec of part.sections) {
@@ -219,13 +258,35 @@ export function appendPaper(
       const keptQuestions: typeof g.questions = [];
       for (const q of g.questions) {
         const dKey = questionDedupKey(q);
-        if (dKey && seenDedupKeys.has(dKey)) {
+        const normStem = normalizeStemForDedup(q.stem || "");
+        let isNearDup = false;
+        if (dKey && !seenDedupKeys.has(dKey) && normStem.length >= 6) {
+          for (const prev of seenDedupSigs) {
+            if (Math.abs(dKey.length - prev.length) > Math.max(dKey.length, prev.length) * 0.55) continue;
+            if (stemSimilarity(dKey, prev) >= NEAR_DUP_THRESHOLD) {
+              isNearDup = true;
+              break;
+            }
+          }
+        }
+        if (dKey && (seenDedupKeys.has(dKey) || isNearDup)) {
           dedupedCount += 1;
+          if (isNearDup) nearDedupedCount += 1;
           droppedIds.add(q.id);
           for (const sub of q.subparts) droppedIds.add(sub.id);
           continue;
         }
-        if (dKey) seenDedupKeys.add(dKey);
+        if (maxCount !== undefined && keptTotal >= maxCount) {
+          truncatedCount += 1;
+          droppedIds.add(q.id);
+          for (const sub of q.subparts) droppedIds.add(sub.id);
+          continue;
+        }
+        if (dKey) {
+          seenDedupKeys.add(dKey);
+          seenDedupSigs.push(dKey);
+        }
+        keptTotal += 1;
         keptQuestions.push(q);
       }
       if (keptQuestions.length > 0) {
@@ -308,11 +369,25 @@ export function appendPaper(
 
   const appendedIssues = remapIssueList(checks, true);
   const remappedExisting = remapIssueList(existingChecks, false);
+  const notes: string[] = [];
+  if (dedupedCount > 0) {
+    notes.push(
+      nearDedupedCount > 0
+        ? `已过滤 ${dedupedCount} 道重复/近义雷同题（含 ${nearDedupedCount} 道近义题）`
+        : `已过滤 ${dedupedCount} 道重复题`
+    );
+  }
+  if (truncatedCount > 0) {
+    notes.push(`超出目标题量，已截断 ${truncatedCount} 题`);
+  }
   return {
     issues: appendedIssues,
     existingIssues: remappedExisting,
     mergedCount: mergedSectionIds.length,
     dedupedCount,
+    nearDedupedCount,
+    truncatedCount,
+    dedupNote: notes.join("，"),
     doc: mergedDoc,
   };
 }

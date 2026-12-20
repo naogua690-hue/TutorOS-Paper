@@ -391,8 +391,10 @@ class _Writer:
                     col += cell.colspan
                 width = max(width, col)
             cols = f"(1fr,) * {width}"
+        is_small_table = len(n.rows) <= 8
         return (f"#universal-table({cols}, {cells(n.headers)}, {cells(n.rows)}, "
-                f"repeat-header: {str(n.repeat_header).lower()}, caption: {content(n.caption)})")
+                f"repeat-header: {str(n.repeat_header).lower()}, caption: {content(n.caption)}, "
+                f"breakable: {str(not is_small_table).lower()})")
 
     def question(self, n):
         lines = []
