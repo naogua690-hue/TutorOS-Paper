@@ -82,6 +82,7 @@ _POINTS_RE = re.compile(r"^分值\s*[:：]\s*(.*)$")
 _ANSWER_RE = re.compile(r"^答案\s*[:：]\s*(.*)$")
 _EXPLANATION_RE = re.compile(r"^解析\s*[:：]\s*(.*)$")
 _RUBRIC_RE = re.compile(r"^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$")
+_IMAGE_RE = re.compile(r"^图\s*[:：]\s*([a-f0-9]{64})(?:\s*\|\s*(.*))?$")
 _FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*$")
 
 
@@ -568,6 +569,23 @@ def parse_paste_text(
                 items = [s.strip() for s in re.split(r"[|；;]+", m.group(1)) if s.strip()]
                 current_question["rubric"].extend(items)
                 current_question["span"]["end"] = end
+            active_target = None
+            i += 1
+            continue
+
+        # 10c. Image asset: 图：<64-hex sha256> | <alt>
+        m = _IMAGE_RE.match(stripped)
+        if m:
+            asset_id = m.group(1)
+            alt_text = (m.group(2) or "").strip() or "题图"
+            img_item = {"type": "image", "asset_id": asset_id, "alt": alt_text}
+            if current_question is not None:
+                current_question["media"].append(img_item)
+                current_question["span"]["end"] = end
+            elif current_shared_group is not None:
+                current_shared_group["media"].append(img_item)
+            else:
+                add_unparsed(start, end, "无归属的题图行")
             active_target = None
             i += 1
             continue

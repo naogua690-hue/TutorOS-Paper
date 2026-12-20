@@ -180,6 +180,8 @@ class _Writer:
             body = "#h(2em)" + body
         if role in ("Analysis", "Criterion", "Direction"):
             body = "#text(size: .94em)[" + body + "]"
+        if n.align == "center" and role == "Stem":
+            body = "#align(center)[" + body + "]"
         inset = "1.5em" if role in ("Option", "Material", "Analysis", "Criterion", "Part") else "0pt"
         if self.profile.compact:
             gap = ("1.5pt" if role == "Option" else "5.5pt" if role == "Section" else

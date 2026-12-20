@@ -386,15 +386,22 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
             p.paragraph_format.keep_with_next = True
 
 
-def _picture(p, image_resolver: ImageResolver | None, block: dict) -> None:
+def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: bool = False) -> None:
     if image_resolver is None:
         raise ValueError("缺少题图加载器，无法嵌入图片。")
     raw = verify_image_bytes(image_resolver(block))
+    max_w = 90.0 if compact else 105.0
+    max_h = 40.0 if compact else 50.0
     with Image.open(BytesIO(raw)) as img:
-        scale = min(85 / img.width, 32 / img.height)
-        pic = p.add_run().add_picture(BytesIO(raw), width=Mm(img.width * scale))
+        scale = min(max_w / img.width, max_h / img.height)
+        target_w = max(10.0, min(115.0, img.width * scale))
+        target_h = img.height * (target_w / img.width)
+        if target_h > 95.0:
+            target_w *= 95.0 / target_h
+        pic = p.add_run().add_picture(BytesIO(raw), width=Mm(target_w))
         pic._inline.docPr.set("descr", block.get("alt", "题图"))
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.keep_together = True
 
 
 def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", subsequent=False, keep_next_question=False, forced_columns: int | None = None):
@@ -457,7 +464,7 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         elif block["type"] == "math":
             append_equation(p, stack_legacy_fractions(block["source"]))
         elif block["type"] == "image":
-            _picture(p, image_resolver, block)
+            _picture(p, image_resolver, block, compact=bool(profile.get("compact")))
         chain.append(p)
     if subsequent and area == "essay_grid" and chain:
         chain[0].paragraph_format.page_break_before = True
@@ -745,7 +752,7 @@ def render_word_bytes(
             if student and shared:
                 for block in shared.get("content", []):
                     if block.get("type") == "image":
-                        _picture(doc.add_paragraph(style="TOSStem"), image_resolver, block)
+                        _picture(doc.add_paragraph(style="TOSStem"), image_resolver, block, compact=bool(compact))
             if (
                 student
                 and kind == "cloze"

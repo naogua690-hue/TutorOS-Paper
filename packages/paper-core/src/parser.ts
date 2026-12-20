@@ -116,6 +116,7 @@ const POINTS_RE = /^分值\s*[:：]\s*(.*)$/;
 const ANSWER_RE = /^答案\s*[:：]\s*(.*)$/;
 const EXPLANATION_RE = /^解析\s*[:：]\s*(.*)$/;
 const RUBRIC_RE = /^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$/;
+const IMAGE_RE = /^图\s*[:：]\s*([a-f0-9]{64})(?:\s*\|\s*(.*))?$/;
 const FENCE_RE = /^```[a-zA-Z0-9_-]*\s*$/;
 
 function splitAnswers(rawVal: string): string[] {
@@ -593,6 +594,26 @@ export function parsePasteTextOffline(
           .filter(Boolean);
         currentQuestion.rubric.push(...items);
         if (currentQuestion.span) currentQuestion.span.end = end;
+      }
+      activeTarget = null;
+      i += 1;
+      continue;
+    }
+
+    m = IMAGE_RE.exec(stripped);
+    if (m) {
+      const imgItem = {
+        type: "image" as const,
+        asset_id: m[1],
+        alt: (m[2] ?? "").trim() || "题图",
+      };
+      if (currentQuestion !== null) {
+        currentQuestion.media.push(imgItem);
+        if (currentQuestion.span) currentQuestion.span.end = end;
+      } else if (currentSharedGroup !== null) {
+        currentSharedGroup.media.push(imgItem);
+      } else {
+        addUnparsed(start, end, "无归属的题图行");
       }
       activeTarget = null;
       i += 1;

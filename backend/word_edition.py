@@ -275,6 +275,8 @@ def read_edition(raw,assets,title=""):
                 child.print_role = role
                 child.page_break_before = bool(para.paragraph_format.page_break_before)
                 child.keep_next = bool(para.paragraph_format.keep_with_next)
+                if para.alignment == 1 and any(isinstance(n, schema.InlineImage) for n in child.inlines):
+                    child.align = "center"
             children.append(child)
             bindings[id(child)]=(element,child.model_dump())
     if not children and native_title is not None:

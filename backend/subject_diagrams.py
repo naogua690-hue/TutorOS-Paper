@@ -597,10 +597,13 @@ def render(spec):
     spec = _normalize_diagram_spec(spec)
     canvas = Image.new("L", (1500, 900), 255)
     draw = ImageDraw.Draw(canvas)
-    cjk_font = Path("C:/Windows/Fonts/simsun.ttc")
-    font = ImageFont.truetype(str(cjk_font), 32) if cjk_font.is_file() else ImageFont.load_default(size=30)
-    small_font = ImageFont.truetype(str(cjk_font), 26) if cjk_font.is_file() else ImageFont.load_default(size=24)
-    title_font = ImageFont.truetype(str(cjk_font), 38) if cjk_font.is_file() else ImageFont.load_default(size=36)
+    cjk_font = next(
+        (p for p in (Path("C:/Windows/Fonts/simsun.ttc"), Path("C:/Windows/Fonts/msyh.ttc")) if p.is_file()),
+        None,
+    )
+    font = ImageFont.truetype(str(cjk_font), 32) if cjk_font is not None else ImageFont.load_default(size=30)
+    small_font = ImageFont.truetype(str(cjk_font), 26) if cjk_font is not None else ImageFont.load_default(size=24)
+    title_font = ImageFont.truetype(str(cjk_font), 38) if cjk_font is not None else ImageFont.load_default(size=36)
 
     latin_font = Path("C:/Windows/Fonts/arialbd.ttf")
     vertex_font = ImageFont.truetype(str(latin_font), 58) if latin_font.is_file() else ImageFont.load_default(size=54)
@@ -1122,7 +1125,17 @@ def render(spec):
                     sweep = 360 * value / total
                     draw.pieslice((460, 150, 1040, 730), angle, angle+sweep, outline=0, width=5)
                     mid = math.radians(angle + sweep / 2)
-                    label((750 + 385*math.cos(mid), 440 + 330*math.sin(mid)), f"{name} ({value:g})")
+                    c, s = math.cos(mid), math.sin(mid)
+                    place_free(
+                        [
+                            ((750 + 385 * c, 440 + 330 * s), "mm"),
+                            ((750 + 430 * c, 440 + 365 * s), "mm"),
+                            ((750 + 350 * c, 440 + 295 * s), "mm"),
+                        ],
+                        f"{name} ({value:g})",
+                        halo=True,
+                        fallback=True,
+                    )
                     angle += sweep
             else:
                 left_x, right_x, top_y, bottom_y = 175, 1390, 130, 740

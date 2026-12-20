@@ -245,6 +245,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             limits=body.get("limits"),
             subject_id=body.get("subject_id"),
             raw_requirement=body.get("raw_requirement"),
+            save_asset=store.save_asset,
         )
 
     @app.post("/api/design/{task}")

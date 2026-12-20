@@ -224,6 +224,7 @@ function subjectRedlines(context: string[]): string[] {
   if (context.includes("学科：数学")) {
     rules.push(
       "4. 数学硬红线：逐题独立重算并回代核对符号、单位、取值范围与方程解；分式写 \\frac{分子}{分母}，公式用 $ 包围。注意写全定义域与约束条件，保证答案唯一。",
+      "配图按需：仅在几何、函数、数轴或统计题确需示意图时附 diagram（triangle/quadrilateral/circle/number_line/function/conic/solid_geometry/bar/line/pie）；几何图禁标待证直角/平行/等长或待求答案。",
     );
   }
   if (context.includes("学科：语文")) {
@@ -234,11 +235,13 @@ function subjectRedlines(context: string[]): string[] {
   if (context.some((c) => ["学科：物理", "学科：化学", "学科：科学"].includes(c))) {
     rules.push(
       "4. 理科硬红线：量符号用数学斜体，单位和化学式元素用 \\mathrm 正体；计算题给足常数、方向、初始状态与单位，确保条件齐全唯一解；实验题核对计数点数、段数与数据比例。",
+      "配图按需：仅在受力分析或实验数据确需图示时附 diagram（force_diagram/bar/line）；纯文字题不配图。",
     );
   }
   if (context.includes("学科：社会")) {
     rules.push(
       "4. 社会硬红线：材料给足具体事实与年份，避免材料原文直接照搬客观题答案；小问逐条列出，参考答案按小问写明关键词和采分点。",
+      "配图按需：仅在材料统计确需图表时附 diagram（bar/line/pie，含 labels 与 values）；纯文字题不配图。",
     );
   }
   rules.push("命题补充提醒：同一大题选择题答案字母尽量分散；跨题间避免直接泄答。");

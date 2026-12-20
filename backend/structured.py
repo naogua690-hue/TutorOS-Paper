@@ -28,7 +28,12 @@ SYSTEM = """你是教师的命题助手。按教师本次目标设计练习，�
 命题质量提醒：阅读题设问前提尽量能在原文准确定位；理科题注意补齐力方向、定义域、实验点数与数据比例等条件以保证答案唯一；语文同音字/形近字填空尽量给出备选字或拼音以减少歧义；跨题间尽量避免相互泄答，同一大题选择题答案字母适当分散。
 title 为卷名，sections 为大题数组。每个大题含 name（不含序号，不与 instruction 逐字重复）、type（题型代码）、points（单道小题的分数，严禁把整个材料大题的总分如 25 分误填为每小问分值）、instruction（简洁作答动作，不擅自加“每空一词”；单题写作保持中性简短或留空，且与 stem 要求口径一致）、questions（小题数组）。仅共享材料的大题另有 passage 字符串，每篇独立成组；英语阅读/完形/语篇语法填空必须写足连贯自然的语篇。
 小题按顺序写 stem（不含题号）、explanation（简明解法；常见可接受缩写如 wasn't watching 须注明）、answer（与解法结论一致的最终答案）三个字符串；若同一大题内各小问分值不同（如史料分析 3 小问分别为 6、10、10 分），可在小题上另附可选数字字段 points（单问分值），此时 section.points 填各小问均值或第一问分值，严禁把整个材料大题的总分（如 25 或 30 分）误填为 section.points；写作题必须另附 rubric 字符串数组（简明评分要点，至少 2 条）。主观题、材料题、计算/解答题在 answer、explanation 或 rubric 中标注采分点分值时，每道小题的采分点合计必须严格等于该题的实际分值（禁止题分与采分点分值矛盾）。判断题必须使用 true_false 类型，严禁附 options 数组，答案直接填 正确/错误 或 √/×（或对/错、T/F）。只有确需 3～4 项以上选择时才附 options 字符串数组，按顺序列出且不带字母，答案用对应大写字母。多空答案用 | 分隔。数学表达式用 $ 包围，JSON 中的 LaTeX 反斜线必须正确转义。
-可用题型代码：""" + ", ".join(sorted(KNOWN_SECTION_TYPES))
+可用题型代码：""" + ", ".join(sorted(KNOWN_SECTION_TYPES)) + """
+配图协议（仅按需使用，纯文字题严禁配图）：只有数学（几何/函数/数轴/统计）、物理/科学（受力分析/折线/柱状图）、社会/地理（柱状/折线/饼图）确需配图时，才在小题上附 diagram 对象（或共享材料大题上附 section.diagram）。可用 kind：triangle、quadrilateral、circle、number_line、function、conic、solid_geometry、force_diagram、bar、line、pie，可附简短中文 alt。几何图严禁标出待证直角/平行/等长或待求答案数值。极简示例：
+- {"kind":"triangle","points":[[0,3],[0,0],[4,0]],"labels":["A","B","C"],"edge_labels":[{"edge":"AB","text":"3"},{"edge":"BC","text":"4"}]}
+- {"kind":"force_diagram","scene":"incline","angle":30,"forces":[{"label":"G","angle":-90},{"label":"N","angle":60},{"label":"f","angle":150}]}
+- {"kind":"bar","labels":["甲","乙","丙"],"values":[12,18,9],"y_label":"人数"}
+（function 用 expression/x_range/y_range；circle 用 radius/diameter/vertices/segments；line/pie 同 bar 填 labels/values。）"""
 
 
 _HINT_LEAK_RE = re.compile(r"(?:方法|解题|作答)?提示\s*[:：]")
@@ -275,7 +280,37 @@ def _fmt_points(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else f"{value:g}"
 
 
-def unpack(raw, limits=None, *, raw_requirement=""):
+def _clean_diagram_alt(value, default="题图"):
+    text = re.sub(r"[\r\n]+", " ", str(value or "")).replace("|", "/").strip()
+    return text[:40] or default
+
+
+def _try_render_diagram(raw_spec, *, alt, stem="", answers=None, save_asset=None, label="题图"):
+    """Validate/sanitize/render a diagram spec and persist via save_asset. Never raises."""
+    if raw_spec is None or raw_spec == "":
+        return None, None, []
+    notes = []
+    if not isinstance(raw_spec, dict):
+        return None, None, [f"{label}规格不是 JSON 对象，已跳过配图。"]
+    clean_alt = _clean_diagram_alt(raw_spec.get("alt") or alt, default="题图")
+    try:
+        from backend.diagrams import render_diagram, sanitize_diagram_contract
+        sanitized = sanitize_diagram_contract(raw_spec, stem=stem, answers=answers)
+        if sanitized != raw_spec:
+            notes.append(f"{label}已自动移除可能泄题的待证结论或答案标注。")
+        png_bytes = render_diagram(sanitized, alt=clean_alt, stem=stem, answers=answers, sanitize=False)
+        if save_asset is None:
+            return None, clean_alt, notes
+        asset_id = save_asset(png_bytes)
+        if not isinstance(asset_id, str) or not re.fullmatch(r"[a-f0-9]{64}", asset_id):
+            raise ValueError("资产 ID 格式无效。")
+        return asset_id, clean_alt, notes
+    except Exception as exc:
+        notes.append(f"{label}未能生成（已跳过配图）：{exc}")
+        return None, clean_alt, notes
+
+
+def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
     try:
         data = json.loads(raw.strip().removeprefix("```json").removesuffix("```"))
         if data.get("clarify"):
@@ -329,6 +364,33 @@ def unpack(raw, limits=None, *, raw_requirement=""):
             questions = section.get("questions")
             if not isinstance(questions, list):
                 raise ValueError
+            sec_diagram_item = None
+            raw_sec_diag = section.get("diagram")
+            if raw_sec_diag is not None and raw_sec_diag != "":
+                sec_stems = "\n".join(
+                    [passage_text] + [field(q.get("stem")) for q in questions if isinstance(q, dict)]
+                ).strip()
+                sec_answers = [
+                    part
+                    for q in questions
+                    if isinstance(q, dict)
+                    for part in field(q.get("answer")).split("|")
+                    if part
+                ]
+                sec_aid, sec_alt, sec_notes = _try_render_diagram(
+                    raw_sec_diag,
+                    alt=f"{sec_name}配图",
+                    stem=sec_stems,
+                    answers=sec_answers,
+                    save_asset=save_asset,
+                    label=f"大题“{sec_name}”配图",
+                )
+                warnings.extend(sec_notes)
+                if sec_aid:
+                    if passage_text:
+                        lines.append(f"图：{sec_aid} | {sec_alt}")
+                    else:
+                        sec_diagram_item = (sec_aid, sec_alt)
             sec_points_num = float(points)
             # Detect exact section-total-in-section.points mistake when model wrote explicit per-question rubrics.
             inferred_q_points: dict[int, float] = {}
@@ -388,6 +450,22 @@ def unpack(raw, limits=None, *, raw_requirement=""):
                 lines.append(f"{number}. " + q_stem)
                 if q_pts is not None:
                     lines.append("分值：" + _fmt_points(q_pts))
+                if sec_diagram_item is not None:
+                    lines.append(f"图：{sec_diagram_item[0]} | {sec_diagram_item[1]}")
+                    sec_diagram_item = None
+                raw_q_diag = q.get("diagram")
+                if raw_q_diag is not None and raw_q_diag != "":
+                    q_aid, q_alt, q_notes = _try_render_diagram(
+                        raw_q_diag,
+                        alt=f"第 {number} 题配图",
+                        stem=q_stem,
+                        answers=[part for part in q_answer.split("|") if part],
+                        save_asset=save_asset,
+                        label=f"第 {number} 题配图",
+                    )
+                    warnings.extend(q_notes)
+                    if q_aid:
+                        lines.append(f"图：{q_aid} | {q_alt}")
                 options = q.get("options") or []
                 if not isinstance(options, list) or len(options) > 8:
                     raise ValueError

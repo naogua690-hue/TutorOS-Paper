@@ -43,7 +43,7 @@ def status():
     return current_config_info()
 
 
-def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw_requirement=None):
+def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw_requirement=None, save_asset=None):
     from backend.design import design_system, instructions, parse_reply
     system = SYSTEM
     if task == "plan":
@@ -89,7 +89,7 @@ def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw
                         max_tokens=effective_max_tokens)
         if not reply.content.strip():
             raise HTTPException(502, "AI 没有返回试题，请保留要求并检查模型配置。")
-        result = unpack(reply.content, effective_limits or None, raw_requirement=source_req) if task=="generate" else parse_reply(reply.content, task=="author")
+        result = unpack(reply.content, effective_limits or None, raw_requirement=source_req, save_asset=save_asset) if task=="generate" else parse_reply(reply.content, task=="author")
         raw_prompt_tokens = getattr(reply, "prompt_tokens", None)
         raw_completion_tokens = getattr(reply, "completion_tokens", None)
         usage_valid = (

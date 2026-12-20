@@ -14,6 +14,55 @@ _PARALLEL_PAIR_RE = re.compile(r"([A-Z]{2})\s*(?://|∥|\\parallel|平行于?)\s
 _EQUAL_PAIR_RE = re.compile(r"([A-Z]{2})\s*=\s*([A-Z]{2})(?![A-Z0-9])")
 
 
+def inspect_diagram_image(
+    raw: bytes,
+    *,
+    min_width: int = 100,
+    min_height: int = 100,
+    max_width: int = 8000,
+    max_height: int = 8000,
+    min_aspect: float = 0.2,
+    max_aspect: float = 5.0,
+    min_non_white_ratio: float = 0.002,
+    max_non_white_ratio: float = 0.90,
+    min_dark_ratio: float = 0.001,
+    max_dark_ratio: float = 0.65,
+    min_contrast: int = 40,
+) -> dict:
+    """Validate rendered diagram image integrity, dimensions, aspect ratio, and ink balance."""
+    verified = verify_image_bytes(raw)
+    with Image.open(BytesIO(verified)) as image:
+        gray = image.convert("L")
+        width, height = gray.size
+        if width < min_width or height < min_height:
+            raise ValueError(f"题图尺寸过小（{width}×{height}px），无法清晰印刷。")
+        if width > max_width or height > max_height:
+            raise ValueError(f"题图尺寸过大（{width}×{height}px）。")
+        aspect = width / float(height)
+        if not (min_aspect <= aspect <= max_aspect):
+            raise ValueError(f"题图宽高比异常（{aspect:.2f}），疑似畸变图。")
+        hist = gray.histogram()
+        total = float(width * height)
+        non_white_ratio = sum(hist[:245]) / total
+        dark_ratio = sum(hist[:180]) / total
+        lo, hi = gray.getextrema()
+        contrast = int(hi - lo)
+        if non_white_ratio < min_non_white_ratio or dark_ratio < min_dark_ratio:
+            raise ValueError("题图几乎为空白或线条过淡，未通过质量检查。")
+        if non_white_ratio > max_non_white_ratio or dark_ratio > max_dark_ratio:
+            raise ValueError("题图墨量异常偏高（疑似全黑或损坏渲染），未通过质量检查。")
+        if contrast < min_contrast:
+            raise ValueError(f"题图对比度不足（{contrast}），未通过质量检查。")
+    return {
+        "width": width,
+        "height": height,
+        "aspect_ratio": round(aspect, 3),
+        "non_white_ratio": round(non_white_ratio, 4),
+        "dark_ratio": round(dark_ratio, 4),
+        "contrast": contrast,
+    }
+
+
 def verify_image_bytes(raw: bytes) -> bytes:
     """Verify raw bytes represent a valid, decodable image."""
     if not raw:
@@ -112,6 +161,20 @@ def validate_diagram_contract(spec, alt: str = "", *, stem: str = "", answers=No
                     txt = re.sub(r"[\s$]+", "", str(raw_val))
                     if txt in ans_values and txt not in norm_stem:
                         raise ValueError(f"题图标注 {raw_val} 泄露了待求答案。")
+            ans_angle_vals = {re.sub(r"°$", "", v) for v in ans_values}
+            norm_stem_deg = re.sub(r"°", "", norm_stem)
+            raw_angles = spec.get("angle_labels") or ()
+            ang_items = (
+                [{"text": v} for v in raw_angles.values()]
+                if isinstance(raw_angles, dict)
+                else raw_angles
+            )
+            for mark in ang_items:
+                if isinstance(mark, dict):
+                    raw_val = mark.get("text", mark.get("label", ""))
+                    txt = re.sub(r"[\s$°]+", "", str(raw_val))
+                    if txt and txt in ans_angle_vals and txt not in norm_stem_deg:
+                        raise ValueError(f"题图角度标注 {raw_val} 泄露了待求答案。")
 
 
 def sanitize_diagram_contract(spec, *, stem: str = "", answers=None):
@@ -183,7 +246,7 @@ def sanitize_diagram_contract(spec, *, stem: str = "", answers=None):
                 grp for grp in cleaned["equal_segments"] if not (_extract_group_pairs([grp]) & forbidden_eq)
             ]
 
-    if answers and cleaned.get("edge_labels"):
+    if answers and (cleaned.get("edge_labels") or cleaned.get("angle_labels")):
         norm_stem = re.sub(r"\s+", "", plain_stem)
         ans_values = set()
         for ans in answers:
@@ -191,23 +254,47 @@ def sanitize_diagram_contract(spec, *, stem: str = "", answers=None):
             if val and not re.fullmatch(r"[A-H]", val):
                 ans_values.add(val)
         if ans_values:
-            raw_edges = cleaned["edge_labels"]
-            if isinstance(raw_edges, dict):
-                cleaned["edge_labels"] = {
-                    k: v
-                    for k, v in raw_edges.items()
-                    if not (re.sub(r"[\s$]+", "", str(v)) in ans_values and re.sub(r"[\s$]+", "", str(v)) not in norm_stem)
-                }
-            elif isinstance(raw_edges, list):
-                cleaned["edge_labels"] = [
-                    m
-                    for m in raw_edges
-                    if not (
-                        isinstance(m, dict)
-                        and re.sub(r"[\s$]+", "", str(m.get("text", m.get("label", "")))) in ans_values
-                        and re.sub(r"[\s$]+", "", str(m.get("text", m.get("label", "")))) not in norm_stem
-                    )
-                ]
+            if cleaned.get("edge_labels"):
+                raw_edges = cleaned["edge_labels"]
+                if isinstance(raw_edges, dict):
+                    cleaned["edge_labels"] = {
+                        k: v
+                        for k, v in raw_edges.items()
+                        if not (re.sub(r"[\s$]+", "", str(v)) in ans_values and re.sub(r"[\s$]+", "", str(v)) not in norm_stem)
+                    }
+                elif isinstance(raw_edges, list):
+                    cleaned["edge_labels"] = [
+                        m
+                        for m in raw_edges
+                        if not (
+                            isinstance(m, dict)
+                            and re.sub(r"[\s$]+", "", str(m.get("text", m.get("label", "")))) in ans_values
+                            and re.sub(r"[\s$]+", "", str(m.get("text", m.get("label", "")))) not in norm_stem
+                        )
+                    ]
+            if cleaned.get("angle_labels"):
+                ans_angle_vals = {re.sub(r"°$", "", v) for v in ans_values}
+                norm_stem_deg = re.sub(r"°", "", norm_stem)
+                raw_angles = cleaned["angle_labels"]
+                if isinstance(raw_angles, dict):
+                    cleaned["angle_labels"] = {
+                        k: v
+                        for k, v in raw_angles.items()
+                        if not (
+                            re.sub(r"[\s$°]+", "", str(v)) in ans_angle_vals
+                            and re.sub(r"[\s$°]+", "", str(v)) not in norm_stem_deg
+                        )
+                    }
+                elif isinstance(raw_angles, list):
+                    cleaned["angle_labels"] = [
+                        m
+                        for m in raw_angles
+                        if not (
+                            isinstance(m, dict)
+                            and re.sub(r"[\s$°]+", "", str(m.get("text", m.get("label", "")))) in ans_angle_vals
+                            and re.sub(r"[\s$°]+", "", str(m.get("text", m.get("label", "")))) not in norm_stem_deg
+                        )
+                    ]
     return cleaned
 
 
@@ -221,7 +308,8 @@ def render_diagram(spec: dict, *, alt: str = "题图", stem: str = "", answers=N
         raw = render_subject_diagram(spec_to_use)
     except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, OSError) as exc:
         raise ValueError(f"题图绘制失败：{exc}") from exc
-    return verify_image_bytes(raw)
+    inspect_diagram_image(raw)
+    return raw
 
 
 def passage_payload(first: dict | None) -> dict:
