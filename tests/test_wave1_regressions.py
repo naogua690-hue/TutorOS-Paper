@@ -721,3 +721,95 @@ def test_structured_unpack_per_question_points_and_section_total_split():
     exp_qs = [q for s in exp_parsed["sections"] for g in s["groups"] for q in g["questions"]]
     assert [q["points_value"] for q in exp_qs] == [4, 6]
     assert check_paper(exp_parsed)["warnings"] == []
+
+
+def test_to_material_uses_explicit_rubric_points_and_falls_back():
+    from decimal import Decimal
+    from backend.render_pdf import render_locked_document
+    from backend.to_material import _parse_explicit_rubric_points
+    import pypdfium2 as pdfium
+
+    # Paper 14 Q10 exact case: [4, 12, 4, 2] -> 22
+    q10_rubric = [
+        "论题明确，得4分",
+        "史实准确、史论结合，得12分",
+        "逻辑清晰、结构完整，得4分",
+        "结论升华，得2分",
+    ]
+    assert _parse_explicit_rubric_points(q10_rubric, Decimal("22")) == [4, 12, 4, 2]
+
+    # Mixed explicit formats (parentheses, colon, 给/计/占) and decimals
+    assert _parse_explicit_rubric_points(["要点一（1.5分）", "要点二：2.5分"], Decimal("4")) == [1.5, 2.5]
+    assert _parse_explicit_rubric_points(["要点一，给3分", "要点二，计2分", "要点三，占5分"], Decimal("10")) == [3, 2, 5]
+    assert _parse_explicit_rubric_points(["要点一：得 4 分（史论结合）", "要点二（6分）"], Decimal("10")) == [4, 6]
+    assert _parse_explicit_rubric_points(["写出3分钟内的变化，得2分", "写出4分之3的比例，得3分"], Decimal("5")) == [2, 3]
+
+    # Non-unambiguous / excluded markers must fall back (return None)
+    assert _parse_explicit_rubric_points(["每点2分", "每点2分"], Decimal("4")) is None
+    assert _parse_explicit_rubric_points(["答错扣1分，其余得4分", "要点二得4分"], Decimal("8")) is None
+    assert _parse_explicit_rubric_points(["最多得4分", "要点二得4分"], Decimal("8")) is None
+    assert _parse_explicit_rubric_points(["要点一，任答两点得4分", "要点二得4分"], Decimal("8")) is None
+    assert _parse_explicit_rubric_points(["要点一得2分；仅答一半得1分", "要点二得2分"], Decimal("4")) is None
+
+    # No explicit points -> fallback to divmod
+    assert _parse_explicit_rubric_points(["内容完整", "逻辑清晰", "语言流畅"], Decimal("10")) is None
+
+    # Explicit sum mismatch -> fallback to divmod
+    assert _parse_explicit_rubric_points(["论题明确，得4分", "史实准确，得10分"], Decimal("22")) is None
+
+    # Full teacher projection + DOCX/PDF rendering for Paper 14 Q10 case
+    raw = (
+        "标题：中国近代史小论文\n"
+        "大题：开放性小论文 | 书面表达 | 22\n"
+        "1. 围绕主题写一篇小论文。\n"
+        "答案：示例论述。\n"
+        "解析：论题4分，史实12分，逻辑4分，结论2分。\n"
+        "评分：" + "；".join(q10_rubric) + "\n"
+    )
+    doc = parse_paste_text(raw, subject_id="zj_social")["draft"]
+    doc["meta"].update(id="rubric_p14_q10", revision=1, version_digest="b" * 64, updated_at="2026-12-20T00:00:00Z")
+    tea_mat = to_material(doc, audience="teacher")
+    steps = tea_mat["paper"]["sections"][0]["groups"][0]["questions"][0]["payload"]["rubric"]["methods"][0]["steps"]
+    assert [s["points"] for s in steps] == [4, 12, 4, 2]
+
+    word_out = render_locked_document(doc, audience="teacher", fmt="word", preset="a4_1", show_binding_line=False)
+    tea_doc = Document(io.BytesIO(word_out.content))
+    table_text = "\n".join(c.text for t in tea_doc.tables for r in t.rows for c in r.cells)
+    all_word_text = "\n".join(p.text for p in tea_doc.paragraphs) + "\n" + table_text
+    assert "4 分" in all_word_text
+    assert "12 分" in all_word_text
+    assert "2 分" in all_word_text
+    assert "6 分" not in table_text
+    assert "5 分" not in table_text
+
+    pdf_out = render_locked_document(doc, audience="teacher", fmt="pdf", preset="a4_1", show_binding_line=False)
+    with pdfium.PdfDocument(pdf_out.content) as pdf:
+        chunks = []
+        for i in range(len(pdf)):
+            page = pdf[i]
+            tp = page.get_textpage()
+            chunks.append(tp.get_text_range() or "")
+            tp.close()
+            page.close()
+        pdf_text = "\n".join(chunks)
+    for expected in (
+        "4 分 论题明确，得 4 分",
+        "12 分 史实准确、史论结合，得 12 分",
+        "4 分 逻辑清晰、结构完整，得 4 分",
+        "2 分 结论升华，得 2 分",
+    ):
+        assert expected in pdf_text
+    # Ensure no contradictory 6 分 / 5 分 step labels appear in PDF
+    assert "6 分" not in pdf_text
+    assert "5 分" not in pdf_text
+
+    # Fallback case via to_material: sum mismatch falls back to divmod [6, 6, 5, 5] for 22 / 4 items
+    mismatch_doc = parse_paste_text(
+        "标题：回退测试\n大题：解答 | 简答题 | 22\n1. 测试。\n答案：答。\n解析：析。\n"
+        "评分：要点一，得4分；要点二，得10分；要点三，得3分；要点四，得2分\n",
+        subject_id="zj_social",
+    )["draft"]
+    mismatch_mat = to_material(mismatch_doc, audience="teacher")
+    m_steps = mismatch_mat["paper"]["sections"][0]["groups"][0]["questions"][0]["payload"]["rubric"]["methods"][0]["steps"]
+    assert [s["points"] for s in m_steps] == [6, 6, 5, 5]
+

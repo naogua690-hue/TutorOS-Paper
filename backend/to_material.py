@@ -8,7 +8,7 @@ from decimal import Decimal
 import re
 from typing import Any
 
-from backend.draft_check import effective_question_score
+from backend.draft_check import _SCORE_UNIT_EXCLUDE_FOLLOW, effective_question_score
 from backend.print_rules import is_binary_tf_options, is_true_false_question, map_tf_answer_from_options
 
 
@@ -24,6 +24,37 @@ _SUBJECT_NAMES = {
 }
 
 _MATH_BRANCH_SUBJECTS = {"math", "physics", "chemistry", "zj_science"}
+
+_RUBRIC_AMBIG_RE = re.compile(
+    r"任意|任选|任答|最多|至多|最高|封顶|上限"
+    r"|每(?:个|一)?(?:点|条|句|处|空|项|问|小问|要点|步|例|词|方面|答(?:出|对)一[点条句处])"
+    r"|(?:扣|减|少得|失)\s*\d"
+    r"|(?:共(?:计)?|合计|总计|总分(?:为)?|满分(?:为)?)\s*\d"
+)
+_EXPLICIT_RUBRIC_SCORE_RE = re.compile(
+    rf"(?:(?<![获赢未不少])(?:可?得|给|计|占)|[（(\[【:：]\s*(?:可?得|给|计|占)?)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+)
+
+
+def _parse_explicit_rubric_points(rubric_lines: list[str], score_dec: Decimal) -> list[int | float] | None:
+    """Return explicit per-item points when every rubric line carries one unambiguous score summing to score_dec."""
+    if not rubric_lines or score_dec <= 0:
+        return None
+    parsed: list[Decimal] = []
+    for raw in rubric_lines:
+        item = str(raw or "").strip()
+        if not item or _RUBRIC_AMBIG_RE.search(item):
+            return None
+        matches = _EXPLICIT_RUBRIC_SCORE_RE.findall(item)
+        if len(matches) != 1:
+            return None
+        val = Decimal(matches[0])
+        if val <= 0:
+            return None
+        parsed.append(val)
+    if sum(parsed, Decimal("0")) != score_dec:
+        return None
+    return [_num(v) for v in parsed]
 
 
 def _num(d: Decimal) -> int | float:
@@ -223,15 +254,19 @@ def _project_question(
         if audience == "teacher" and rubric_lines:
             n = len(rubric_lines)
             if score_dec > 0:
-                if score_dec == int(score_dec) and int(score_dec) >= n:
-                    unit = Decimal("1")
-                elif score_dec * 2 == int(score_dec * 2) and int(score_dec * 2) >= n:
-                    unit = Decimal("0.5")
+                explicit_pts = _parse_explicit_rubric_points(rubric_lines, score_dec)
+                if explicit_pts is not None:
+                    step_pts_list = explicit_pts
                 else:
-                    unit = Decimal("0.1")
-                total_units = int(score_dec / unit)
-                base_units, rem = divmod(total_units, n)
-                step_pts_list = [_num((base_units + (1 if i < rem else 0)) * unit) for i in range(n)]
+                    if score_dec == int(score_dec) and int(score_dec) >= n:
+                        unit = Decimal("1")
+                    elif score_dec * 2 == int(score_dec * 2) and int(score_dec * 2) >= n:
+                        unit = Decimal("0.5")
+                    else:
+                        unit = Decimal("0.1")
+                    total_units = int(score_dec / unit)
+                    base_units, rem = divmod(total_units, n)
+                    step_pts_list = [_num((base_units + (1 if i < rem else 0)) * unit) for i in range(n)]
             else:
                 step_pts_list = [1 for _ in rubric_lines]
             payload["rubric"] = {
