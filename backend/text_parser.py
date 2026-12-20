@@ -153,8 +153,8 @@ def _default_qtype(section_type: str, has_options: bool) -> str:
     if has_options:
         return "choice"
     mapping = {
-        "reading": "choice",
-        "cloze": "choice",
+        "reading": "short_answer",
+        "cloze": "fill",
         "choice": "choice",
         "true_false": "true_false",
         "fill": "fill",

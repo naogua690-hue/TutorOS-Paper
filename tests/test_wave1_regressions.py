@@ -255,9 +255,11 @@ def test_reasoning_routing_for_stem_vs_humanities(tmp_path, monkeypatch):
 
     c.post("/api/ai/generate", headers=headers, json={"prompt": "学科：英语\n练时态", "subject_id": "english"})
     assert fake.chat.call_args.kwargs["reasoning"] is False
+    assert fake.chat.call_args.kwargs["max_tokens"] == 8192
 
     c.post("/api/ai/generate", headers=headers, json={"prompt": "学科：数学\n练方程", "subject_id": "math"})
     assert fake.chat.call_args.kwargs["reasoning"] is True
+    assert fake.chat.call_args.kwargs["max_tokens"] == 16384
 
 
 def test_local_anti_leak_and_count_mismatch_warnings():
@@ -420,9 +422,44 @@ def test_subjective_rubric_score_consistency_warnings():
         _make_doc([_q("ok12", rubric=["要点A（2分）", "要点B（2分）", "要点C（2分）"], explanation="每点2分，答出任意2点得4分。")], score_each=4),
         _make_doc([_q("ok13", rubric=["审题（1.5分）", "计算（1.5分）"])], sec_type="calculation", score_each=3),
         _make_doc([_q("ok14", answers=["解：x=2（2分）"], explanation="列方程（2分），解得 x=2（2分）。")], sec_type="solution", score_each=4),
+        _make_doc([_q("ok15", rubric=["（1）列方程，得6分", "求解并作答，得6分，共12分。", "（2）计算费用，得6分", "得出结论，得2分，共8分。"])], sec_type="solution", score_each=20),
     ]
     for doc in ok_cases:
         report = check_paper(doc)
         assert not any(w["code"] == "rubric_score_mismatch" for w in report["warnings"]), (
             f"unexpected false-positive warning for {doc}: {report['warnings']}"
         )
+
+
+def test_open_reading_and_cloze_without_options_do_not_error():
+    from backend.draft_check import check_paper
+    raw = (
+        "标题：综合阅读测试\n"
+        "大题：课外阅读 | 阅读理解 | 4\n"
+        "材料：\n"
+        "小蚂蚁搬米粒，叫来小伙伴一起搬回了家。\n"
+        "材料结束\n"
+        "1. 小蚂蚁明白了什么道理？\n"
+        "答案：大家的力量大。\n"
+        "解析：原文末句。\n"
+        "组结束\n"
+        "大题：短文填空 | 完形填空 | 2\n"
+        "材料：\n"
+        "She (1)____ (go) to school every day.\n"
+        "材料结束\n"
+        "2. (1)\n"
+        "答案：goes\n"
+        "解析：一般现在时。\n"
+        "组结束\n"
+        "大题：单项选择 | 选择题 | 2\n"
+        "3. 缺选项的选择题？\n"
+        "答案：A\n"
+        "解析：测试。\n"
+    )
+    parsed = parse_paste_text(raw, subject_id="general")["draft"]
+    report = check_paper(parsed)
+    missing_opts = [e for e in report["errors"] if e["code"] == "missing_options"]
+    assert len(missing_opts) == 1
+    assert missing_opts[0]["question_no"] == 3
+    q_types = [q["qtype"] for s in parsed["sections"] for g in s["groups"] for q in g["questions"]]
+    assert q_types == ["short_answer", "fill", "choice"]

@@ -74,11 +74,19 @@ def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw
             inferred_count = detect_requested_count(source_req)
             if inferred_count:
                 effective_limits["count"] = inferred_count
+        raw_max = getattr(ai.settings, "max_tokens", 8192)
+        configured_max = raw_max if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max > 0 else 8192
+        # DeepSeek reasoning shares max_tokens between thinking and output JSON.
+        # Allow up to 16384+ (clamped by llm._cap_max_tokens) when reasoning is enabled.
+        if task == "generate" and use_reasoning:
+            effective_max_tokens = min(max(configured_max, 16384), 32768)
+        else:
+            effective_max_tokens = min(configured_max, 8192 if task == "generate" else 4096)
         reply = ai.chat([{"role": "system", "content": system},
                          {"role": "user", "content": prompt}],
                         purpose="paper_generation" if task=="generate" else "paper_"+task,
                         reasoning=use_reasoning, json_mode=True,
-                        max_tokens=min(ai.settings.max_tokens, 8192 if task=="generate" else 4096))
+                        max_tokens=effective_max_tokens)
         if not reply.content.strip():
             raise HTTPException(502, "AI 没有返回试题，请保留要求并检查模型配置。")
         result = unpack(reply.content, effective_limits or None, raw_requirement=source_req) if task=="generate" else parse_reply(reply.content, task=="author")

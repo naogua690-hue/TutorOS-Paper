@@ -246,12 +246,18 @@ def _check_scoring_text_consistency(
     has_matching_cap = bool(all_caps) and max(all_caps) == expected
 
     # 1. Explicit total statements ("共X分" / "满分X分" / "合计X分" / "本题X分")
-    for total in explicit_totals:
+    # Treat multiple rubric totals whose sum equals expected (e.g. subpart subtotals) as consistent.
+    rub_subtotals_match = (
+        len(rub_totals) >= 2
+        and sum(rub_totals, Decimal("0")) == expected
+    )
+    checked_totals = (expl_totals + ans_totals) if rub_subtotals_match else explicit_totals
+    for total in checked_totals:
         if total != expected:
             return f"采分点标注总分（{total:g} 分）与题分（{expected:g} 分）不一致，请核对。"
 
     # 2. Explicit cap / tiered award statements ("最多得X分" / "答出任意2点得X分")
-    if all_caps and not has_matching_total and max(all_caps) != expected:
+    if all_caps and not has_matching_total and not rub_subtotals_match and max(all_caps) != expected:
         return f"采分点标注最高得分（{max(all_caps):g} 分）与题分（{expected:g} 分）不一致，请核对。"
 
     # 3. Rubric item scores ("要点一（2分）" / "要点二（2分）")
