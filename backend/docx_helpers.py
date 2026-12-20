@@ -171,14 +171,16 @@ def _table_row(line: str):
 
 
 def _pseudo_table_row(line: str) -> list[str]:
-    """Parse tab- or multi-space-aligned pseudo-table lines (e.g. social material data rows)."""
+    """Parse tab-, fullwidth-space (\\u3000), or multi-space-aligned pseudo-table lines."""
     raw = str(line or "").strip()
     if not raw or "|" in raw:
         return []
     if "\t" in raw:
         cells = [c.strip() for c in re.split(r"\t+", raw) if c.strip()]
-    elif re.search(r"[ ]{2,}|\u3000{2,}", raw):
-        cells = [c.strip() for c in re.split(r"[ ]{2,}|\u3000{2,}", raw) if c.strip()]
+    elif "\u3000" in raw:
+        cells = [c.strip() for c in re.split(r"[\u3000]+", raw) if c.strip()]
+    elif re.search(r"[ ]{2,}", raw):
+        cells = [c.strip() for c in re.split(r"[ ]{2,}", raw) if c.strip()]
     else:
         return []
     return cells if 2 <= len(cells) <= 8 else []

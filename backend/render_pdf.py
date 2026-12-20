@@ -91,6 +91,37 @@ def build_render_profile(
     raise ValueError(f"不支持的打印版式：{preset}")
 
 
+def _pdf_tail_content_ratio(pdf_bytes: bytes) -> float:
+    """Measure the vertical extent (0..1) of visible ink on the last page, excluding the bottom footer."""
+    try:
+        import pypdfium2 as pdfium
+        with pdfium.PdfDocument(pdf_bytes) as pdf:
+            if len(pdf) == 0:
+                return 0.0
+            page = pdf[len(pdf) - 1]
+            bitmap = page.render(scale=1.0)
+            try:
+                pil_img = bitmap.to_pil().convert("L")
+                w, h = pil_img.size
+                if h <= 0 or w <= 0:
+                    return 0.0
+                # Ignore bottom 9% footer zone ("第 X 页 / 共 Y 页")
+                crop_h = max(1, int(h * 0.91))
+                body = pil_img.crop((0, 0, w, crop_h))
+                # Invert so ink pixels are bright, then locate bounding box
+                from PIL import ImageOps
+                inv = ImageOps.invert(body).point(lambda px: 255 if px > 18 else 0)
+                bbox = inv.getbbox()
+                if bbox is None:
+                    return 0.0
+                return min(1.0, float(bbox[3]) / float(crop_h))
+            finally:
+                bitmap.close()
+                page.close()
+    except Exception:
+        return 1.0
+
+
 def render_locked_document(
     doc: dict[str, Any],
     *,
@@ -147,32 +178,56 @@ def render_locked_document(
     # P1 locked PDF bridge: Word bytes -> read_edition(...).ast -> TypstPDFRenderer
     from tutoros_typst.renderer.pdf_renderer import _pdf_page_stats
 
-    def _compile_pdf(use_compact: bool) -> tuple[Any, bytes]:
-        c_docx = docx_bytes if (use_compact == bool(compact)) else render_word_bytes(
-            material, audience, image_resolver=image_resolver, compact=use_compact
-        )
-        settings = build_render_profile(audience, preset, show_binding_line, compact=use_compact)
+    def _compile_pdf(use_compact: bool, use_ultra: bool = False) -> tuple[Any, bytes]:
+        if use_compact == bool(compact) and not use_ultra:
+            c_docx = docx_bytes
+        else:
+            c_docx = render_word_bytes(
+                material,
+                audience,
+                image_resolver=image_resolver,
+                compact=use_compact or use_ultra,
+                ultra_compact=use_ultra,
+            )
+        settings = build_render_profile(audience, preset, show_binding_line, compact=use_compact or use_ultra)
         with TemporaryDirectory(prefix="tutoros-paper-pdf-") as directory:
             assets_dir = Path(directory)
             edition = read_edition(c_docx, assets_dir, title)
             ast = edition.ast
             if ast.header.integrated_header and "font_size_pt" not in settings.model_fields_set:
-                settings = settings.model_copy(update={"font_size_pt": 8.6 if use_compact else 12.0})
+                target_pt = 8.0 if use_ultra else (8.6 if use_compact else 12.0)
+                settings = settings.model_copy(update={"font_size_pt": target_pt})
             renderer = TypstPDFRenderer(asset_root=assets_dir)
             try:
                 return renderer.render(ast, settings), c_docx
             except TypstCompilationError as exc:
                 raise RuntimeError(f"Typst PDF 编译失败：{exc}") from exc
 
-    result, _ = _compile_pdf(bool(compact))
-    if not compact:
-        pages, tail_chars, is_blank = _pdf_page_stats(result.pdf_bytes)
-        should_retry = pages > 1 and (is_blank or (audience == "teacher" and 0 < tail_chars < 180))
-        if should_retry:
-            compact_result, _ = _compile_pdf(True)
-            c_pages, _c_tail, c_blank = _pdf_page_stats(compact_result.pdf_bytes)
-            if 0 < c_pages < pages or (c_pages == pages and not c_blank and audience == "student"):
-                result = compact_result
+    result, _ = _compile_pdf(bool(compact), False)
+    pages, tail_chars, is_blank = _pdf_page_stats(result.pdf_bytes)
+    if pages > 1:
+        tail_ratio = _pdf_tail_content_ratio(result.pdf_bytes)
+        if not compact:
+            should_retry = is_blank or (audience == "teacher" and (tail_ratio < 0.28 or 0 < tail_chars < 220))
+            if should_retry:
+                compact_result, _ = _compile_pdf(True, False)
+                c_pages, _c_tail, c_blank = _pdf_page_stats(compact_result.pdf_bytes)
+                if 0 < c_pages < pages or (c_pages == pages and not c_blank and audience == "student"):
+                    result = compact_result
+                    pages, tail_chars, is_blank = c_pages, _c_tail, c_blank
+                    tail_ratio = _pdf_tail_content_ratio(result.pdf_bytes)
+                # Tier 2 gentle ultra-compact retry if teacher edition still leaves a sparse orphan tail
+                if audience == "teacher" and pages > 1 and (is_blank or tail_ratio < 0.28 or 0 < tail_chars < 220):
+                    ultra_result, _ = _compile_pdf(True, True)
+                    u_pages, _u_tail, _u_blank = _pdf_page_stats(ultra_result.pdf_bytes)
+                    if 0 < u_pages < pages:
+                        result = ultra_result
+        elif pages == 2 and tail_ratio < 0.50:
+            # Tier 2 gentle press so a 15-q compact paper never spills a short tail onto page 2
+            ultra_result, _ = _compile_pdf(True, True)
+            u_pages, _u_tail, _u_blank = _pdf_page_stats(ultra_result.pdf_bytes)
+            if u_pages == 1:
+                result = ultra_result
 
     out = RenderOutput(
         content=result.pdf_bytes,

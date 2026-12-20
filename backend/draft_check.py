@@ -300,9 +300,16 @@ def _is_scoring_check_eligible(q: dict[str, Any], sec_type: str) -> bool:
     return True
 
 
+_NESTED_SUBPART_HEAD_RE = re.compile(
+    rf"(?:^|[；;\n])\s*第\s*[（(]?[一二三四五六七八九十\d]+[）)]?\s*问\s*[:：]?\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[:：]?"
+)
+
+
 def _extract_step_scores(text: str, *, allow_bare_award: bool) -> tuple[list[Decimal], list[Decimal], list[Decimal]]:
     """Return (explicit_totals, caps, step_scores) from one text field without double-counting."""
-    masked, explicit_totals = _mask_spans(text, _EXPLICIT_TOTAL_RE)
+    # P2-05: mask parent subpart header totals ("第（1）问6分：...") when child step points follow, avoiding 6+2+4=12 double-count.
+    cleaned = _NESTED_SUBPART_HEAD_RE.sub(" ", text)
+    masked, explicit_totals = _mask_spans(cleaned, _EXPLICIT_TOTAL_RE)
     masked, caps = _mask_spans(masked, _CAP_AWARD_RE)
     masked, _ = _mask_spans(masked, _UNIT_SCORE_RE)
     masked, _ = _mask_spans(masked, _DEDUCT_SCORE_RE)
@@ -437,7 +444,12 @@ def _check_scoring_text_consistency(
                 return f"评分要点已标注分值合计（{rub_sum:g} 分）超过题分（{expected:g} 分），请核对。"
 
     # 4. Stepwise / parenthetical award marks in explanation and answer (checked independently to avoid double-counting)
-    if has_matching_total or has_matching_cap or rub_combined_match or (rub_item_scores and sum(rub_item_scores, Decimal("0")) == expected):
+    if (
+        has_matching_total
+        or has_matching_cap
+        or rub_combined_match
+        or (rub_item_scores and sum(rub_item_scores, Decimal("0")) == expected)
+    ):
         return None
     if is_scoring_problem:
         return None
@@ -938,17 +950,60 @@ def check_paper(
                         earlier["grp_id"],
                     )
 
-    # P1-10: Non-blocking physics light-rope direction conflict soft check.
+    # P1-07: Non-blocking reading frequency check ("两次/多次/反复写到“X”" vs distinct paragraphs in passage).
+    _FREQ_CLAIM_RE = re.compile(r"(?:两|三|多|几|反复)[次处遍][^。！？\n]{0,16}?[“\"「]([^”\"」]{1,8})[”\"」]")
+    passage_by_grp = {gid: p_text for gid, _sid, _stitle, p_text in all_passages}
+    # Use raw passage text from doc for exact paragraph splitting
+    raw_passage_by_grp: dict[str, str] = {
+        grp["id"]: (grp.get("passage_body") or "")
+        for sec in doc.get("sections", [])
+        for grp in sec.get("groups", [])
+        if (grp.get("passage_body") or "").strip()
+    }
+    for qm in all_questions_meta:
+        raw_p = raw_passage_by_grp.get(qm["grp_id"])
+        if not raw_p:
+            continue
+        paras = [ln.strip() for ln in re.split(r"\n+", raw_p) if ln.strip()]
+        for m in _FREQ_CLAIM_RE.finditer(qm["stem"] or ""):
+            kw = m.group(1).strip()
+            if not kw:
+                continue
+            hit_paras = sum(1 for p in paras if kw in p)
+            if hit_paras < 2:
+                add_issue(
+                    "warning",
+                    "reading_frequency_mismatch",
+                    qm["id"],
+                    "stem",
+                    f"第 {qm['q_no']} 题设问提及多次/两次出现“{kw}”，但原文仅在 {hit_paras} 个自然段中找到该词，请核对原文依据。",
+                    qm["q_no"],
+                    qm["grp_id"],
+                )
+
+    # P1-10: Non-blocking physics light-rope direction conflict soft check (P2-06: strict same-clause matching).
     for qm in all_questions_meta:
         q_stem = qm["stem"] or ""
         if "绳" not in q_stem:
             continue
-        conflict = (
-            (re.search(r"A\s*在\s*右|右(?:侧|边).*?A|B\s*在\s*左", q_stem) and re.search(r"向左(?:拉|拽).*?A", q_stem))
-            or (re.search(r"A\s*在\s*左|左(?:侧|边).*?A|B\s*在\s*右", q_stem) and re.search(r"向右(?:拉|拽).*?A", q_stem))
-            or (re.search(r"B\s*在\s*右|右(?:侧|边).*?B|A\s*在\s*左", q_stem) and re.search(r"向左(?:拉|拽).*?B", q_stem))
-            or (re.search(r"B\s*在\s*左|左(?:侧|边).*?B|A\s*在\s*右", q_stem) and re.search(r"向右(?:拉|拽).*?B", q_stem))
-        )
+        # Parse explicit relative positions across the stem (e.g. "A在右、B在左")
+        a_right = bool(re.search(r"(?<![A-Za-z])A\s*在\s*右|(?<![A-Za-z])B\s*在\s*左", q_stem))
+        a_left = bool(re.search(r"(?<![A-Za-z])A\s*在\s*左|(?<![A-Za-z])B\s*在\s*右", q_stem))
+        b_right = bool(re.search(r"(?<![A-Za-z])B\s*在\s*右|(?<![A-Za-z])A\s*在\s*左", q_stem))
+        b_left = bool(re.search(r"(?<![A-Za-z])B\s*在\s*左|(?<![A-Za-z])A\s*在\s*右", q_stem))
+        clauses = [c.strip() for c in re.split(r"[，,；;。！？!?]+", q_stem) if c.strip()]
+        conflict = False
+        for cl in clauses:
+            pull_a_left = bool(re.search(r"向左(?:拉|拽|施力作用?于)\s*A(?![A-Za-z])", cl))
+            pull_a_right = bool(re.search(r"向右(?:拉|拽|施力作用?于)\s*A(?![A-Za-z])", cl))
+            pull_b_left = bool(re.search(r"向左(?:拉|拽|施力作用?于)\s*B(?![A-Za-z])", cl))
+            pull_b_right = bool(re.search(r"向右(?:拉|拽|施力作用?于)\s*B(?![A-Za-z])", cl))
+            if (a_right and not a_left and pull_a_left) or (a_left and not a_right and pull_a_right):
+                conflict = True
+                break
+            if (b_right and not b_left and pull_b_left) or (b_left and not b_right and pull_b_right):
+                conflict = True
+                break
         if conflict:
             add_issue(
                 "warning",

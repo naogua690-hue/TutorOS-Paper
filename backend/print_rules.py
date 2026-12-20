@@ -37,10 +37,25 @@ _COMPACT_OVERRIDES = dict(
 )
 
 
-def print_profile(base, *, compact: bool = False):
+def print_profile(base, *, compact: bool = False, ultra_compact: bool = False):
     profile = {**_COMMON, **_OVERRIDES.get(base, {})}
-    if compact:
+    if compact or ultra_compact:
         profile.update(_COMPACT_OVERRIDES)
+    if ultra_compact:
+        profile.update(
+            body_pt=8.2,
+            line_pt=10.8,
+            gap_pt=0.4,
+            answer_mm=3.6,
+            margin_x_mm=9,
+            margin_y_mm=7,
+            title_pt=11.5,
+            section_pt=9.2,
+            article_pt=8.5,
+            direction_pt=7.8,
+            solution_lines=2,
+            ultra_compact=True,
+        )
     return profile
 
 
@@ -171,7 +186,7 @@ def _writing_lines(q, stem, profile):
         limit = min(1200, max(map(int, size)))
         if profile.get("numbered_paragraphs"):
             if limit >= 400:
-                return "essay_grid", max(ESSAY_ROWS, ceil((limit + 180) / ESSAY_COLUMNS))
+                return "essay_grid", max(ESSAY_ROWS, ceil((limit + 200) / ESSAY_COLUMNS))
             if limit >= 200:
                 return "essay_grid", max(12, ceil((limit + 60) / ESSAY_COLUMNS))
             if limit >= 30:
@@ -294,7 +309,8 @@ def answer_area(q, kind, profile):
         actions = stem + "".join(p.get("text", "") for p in parts)
         extra = 2 if re.search("分析|论述|证明|推导|说明理由|解释原因", actions) else 0
         if profile.get("compact"):
-            compact_rows = max(profile["solution_lines"], len(parts), min(4, ceil(score * 0.4) if score > 0 else 2))
+            max_rows = 2 if profile.get("ultra_compact") else 3
+            compact_rows = max(min(profile["solution_lines"], max_rows), len(parts), min(max_rows, ceil(score * 0.35) if score > 0 else 2))
             return ("working" if working else "lines"), compact_rows
         return ("working" if working else "lines"), max(profile["solution_lines"], len(parts) * 2,
             min(30, ceil(score * 0.8) + extra), (payload.get("work_lines") or 0) if working else 0)

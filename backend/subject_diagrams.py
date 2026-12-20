@@ -13,6 +13,53 @@ def _number(value):
     return float(value)
 
 
+def _coerce_angle_deg(value, *, base_ang: float = 30.0, default: float = -90.0) -> tuple[float, bool]:
+    """Parse numeric, degree-suffixed, or simple symbolic angle expressions (e.g. 'θ', '90+θ', '-90°').
+
+    Returns (angle_degrees, is_symbolic). Never raises on unrecognized strings; falls back to default.
+    """
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if math.isfinite(value) and abs(value) <= 10**6:
+            return float(value), False
+        return float(default), False
+    if not isinstance(value, str):
+        return float(default), False
+    s = value.strip()
+    if not s:
+        return float(default), False
+    # Clean degree markers, LaTeX \theta, whitespace, and fullwidth signs
+    norm = (
+        s.replace("°", "")
+        .replace("度", "")
+        .replace(r"\circ", "")
+        .replace(r"\degree", "")
+        .replace(r"\theta", "θ")
+        .replace("＋", "+")
+        .replace("－", "-")
+        .replace("−", "-")
+        .replace(" ", "")
+        .replace("\u3000", "")
+        .lower()
+        .replace("theta", "θ")
+    )
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", norm):
+        return float(norm), False
+    if "θ" in norm:
+        # Evaluate safe linear combinations of numbers and θ (e.g. "90+θ", "θ-180", "+θ", "-θ", "270-θ").
+        if re.fullmatch(r"[+-]?(?:\d+(?:\.\d+)?|θ)(?:[+-](?:\d+(?:\.\d+)?|θ))*", norm):
+            total = 0.0
+            for tok in re.findall(r"[+-]?(?:\d+(?:\.\d+)?|θ)", norm):
+                if tok in ("θ", "+θ"):
+                    total += base_ang
+                elif tok == "-θ":
+                    total -= base_ang
+                else:
+                    total += float(tok)
+            return total, True
+        return float(base_ang), True
+    return float(default), False
+
+
 def _range(values):
     low, high = map(_number, values)
     if high <= low:
@@ -1162,7 +1209,10 @@ def render(spec):
             contact_x, contact_y = 750.0, 510.0
             actual_ang = 0.0
             if scene == "incline":
-                ang = _number(spec.get("angle", 30))
+                ang, ang_is_sym = _coerce_angle_deg(spec.get("angle", 30), base_ang=30.0, default=30.0)
+                if not (0 < ang < 85):
+                    ang = 30.0
+                    ang_is_sym = ang_is_sym or isinstance(spec.get("angle"), str)
                 rad = math.radians(ang)
                 base_l, base_r = (320, 720), (1180, 720)
                 apex = (1180, max(160.0, 720 - 860 * math.tan(rad)))
@@ -1182,7 +1232,7 @@ def render(spec):
                     lx = base_l[0] + (arc_r + 54) * math.cos(bis_rad)
                     ly = base_l[1] - (arc_r + 54) * math.sin(bis_rad)
                     ang_label_override = str(spec.get("angle_label") or "").strip()
-                    ang_text = ang_label_override if ang_label_override else ("θ" if spec.get("abstract_angle") else f"θ={ang:g}°")
+                    ang_text = ang_label_override if ang_label_override else ("θ" if (spec.get("abstract_angle") or ang_is_sym) else f"θ={ang:g}°")
                     place_free(
                         [((lx, ly), "mm"), ((lx + 18, ly - 10), "lm"), ((base_l[0] + 150, base_l[1] - 34), "lm")],
                         ang_text,
@@ -1220,8 +1270,11 @@ def render(spec):
                         forces_list = [{"label": "G", "angle": -90}, {"label": "N", "angle": 90}]
                 for force in forces_list:
                     f_label = str(force.get("label", "F"))[:12]
-                    raw_ang = _number(force.get("angle", -90)) if force.get("angle") is not None else None
                     role = _classify_force_role(f_label)
+                    raw_ang = None
+                    if force.get("angle") is not None:
+                        fallback_ang = -90.0 if role == "gravity" else (90.0 + actual_ang if (role == "normal" and scene == "incline") else (actual_ang if (role == "friction" and scene == "incline") else -90.0))
+                        raw_ang, _ = _coerce_angle_deg(force.get("angle"), base_ang=actual_ang if scene == "incline" else 30.0, default=fallback_ang)
                     if scene == "incline":
                         f_deg = resolve_incline_force_angle(f_label, actual_ang, raw_ang, friction_dir=friction_dir)
                         ox, oy = (contact_x, contact_y) if role in {"normal", "friction"} else (cx, cy)
@@ -1239,7 +1292,8 @@ def render(spec):
                             f_deg = -90.0 if raw_ang is None else raw_ang
                             ox, oy = cx, cy
                     f_rad = math.radians(f_deg)
-                    f_len = _number(force.get("length", 170))
+                    f_len, _ = _coerce_angle_deg(force.get("length", 170), base_ang=170.0, default=170.0)
+                    f_len = max(60.0, min(280.0, abs(f_len)))
                     ex, ey = ox + f_len * math.cos(f_rad), oy - f_len * math.sin(f_rad)
                     line(((ox, oy), (ex, ey)), 5)
                     ux_a, uy_a = math.cos(f_rad), -math.sin(f_rad)

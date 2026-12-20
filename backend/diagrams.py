@@ -406,8 +406,12 @@ def sanitize_diagram_contract(spec, *, stem: str = "", answers=None):
 
 def _infer_default_forces(spec: dict, *, stem: str = "", answers=None) -> list[dict]:
     """Build physically accurate fallback forces when a force_diagram omits/empties `forces`."""
+    from backend.subject_diagrams import _coerce_angle_deg
+
     scene = str(spec.get("scene", "incline")).strip().lower()
-    ang = float(spec.get("angle", 30) or 30)
+    ang, _ = _coerce_angle_deg(spec.get("angle", 30), base_ang=30.0, default=30.0)
+    if not (0 < ang < 85):
+        ang = 30.0
     ans_text = " ".join(str(a or "") for a in (answers or ()))
     combined = f"{stem}\n{ans_text}"
     smooth = ("光滑" in combined or "无摩擦" in combined or "不计摩擦" in combined) and not re.search(r"粗糙|摩擦力|动摩擦|静摩擦", combined)
@@ -457,7 +461,9 @@ def build_split_diagram_specs(spec, *, stem: str = "", answers=None):
         student_spec.pop("forces", None)
         teacher_spec = dict(spec)
         teacher_spec["show_forces"] = True
-        if _stem_uses_abstract_theta(stem) and not spec.get("angle_label"):
+        raw_ang_val = spec.get("angle")
+        ang_is_symbolic = isinstance(raw_ang_val, str) and bool(re.search(r"θ|\\theta|theta", raw_ang_val, re.I))
+        if (_stem_uses_abstract_theta(stem) or ang_is_symbolic) and not spec.get("angle_label"):
             student_spec["angle_label"] = "θ"
             teacher_spec["angle_label"] = "θ"
         raw_forces = teacher_spec.get("forces")

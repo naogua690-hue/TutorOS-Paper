@@ -411,12 +411,12 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
             p.paragraph_format.keep_with_next = True
 
 
-def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: bool = False) -> None:
+def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: bool = False, ultra_compact: bool = False) -> None:
     if image_resolver is None:
         raise ValueError("缺少题图加载器，无法嵌入图片。")
     raw = verify_image_bytes(image_resolver(block))
-    max_w = 72.0 if compact else 105.0
-    max_h = 28.0 if compact else 50.0
+    max_w = 58.0 if ultra_compact else (68.0 if compact else 105.0)
+    max_h = 22.0 if ultra_compact else (26.0 if compact else 50.0)
     with Image.open(BytesIO(raw)) as img:
         scale = min(max_w / img.width, max_h / img.height)
         target_w = max(10.0, min(115.0, img.width * scale))
@@ -489,7 +489,7 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         elif block["type"] == "math":
             append_equation(p, stack_legacy_fractions(block["source"]))
         elif block["type"] == "image":
-            _picture(p, image_resolver, block, compact=bool(profile.get("compact")))
+            _picture(p, image_resolver, block, compact=bool(profile.get("compact")), ultra_compact=bool(profile.get("ultra_compact")))
         chain.append(p)
     if subsequent and area == "essay_grid" and chain:
         chain[0].paragraph_format.page_break_before = True
@@ -722,12 +722,13 @@ def render_word_bytes(
     name: str = "",
     date: str = "",
     compact: bool = False,
+    ultra_compact: bool = False,
 ) -> bytes:
     """Render a projected material dict into editable Word (.docx) bytes."""
     if audience not in ("student", "teacher", "teacher_quick"):
         raise ValueError("这个 Word 版本不受支持。")
     spec = material["resolved_spec"]
-    profile = {**print_profile(spec["base_card_id"], compact=compact), **(spec.get("print_profile") or {})}
+    profile = {**print_profile(spec["base_card_id"], compact=compact, ultra_compact=ultra_compact), **(spec.get("print_profile") or {})}
     student = audience == "student"
     all_sections = list(_sections(material))
     total_q = sum(len(g["questions"]) for _, bundles, _ in all_sections for g in bundles)
@@ -736,18 +737,36 @@ def render_word_bytes(
         for s, bundles, _ in all_sections
         for g in bundles
     )
-    if student and not compact and 1 <= total_q <= 8 and not has_long:
+    if student and not compact and not ultra_compact and 1 <= total_q <= 8 and not has_long:
         profile["line_pt"] = max(profile["line_pt"], 24)
         profile["stem_space_pt"] = 10
     elif not student:
-        # Tighter teacher edition typography avoids sparse 4-line orphan trailing rubric pages.
-        profile["body_pt"] = min(profile["body_pt"], 10.5)
-        profile["line_pt"] = min(profile["line_pt"], 16.0)
-        profile["gap_pt"] = min(profile["gap_pt"], 2.0)
-        profile["margin_y_mm"] = min(profile["margin_y_mm"], 15)
-        profile["direction_pt"] = min(profile["direction_pt"], 9.5)
-        profile["analysis_line_pt"] = 14.5
-        profile["analysis_after_pt"] = 1.0
+        # Tighter teacher edition typography avoids sparse 4-6 line orphan trailing rubric pages.
+        if ultra_compact:
+            profile["body_pt"] = min(profile["body_pt"], 8.5)
+            profile["line_pt"] = min(profile["line_pt"], 10.8)
+            profile["gap_pt"] = min(profile["gap_pt"], 0.4)
+            profile["margin_y_mm"] = min(profile["margin_y_mm"], 8)
+            profile["margin_x_mm"] = min(profile["margin_x_mm"], 10)
+            profile["direction_pt"] = min(profile["direction_pt"], 8.0)
+            profile["analysis_line_pt"] = 10.5
+            profile["analysis_after_pt"] = 0.4
+        elif compact:
+            profile["body_pt"] = min(profile["body_pt"], 9.2)
+            profile["line_pt"] = min(profile["line_pt"], 12.2)
+            profile["gap_pt"] = min(profile["gap_pt"], 0.8)
+            profile["margin_y_mm"] = min(profile["margin_y_mm"], 10)
+            profile["direction_pt"] = min(profile["direction_pt"], 8.5)
+            profile["analysis_line_pt"] = 11.8
+            profile["analysis_after_pt"] = 0.6
+        else:
+            profile["body_pt"] = min(profile["body_pt"], 10.2)
+            profile["line_pt"] = min(profile["line_pt"], 15.0)
+            profile["gap_pt"] = min(profile["gap_pt"], 1.5)
+            profile["margin_y_mm"] = min(profile["margin_y_mm"], 14)
+            profile["direction_pt"] = min(profile["direction_pt"], 9.2)
+            profile["analysis_line_pt"] = 13.5
+            profile["analysis_after_pt"] = 0.8
     doc = setup_document([], "", None, exam_layout=True, unified=True)
     doc.sections[0].left_margin = doc.sections[0].right_margin = Mm(profile["margin_x_mm"])
     doc.sections[0].top_margin = doc.sections[0].bottom_margin = Mm(profile["margin_y_mm"])
@@ -857,7 +876,7 @@ def render_word_bytes(
             if shared and (student or image_resolver is not None):
                 for block in shared.get("content", []):
                     if block.get("type") == "image":
-                        _picture(doc.add_paragraph(style="TOSStem"), image_resolver, block, compact=bool(compact) or not student)
+                        _picture(doc.add_paragraph(style="TOSStem"), image_resolver, block, compact=bool(compact) or not student, ultra_compact=bool(ultra_compact))
             if (
                 student
                 and kind == "cloze"
