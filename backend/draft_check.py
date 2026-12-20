@@ -950,10 +950,9 @@ def check_paper(
                         earlier["grp_id"],
                     )
 
-    # P1-07: Non-blocking reading frequency check ("两次/多次/反复写到“X”" vs distinct paragraphs in passage).
+    # P1-04/P1-07: Non-blocking reading frequency check (quoted AND unquoted frequency assertions).
     _FREQ_CLAIM_RE = re.compile(r"(?:两|三|多|几|反复)[次处遍][^。！？\n]{0,16}?[“\"「]([^”\"」]{1,8})[”\"」]")
-    passage_by_grp = {gid: p_text for gid, _sid, _stitle, p_text in all_passages}
-    # Use raw passage text from doc for exact paragraph splitting
+    _UNQUOTED_FREQ_RE = re.compile(r"(?:多次|反复|屡次|两次|三次)(?:写到|提到|出现|描绘|刻画|提及)")
     raw_passage_by_grp: dict[str, str] = {
         grp["id"]: (grp.get("passage_body") or "")
         for sec in doc.get("sections", [])
@@ -965,7 +964,10 @@ def check_paper(
         if not raw_p:
             continue
         paras = [ln.strip() for ln in re.split(r"\n+", raw_p) if ln.strip()]
-        for m in _FREQ_CLAIM_RE.finditer(qm["stem"] or ""):
+        stem_str = qm["stem"] or ""
+        matched_quoted = False
+        for m in _FREQ_CLAIM_RE.finditer(stem_str):
+            matched_quoted = True
             kw = m.group(1).strip()
             if not kw:
                 continue
@@ -980,6 +982,48 @@ def check_paper(
                     qm["q_no"],
                     qm["grp_id"],
                 )
+        if not matched_quoted and _UNQUOTED_FREQ_RE.search(stem_str):
+            add_issue(
+                "warning",
+                "reading_frequency_mismatch",
+                qm["id"],
+                "stem",
+                f"第 {qm['q_no']} 题设问含“多次写到/反复出现”等频次断言，请复核原文实际出现段数（避免伪频次前提）。",
+                qm["q_no"],
+                qm["grp_id"],
+            )
+
+    # P1-05: Non-blocking essay vs modern reading topic/imagery overlap soft check.
+    reading_focus_parts: list[str] = []
+    for sec in doc.get("sections", []):
+        st = (sec.get("section_type") or "").lower()
+        if st == "reading" or "现代文" in (sec.get("title") or ""):
+            for grp in sec.get("groups", []):
+                pb = (grp.get("passage_body") or "").strip()
+                if pb:
+                    p_lines = [ln.strip() for ln in pb.splitlines() if ln.strip()]
+                    if p_lines:
+                        reading_focus_parts.append(p_lines[0])
+                        reading_focus_parts.append(p_lines[-1])
+                for rq in grp.get("questions", []):
+                    reading_focus_parts.append(rq.get("stem") or "")
+    reading_focus_text = "\n".join(reading_focus_parts)
+    if reading_focus_text:
+        _ESSAY_TOPIC_RE = re.compile(r"(?:以|围绕|就)\s*[“\"「《]([^”\"」》]{1,6})[”\"」》]\s*(?:为|作)(?:话题|题目|题|主题)")
+        for qm in all_questions_meta:
+            if qm["sec_type"] == "writing" or qm["qtype"] == "writing":
+                for tm in _ESSAY_TOPIC_RE.finditer(qm["stem"] or ""):
+                    topic = tm.group(1).strip()
+                    if topic and topic in reading_focus_text:
+                        add_issue(
+                            "warning",
+                            "essay_reading_theme_overlap",
+                            qm["id"],
+                            "stem",
+                            f"第 {qm['q_no']} 题作文话题“{topic}”直接出现在同卷现代文阅读标题/尾段/题干中，建议更换独立题材避免剧透阅读主旨。",
+                            qm["q_no"],
+                            qm["grp_id"],
+                        )
 
     # P1-10: Non-blocking physics light-rope direction conflict soft check (P2-06: strict same-clause matching).
     for qm in all_questions_meta:

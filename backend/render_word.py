@@ -60,8 +60,36 @@ def filename(subject: str, title: str, audience: str, extension: str) -> str:
     return f"{clean(subject) or '综合'}_{clean(title) or '练习'}_{label}.{extension}"
 
 
+_BARE_LATEX_CMD_RE = re.compile(
+    r"\\(?:sin|cos|tan|cot|theta|alpha|beta|gamma|mu|pi|frac|dfrac|tfrac|sqrt|cdot|times|pm|le|leq|ge|geq|ne|neq|mathrm|text)\b"
+)
+_BARE_LATEX_SPAN_RE = re.compile(
+    r"(?:[A-Za-z0-9_{}^()+\-*/=]*\\[A-Za-z]+(?:\{(?:[^{}]|\{[^{}]*\})*\})*)+"
+    r"(?:[A-Za-z0-9_{}^()+\-*/=]|\\[A-Za-z]+(?:\{(?:[^{}]|\{[^{}]*\})*\})*)*"
+)
+
+
+def _wrap_bare_latex(text: str) -> str:
+    """Wrap undelimited LaTeX math fragments (e.g. mg\\cos\\theta) in $...$ without touching already-delimited spans."""
+    if not text or "\\" not in text:
+        return text
+    parts = re.split(r"((?<!\\)\$\$[^\n$]+\$\$|(?<![\\$])\$[^\n$]+?(?<!\\)\$)", text)
+    for i in range(0, len(parts), 2):
+        seg = parts[i]
+        if "\\" not in seg:
+            continue
+        def _wrap(m: re.Match) -> str:
+            tok = m.group(0)
+            if not _BARE_LATEX_CMD_RE.search(tok):
+                return tok
+            return "$" + tok + "$"
+        parts[i] = _BARE_LATEX_SPAN_RE.sub(_wrap, seg)
+    return "".join(parts)
+
+
 def _native(text: str, style: dict) -> str:
     """Format unambiguous unmarked formulae as well as delimited math."""
+    text = _wrap_bare_latex(text)
     arg = r"\{(?:[^{}\n$]|\{[^{}\n$]*\})+\}"
     text = re.sub(
         r"(?<!\\)\${1,2}[^$\n]+\${1,2}|(?<!\\)\\(?:frac" + arg + arg + r"|mathrm" + arg + r")",
@@ -384,12 +412,19 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
                     p.paragraph_format.keep_with_next = True
         return
     lines = [s.strip() for s in body.splitlines() if s.strip()]
+    _ATTRIBUTION_ENDNOTE_RE = re.compile(
+        r"^(?:[（(]\s*(?:有删改|节选|选自|摘自|改编|作者|原文)[^）)]*[）)]|——\s*(?:选自|摘自|节选))"
+    )
     count = 0
     for pos, line in enumerate(lines):
         role = "Passage"
+        is_endnote = False
         if profile.get("numbered_paragraphs"):
             if "现代文" in title:
-                if pos == 0 and len(lines) > 1 and len(line) < 24 and not re.search(r"[，。？！①]", line):
+                if _ATTRIBUTION_ENDNOTE_RE.match(line):
+                    role = "Passage"
+                    is_endnote = True
+                elif pos == 0 and len(lines) > 1 and len(line) < 24 and not re.search(r"[，。？！①]", line):
                     role = "Article"
                 else:
                     role = "Prose"
@@ -399,7 +434,9 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
             elif "古诗" in title and len(line) < 45:
                 role = "Poem"
         p = doc.add_paragraph(style="TOS" + role)
-        if role == "Passage" and kind in ("reading", "cloze", "grammar"):
+        if is_endnote:
+            p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        elif role == "Passage" and kind in ("reading", "cloze", "grammar"):
             p.paragraph_format.first_line_indent = Pt(2 * profile["body_pt"])
         rich_text(p, _native(line, profile))
         wrap = OxmlElement("w:wordWrap")
@@ -506,12 +543,14 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
             chain.append(p)
     compact = short and lines <= 8 and len(stem) + sum(len(part["text"]) for part in parts) <= 360 and len(parts) <= 3
     has_media_img = any(b.get("type") == "image" for b in payload.get("content", []))
+    has_subpart_stem = bool(parts) or len(chain) >= 2
     for i, p in enumerate(chain):
         p.paragraph_format.keep_together = len(p.text) <= 360
-        p.paragraph_format.keep_with_next = len(stem) <= 360 and bool(
+        p.paragraph_format.keep_with_next = len(stem) <= 500 and bool(
             columns > 1
             or (options and i < len(chain) - 1)
             or (has_media_img and i < len(chain) - 1)
+            or (has_subpart_stem and short and i < len(chain) - 1)
             or compact
             or (parts and profile.get("materials") and len(stem) <= 360)
             or (i == len(chain) - 1 and (parts or short or kind == "writing" or keep_next_question))
@@ -523,7 +562,7 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
                 cell.paragraphs[0].paragraph_format.keep_with_next = True
 
     allocations = part_lines(parts, lines) if short else []
-    keep_whole_parts = bool(short and len(parts) >= 2 and lines <= 12 and len(stem) + sum(len(part["text"]) for part in parts) <= 450)
+    keep_whole_parts = bool(short and len(parts) >= 2 and lines <= 20 and len(stem) + sum(len(part["text"]) for part in parts) <= 520)
     for i, part in enumerate(parts, 1):
         p = doc.add_paragraph(style="TOSPart")
         if len(parts) > 1:

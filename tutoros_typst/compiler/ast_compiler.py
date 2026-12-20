@@ -319,18 +319,45 @@ class _Writer:
                        and isinstance(nodes[end+1], s.ParagraphBlock)
                        and nodes[end+1].print_role in ("Part", "Working", "Line", "Space")):
                     end += 1
-                if has_img_in_group and end <= index + 22:
+                group_chars = sum(
+                    len(getattr(x, "text", ""))
+                    for p in nodes[index:min(len(nodes), end + 1)]
+                    if isinstance(p, s.ParagraphBlock)
+                    for x in p.inlines
+                )
+                has_parts_or_working = end > stop and any(
+                    isinstance(nodes[k], s.ParagraphBlock) and nodes[k].print_role in ("Part", "Working")
+                    for k in range(stop + 1, end + 1)
+                )
+                if has_img_in_group and end <= index + 32 and group_chars <= 600:
                     # P1-08: keep stem + diagram (+ immediate subparts / first working block) intact on one page.
                     wrap_end = end if (end > stop and nodes[end].print_role in ("Line", "Space", "Working", "Part")) else stop
                     value = "\n".join(self.block(p) for p in nodes[index:wrap_end+1])
                     parts.append("#block(width: 100%, breakable: false)[" + value + "]")
                     skip = wrap_end + 1
                     continue
-                if end > stop and end-index <= 22 and nodes[end].print_role in ("Line", "Space", "Working"):
+                if end > stop and end - index <= 32 and group_chars <= 550 and nodes[end].print_role in ("Line", "Space", "Working"):
                     value = "\n".join(self.block(p) for p in nodes[index:end+1])
                     parts.append("#block(width: 100%, breakable: false)[" + value + "]")
                     skip = end + 1
                     continue
+                if has_parts_or_working and group_chars <= 550:
+                    # P1-03: if answer lines are very tall (>32), still keep stem + all subparts + first Working ("解：") together.
+                    first_work_end = stop
+                    for k in range(stop + 1, end + 1):
+                        role_k = nodes[k].print_role if isinstance(nodes[k], s.ParagraphBlock) else ""
+                        if role_k == "Part":
+                            first_work_end = k
+                        elif role_k == "Working":
+                            first_work_end = k
+                            break
+                        else:
+                            break
+                    if first_work_end > index:
+                        value = "\n".join(self.block(p) for p in nodes[index:first_work_end+1])
+                        parts.append("#block(width: 100%, breakable: false)[" + value + "]")
+                        skip = first_work_end + 1
+                        continue
                 if stop+1 < len(nodes) and isinstance(nodes[stop+1], s.TableBlock) and nodes[stop+1].choice_grid:
                     value = "\n".join(self.block(p) for p in nodes[index:stop+2])
                     cg_above = "4pt" if self.profile.compact else "10pt"

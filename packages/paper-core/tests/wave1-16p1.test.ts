@@ -90,9 +90,9 @@ test("Module B: projectDocumentForAudience splits student/teacher diagram images
 test("Module D: prompt redlines include subject establishment and workload guidance", () => {
   const zh = buildAiQuestionPrompt({ subjectId: "chinese", mode: "free", extraRequirements: "语文综合练" });
   assert.match(zh, /踢足球和打篮球/);
-  assert.match(zh, /两个不同自然段/);
+  assert.match(zh, /多次写到/);
   assert.match(zh, /正反合理表态/);
-  assert.match(zh, /题材完全独立/);
+  assert.match(zh, /根\/树\/灯\/家\/守望/);
   assert.match(zh, /60–70 分钟/);
 
   const en = buildAiQuestionPrompt({ subjectId: "english", mode: "free", extraRequirements: "八年级英语" });
@@ -109,8 +109,8 @@ test("Module D: prompt redlines include subject establishment and workload guida
 
   const so = buildAiQuestionPrompt({ subjectId: "zj_social", mode: "free", extraRequirements: "社会材料" });
   assert.match(so, /模拟数据/);
-  assert.match(so, /市舶务/);
-  assert.match(so, /市舶司/);
+  assert.match(so, /最多只出现 1 道题/);
+  assert.doesNotMatch(so, /市舶/);
 
   const ma = buildAiQuestionPrompt({ subjectId: "math", mode: "free", extraRequirements: "函数大题" });
   assert.match(ma, /分步\/小问采分点拆分/);
