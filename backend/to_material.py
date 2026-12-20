@@ -25,15 +25,56 @@ _SUBJECT_NAMES = {
 
 _MATH_BRANCH_SUBJECTS = {"math", "physics", "chemistry", "zj_science"}
 
+_SUBTOTAL_CLAUSE_RE = re.compile(
+    rf"(?:[，,；;]\s*|[（(\[【]\s*)?(?:共(?:计)?|合计|总计|小计)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}(?:\s*[）)\]】])?\s*[。；;]?$"
+)
+_SUBTOTAL_INLINE_RE = re.compile(
+    rf"[（(\[【]\s*(?:共(?:计)?|合计|总计|小计)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
+    rf"|[，,；;]\s*(?:共(?:计)?|合计|总计|小计)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+)
 _RUBRIC_AMBIG_RE = re.compile(
     r"任意|任选|任答|最多|至多|最高|封顶|上限"
     r"|每(?:个|一)?(?:点|条|句|处|空|项|问|小问|要点|步|例|词|方面|答(?:出|对)一[点条句处])"
     r"|(?:扣|减|少得|失)\s*\d"
-    r"|(?:共(?:计)?|合计|总计|总分(?:为)?|满分(?:为)?)\s*\d"
+    r"|(?:总分(?:为)?|满分(?:为)?)\s*\d"
 )
 _EXPLICIT_RUBRIC_SCORE_RE = re.compile(
     rf"(?:(?<![获赢未不少])(?:可?得|给|计|占)|[（(\[【:：]\s*(?:可?得|给|计|占)?)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+    rf"|(?:^|[，,；;\s])(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*(?=[）)\]】。；;]|$)"
 )
+
+
+def _strip_subtotals(item: str) -> tuple[str, list[Decimal]]:
+    """Strip inline/trailing subtotal clauses (e.g. '，共12分') and return (cleaned, subtotals)."""
+    subs: list[Decimal] = []
+
+    def _repl(m: re.Match[str]) -> str:
+        raw = next((g for g in m.groups() if g is not None), None)
+        if raw is not None:
+            subs.append(Decimal(raw))
+        return ""
+
+    cleaned = _SUBTOTAL_INLINE_RE.sub(_repl, item)
+    if cleaned == item:
+        cleaned = _SUBTOTAL_CLAUSE_RE.sub(_repl, item)
+    return cleaned.strip(), subs
+
+
+def extract_explicit_line_score(raw: str) -> Decimal | None:
+    """Extract a single unambiguous per-item score from one rubric line, or None."""
+    item = str(raw or "").strip()
+    if not item:
+        return None
+    cleaned, _ = _strip_subtotals(item)
+    if not cleaned or _RUBRIC_AMBIG_RE.search(cleaned):
+        return None
+    if re.search(r"(?:共(?:计)?|合计|总计|小计)\s*\d", cleaned):
+        return None
+    matches = [next(g for g in m.groups() if g is not None) for m in _EXPLICIT_RUBRIC_SCORE_RE.finditer(cleaned)]
+    if len(matches) != 1:
+        return None
+    val = Decimal(matches[0])
+    return val if val > 0 else None
 
 
 def _parse_explicit_rubric_points(rubric_lines: list[str], score_dec: Decimal) -> list[int | float] | None:
@@ -41,17 +82,29 @@ def _parse_explicit_rubric_points(rubric_lines: list[str], score_dec: Decimal) -
     if not rubric_lines or score_dec <= 0:
         return None
     parsed: list[Decimal] = []
+    running_sub = Decimal("0")
     for raw in rubric_lines:
         item = str(raw or "").strip()
-        if not item or _RUBRIC_AMBIG_RE.search(item):
+        if not item:
             return None
-        matches = _EXPLICIT_RUBRIC_SCORE_RE.findall(item)
+        cleaned, subtotals = _strip_subtotals(item)
+        if not cleaned or _RUBRIC_AMBIG_RE.search(cleaned):
+            return None
+        if re.search(r"(?:共(?:计)?|合计|总计|小计)\s*\d", cleaned):
+            return None
+        matches = [next(g for g in m.groups() if g is not None) for m in _EXPLICIT_RUBRIC_SCORE_RE.finditer(cleaned)]
         if len(matches) != 1:
             return None
         val = Decimal(matches[0])
         if val <= 0:
             return None
         parsed.append(val)
+        running_sub += val
+        if subtotals:
+            if any(st not in (running_sub, sum(parsed, Decimal("0")), score_dec) for st in subtotals):
+                return None
+            if running_sub in subtotals:
+                running_sub = Decimal("0")
     if sum(parsed, Decimal("0")) != score_dec:
         return None
     return [_num(v) for v in parsed]
@@ -403,6 +456,23 @@ def to_material(doc: dict[str, Any], audience: str = "student") -> dict[str, Any
     if use_math_branch:
         material["math_items"] = math_items
     minutes = meta.get("minutes")
+    if not (isinstance(minutes, int) and not isinstance(minutes, bool) and 0 < minutes <= 600):
+        raw_header = str(meta.get("title") or "")
+        sources = doc.get("sources") or []
+        if sources and isinstance(sources[0], dict):
+            raw_src = str(sources[0].get("raw_source") or "")
+            head = re.split(r"(?m)^\s*1\s*[.．、]", raw_src, maxsplit=1)[0]
+            raw_header = f"{raw_header}\n{head}"
+        from backend.print_rules import extract_duration_minutes
+        minutes = extract_duration_minutes(raw_header)
     if isinstance(minutes, int) and not isinstance(minutes, bool) and 0 < minutes <= 600:
         material["minutes"] = minutes
+    grade = str(meta.get("grade") or "").strip()
+    if not grade:
+        m_grade = re.search(r"[一二三四五六七八九1-9]年级|[初高][一二三]", str(meta.get("title") or ""))
+        if m_grade:
+            grade = m_grade.group(0)
+    if grade:
+        material["grade"] = grade
+        material["resolved_spec"]["grade"] = grade
     return material

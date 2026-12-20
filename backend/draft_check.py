@@ -34,6 +34,44 @@ _LEAK_IN_STEM_RE = re.compile(r"(?:参考答案|标准答案|正确答案)\s*[:�
 
 _OBJECTIVE_QTYPES = {"choice", "true_false"}
 _OBJECTIVE_SEC_TYPES = {"choice", "true_false", "cloze", "grammar", "word_bank"}
+_LEADING_CN_SEC_RE = re.compile(r"^[一二三四五六七八九十百]+[、.．]\s*")
+_BARE_NUMBERED_LINE_RE = re.compile(
+    r"^\s*\d+\s*[.．、]\s*(?:[（(\[]\s*\d+\s*[)）\]]\s*(?:_{2,}|＿{2,})?|_{2,}\s*\d*\s*_{0,}|＿{2,}\s*\d*\s*＿{0,}|\[\[\s*\d+\s*\]\])?\s*$"
+)
+_DICTATION_HINT_RE = re.compile(r"默写|补写|名句|诗句|上句|下句|古诗文|填句|填入.{0,4}句")
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+_EQ_HINT_RE = re.compile(r"[=＝→⟶⇌]|->|\\rightarrow|\\xrightarrow|\\rightleftharpoons")
+_GENERIC_STOP_ANSWERS = {
+    "正确", "错误", "对", "错", "是", "否", "true", "false", "t", "f",
+    "以上都是", "以上均正确", "以上说法均正确", "都不正确", "无", "略",
+}
+
+
+def normalize_section_title(title: str) -> str:
+    """Strip leading Chinese section numerals such as '一、' or '五、'."""
+    t = str(title or "").strip()
+    return _LEADING_CN_SEC_RE.sub("", t).strip() or t
+
+
+def find_inline_blank_residuals(student_text: str) -> list[str]:
+    """Return bare numbered lines (e.g. '1. (1)') emitted in rendered student text."""
+    return [line.strip() for line in str(student_text or "").splitlines() if _BARE_NUMBERED_LINE_RE.match(line)]
+
+
+def _norm_leak_text(text: str) -> str:
+    t = str(text or "").strip().lower()
+    t = re.sub(r"\\(?:mathrm|ce|text|mathbf|mathit|mathbb)\{([^}]*)\}", r"\1", t)
+    t = re.sub(r"\\(?:xrightarrow|xleftarrow)(?:\[[^\]]*\])?\{[^}]*\}", "→", t)
+    t = re.sub(r"\\(?:rightarrow|longrightarrow|to)\b", "→", t)
+    t = re.sub(r"\\rightleftharpoons\b", "⇌", t)
+    t = re.sub(r"\\(?:uparrow|downarrow)\b", "", t)
+    t = re.sub(r"->|⟶|＝", lambda m: "→" if m.group(0) in ("->", "⟶") else "=", t)
+    t = re.sub(r"[\s$＄{}^_，,。；;：:、！？!?.．()（）\[\]【】\"'“”‘’↑↓]", "", t)
+    return t
+
+
+def _cjk_len(text: str) -> int:
+    return sum(len(seg) for seg in _CJK_RUN_RE.findall(text))
 _SCORE_UNIT_EXCLUDE_FOLLOW = (
     r"(?!\s*(?:钟|秒|米|贝|之|母|子|别|析|类|解|布|数|值|段|步|量|式|行|句|问|点|层|离|散|割|界|歧|辨|明|裂|支|叉|担|享|配|摊|期|级|批|组|节|项|列|论|角))"
 )
@@ -347,9 +385,30 @@ def check_paper(
                 f"存在未归位原文（{ub.get('reason', '未识别')}），不会进入正式试卷。",
             )
 
+    seen_sections: dict[tuple[str, str], tuple[str, str]] = {}
+    all_questions_meta: list[dict[str, Any]] = []
+    all_passages: list[tuple[str, str, str, str]] = []  # (grp_id, sec_id, sec_title, norm_passage)
+    flagged_bias_sections: set[str] = set()
+    choice_stream: list[tuple[str, str, int, str]] = []  # (sec_id, qid, q_no, letter)
+
     for sec in doc.get("sections", []):
         sec_id = sec["id"]
         sec_type = sec.get("section_type", "general")
+        sec_title = sec.get("title") or ""
+        norm_title = normalize_section_title(sec_title)
+        sec_key = (norm_title, sec_type)
+        if norm_title and not (norm_title == "普通题组" and sec_type == "general"):
+            if sec_key in seen_sections:
+                first_id, first_title = seen_sections[sec_key]
+                add_issue(
+                    "warning",
+                    "duplicate_section",
+                    sec_id,
+                    "title",
+                    f"大题“{sec_title}”（题型 {sec_type}）与“{first_title}”同名同题型重复拆分，建议归位合并（首次出现：{first_id}）。",
+                )
+            else:
+                seen_sections[sec_key] = (sec_id, sec_title)
         if sec_type not in KNOWN_SECTION_TYPES:
             add_issue(
                 "warning",
@@ -359,9 +418,13 @@ def check_paper(
                 f"未识别的大题题型“{sec_type}”，请确认。",
             )
 
+        sec_choice_letters: list[tuple[str, int, str]] = []
+
         for grp in sec.get("groups", []):
             grp_id = grp["id"]
             passage = grp.get("passage_body") or ""
+            if passage.strip():
+                all_passages.append((grp_id, sec_id, sec_title, _norm_leak_text(passage)))
             for err_msg in check_math_syntax(passage):
                 add_issue("error", "broken_math", grp_id, "passage_body", f"共享材料公式异常：{err_msg}", group_id=grp_id)
 
@@ -452,15 +515,29 @@ def check_paper(
 
                 # Subjective / material question scoring-point consistency check (non-blocking warning)
                 if pts is not None and _is_scoring_check_eligible(q, sec_type):
+                    rubric_lines = q.get("rubric") or []
                     rubric_warn = _check_scoring_text_consistency(
                         expected=pts,
                         stem=stem,
                         answers=answers,
                         explanation=q.get("explanation") or "",
-                        rubric=q.get("rubric") or [],
+                        rubric=rubric_lines,
                     )
                     if rubric_warn:
                         add_issue("warning", "rubric_score_mismatch", qid, "rubric", f"第 {q_no} 题：{rubric_warn}", q_no, grp_id)
+                    elif rubric_lines and pts > 0:
+                        from backend.to_material import _parse_explicit_rubric_points, extract_explicit_line_score
+                        explicit_items = [extract_explicit_line_score(line) for line in rubric_lines]
+                        if any(v is not None for v in explicit_items) and _parse_explicit_rubric_points(rubric_lines, pts) is None:
+                            add_issue(
+                                "warning",
+                                "rubric_render_conflict",
+                                qid,
+                                "rubric",
+                                f"第 {q_no} 题：评分要点含显式分值但无法与题分（{pts:g} 分）唯一对齐，渲染将隐藏左侧自动均分以避免双口径冲突。",
+                                q_no,
+                                grp_id,
+                            )
                     for p in subparts:
                         p_pts = p.get("points_value")
                         if p_pts is not None:
@@ -473,6 +550,183 @@ def check_paper(
                             )
                             if p_warn:
                                 add_issue("warning", "rubric_score_mismatch", p["id"], "rubric", f"第 {q_no} 题分问：{p_warn}", q_no, grp_id)
+
+                # Collect metadata for soft whole-paper checks (cross-question leak & choice bias)
+                qtype = (q.get("qtype") or "").strip().lower()
+                all_questions_meta.append({
+                    "q_no": q_no,
+                    "id": qid,
+                    "sec_id": sec_id,
+                    "grp_id": grp_id,
+                    "sec_type": sec_type,
+                    "qtype": qtype,
+                    "stem": stem,
+                    "options": options,
+                    "answers": answers,
+                    "subparts": subparts,
+                })
+                if options and len(answers) == 1 and answers[0].strip().upper() in tuple("ABCDEFGH"):
+                    letter = answers[0].strip().upper()
+                    sec_choice_letters.append((qid, q_no, letter))
+                    choice_stream.append((sec_id, qid, q_no, letter))
+
+        # Non-blocking warning: all >=4 single-choice questions in the same section share the exact same answer letter
+        if len(sec_choice_letters) >= 4 and len({ltr for _, _, ltr in sec_choice_letters}) == 1:
+            same_letter = sec_choice_letters[0][2]
+            flagged_bias_sections.add(sec_id)
+            add_issue(
+                "warning",
+                "choice_answer_bias",
+                sec_id,
+                "answers",
+                f"大题“{sec_title}”共 {len(sec_choice_letters)} 道选择题答案全为 {same_letter}，建议适当打散选项顺序。",
+            )
+
+    # Non-blocking warning: >=4 consecutive single-choice questions share the same answer letter
+    run_start = 0
+    while run_start < len(choice_stream):
+        run_end = run_start + 1
+        while run_end < len(choice_stream) and choice_stream[run_end][3] == choice_stream[run_start][3]:
+            run_end += 1
+        run_len = run_end - run_start
+        if run_len >= 4:
+            first_sec, first_qid, first_no, letter = choice_stream[run_start]
+            last_no = choice_stream[run_end - 1][2]
+            if first_sec not in flagged_bias_sections:
+                add_issue(
+                    "warning",
+                    "choice_answer_bias",
+                    first_qid,
+                    "answers",
+                    f"第 {first_no}–{last_no} 题连续 {run_len} 道选择题答案均为 {letter}，建议检查答案分布。",
+                    first_no,
+                )
+        run_start = run_end
+
+    # Non-blocking warning: cross-question answer leak detection (06/08/09 patterns)
+    seen_leaks: set[tuple[str, str]] = set()
+
+    def _add_leak(qid: str, target_tag: str, msg: str, q_no: int, grp_id: str) -> None:
+        key = (qid, target_tag)
+        if key in seen_leaks:
+            return
+        seen_leaks.add(key)
+        add_issue("warning", "cross_question_leak", qid, "answers", msg, q_no, grp_id)
+
+    for qm in all_questions_meta:
+        q_no = qm["q_no"]
+        qid = qm["id"]
+        grp_id = qm["grp_id"]
+        options = qm["options"]
+        answers = [str(a).strip() for a in qm["answers"] if str(a).strip()]
+        if not answers and qm["subparts"]:
+            answers = [
+                str(a).strip()
+                for p in qm["subparts"]
+                for a in (p.get("answers") or [])
+                if str(a).strip()
+            ]
+        if not answers:
+            continue
+
+        is_dictation = bool(_DICTATION_HINT_RE.search(qm["stem"]))
+
+        # 1) Choice question answer text leaked verbatim in another group's passage (06 pattern)
+        if options and len(answers) == 1:
+            ans_key = answers[0].upper()
+            correct_opt = next((o for o in options if str(o.get("key", "")).upper() == ans_key), None)
+            if correct_opt:
+                c_raw = str(correct_opt.get("text") or "").strip()
+                c_norm = _norm_leak_text(c_raw)
+                if c_norm and c_norm not in _GENERIC_STOP_ANSWERS and (
+                    _cjk_len(c_norm) >= 4 or (len(c_norm) >= 10 and not c_norm.isdigit())
+                ):
+                    distractor_norms = [
+                        _norm_leak_text(o.get("text") or "")
+                        for o in options
+                        if str(o.get("key", "")).upper() != ans_key
+                    ]
+                    for p_grp_id, p_sec_id, p_sec_title, p_norm in all_passages:
+                        if p_grp_id == grp_id or not p_norm:
+                            continue
+                        if c_norm in p_norm and not any(d and d in p_norm for d in distractor_norms):
+                            _add_leak(
+                                qid,
+                                f"passage:{p_grp_id}",
+                                f"第 {q_no} 题正确选项“{c_raw[:24]}”疑似直接出现在其他大题“{p_sec_title}”材料中，可能存在跨题泄答。",
+                                q_no,
+                                grp_id,
+                            )
+            continue
+
+        # 2) Non-choice answer clause leaked verbatim in another group's passage (08/06 patterns)
+        for ans in answers:
+            if ans.lower() in _GENERIC_STOP_ANSWERS:
+                continue
+            clauses = [c.strip() for c in re.split(r"[；;。，,\n|]+", ans) if c.strip()]
+            # Also check the full answer normalized
+            candidates = [ans, *clauses]
+            min_cjk = 4 if is_dictation else 5
+            for cand in candidates:
+                c_norm = _norm_leak_text(cand)
+                if not c_norm or c_norm in _GENERIC_STOP_ANSWERS:
+                    continue
+                if _cjk_len(c_norm) < min_cjk:
+                    continue
+                for p_grp_id, p_sec_id, p_sec_title, p_norm in all_passages:
+                    if p_grp_id == grp_id or not p_norm:
+                        continue
+                    if c_norm in p_norm:
+                        _add_leak(
+                            qid,
+                            f"passage:{p_grp_id}",
+                            f"第 {q_no} 题参考答案“{cand[:28]}”疑似直接出现在其他大题“{p_sec_title}”选段/材料中，可能存在跨题泄答。",
+                            q_no,
+                            grp_id,
+                        )
+                        break
+
+        # 3) Chemical/math equation answer appearing in another question's options or answer (09 pattern)
+        for ans in answers:
+            if not _EQ_HINT_RE.search(ans):
+                continue
+            eq_norm = _norm_leak_text(ans)
+            if len(eq_norm) < 6 or not any(op in eq_norm for op in ("=", "→", "⇌")):
+                continue
+            for other in all_questions_meta:
+                if other["id"] == qid:
+                    continue
+                matched_opt = False
+                for opt in other["options"]:
+                    opt_norm = _norm_leak_text(opt.get("text") or "")
+                    if opt_norm and (eq_norm == opt_norm or (len(eq_norm) >= 8 and eq_norm in opt_norm)):
+                        _add_leak(
+                            qid,
+                            f"opt:{other['id']}",
+                            f"第 {q_no} 题参考答案表达式“{ans[:32]}”直接出现在第 {other['q_no']} 题选项中，可能存在跨题泄答。",
+                            q_no,
+                            grp_id,
+                        )
+                        matched_opt = True
+                        break
+                if matched_opt:
+                    continue
+                other_answers = [str(a).strip() for a in other["answers"] if str(a).strip()]
+                for sp in other["subparts"]:
+                    other_answers.extend(str(a).strip() for a in (sp.get("answers") or []) if str(a).strip())
+                for o_ans in other_answers:
+                    if not _EQ_HINT_RE.search(o_ans):
+                        continue
+                    o_norm = _norm_leak_text(o_ans)
+                    if o_norm and eq_norm == o_norm and other["q_no"] > q_no:
+                        _add_leak(
+                            qid,
+                            f"ans:{other['id']}",
+                            f"第 {q_no} 题与第 {other['q_no']} 题参考答案方程式相同（{ans[:32]}），可能存在重复泄答。",
+                            q_no,
+                            grp_id,
+                        )
+                        break
 
     errors = [i for i in issues if i["level"] == "error"]
     warnings = [i for i in issues if i["level"] == "warning"]

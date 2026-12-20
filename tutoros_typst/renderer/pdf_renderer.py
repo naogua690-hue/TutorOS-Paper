@@ -68,30 +68,65 @@ from pypdf import PdfReader
 _FOOTER_RE = re.compile(r"第\s*\d+\s*页\s*/\s*共\s*\d+\s*页")
 
 
-def _pdf_page_stats(pdf_bytes: bytes) -> tuple[int, int]:
-    """Return (page_count, last_page_non_ws_chars) for sparse-tail detection."""
+def _is_tail_page_visually_blank(pdf_bytes: bytes) -> bool:
+    """Return True if the last page has no body text, no images, and only blank pixels above the footer."""
+    try:
+        import pypdfium2 as pdfium
+        with pdfium.PdfDocument(pdf_bytes) as pdf:
+            if len(pdf) <= 1:
+                return False
+            page = pdf[len(pdf) - 1]
+            bitmap = page.render(scale=0.5)
+            try:
+                pil_img = bitmap.to_pil().convert("L")
+                w, h = pil_img.size
+                # Exclude bottom 10% where footer ("第X页 / 共X页") sits.
+                body_crop = pil_img.crop((0, 0, w, max(1, int(h * 0.90))))
+                lo, _hi = body_crop.getextrema()
+                return lo >= 248
+            finally:
+                bitmap.close()
+                page.close()
+    except Exception:
+        return False
+
+
+def _pdf_page_stats(pdf_bytes: bytes) -> tuple[int, int, bool]:
+    """Return (page_count, last_page_non_ws_chars, is_tail_blank) for blank/sparse-tail detection."""
     try:
         reader = PdfReader(BytesIO(pdf_bytes))
         if not reader.pages:
-            return 0, 0
-        tail = _FOOTER_RE.sub("", reader.pages[-1].extract_text() or "")
-        return len(reader.pages), len(re.sub(r"\s+", "", tail))
+            return 0, 0, False
+        last_page = reader.pages[-1]
+        tail = _FOOTER_RE.sub("", last_page.extract_text() or "")
+        tail_chars = len(re.sub(r"\s+", "", tail))
+        has_images = False
+        try:
+            has_images = bool(last_page.images)
+        except Exception:
+            has_images = False
+        is_blank = (len(reader.pages) > 1 and tail_chars == 0 and not has_images
+                    and _is_tail_page_visually_blank(pdf_bytes))
+        return len(reader.pages), tail_chars, is_blank
     except Exception:
-        return 0, 999
+        return 0, 999, False
 
 
-def _compact_ast_profile(ast: UniversalRenderAST, profile: RenderProfile):
-    """Build a gently tightened copy to pull a short orphan tail back onto the previous page."""
+def _compact_ast_profile(ast: UniversalRenderAST, profile: RenderProfile, *, step: int = 1):
+    """Build a gently tightened copy to pull a blank/orphan tail back onto the previous page."""
     from ..ast.schema import PrintMeasures
 
     new_ast = ast.model_copy(deep=True)
     m = new_ast.header.print_measures or PrintMeasures()
+    y_drop = 3.0 if step == 1 else 6.0
+    ans_drop = 2.0 if step == 1 else 3.5
+    font_drop = 0.5 if step == 1 else 1.2
     new_ast.header.print_measures = m.model_copy(update={
-        "y_mm": max(12.0, round(m.y_mm - 3.0, 1)),
-        "answer_mm": max(6.0, round(m.answer_mm - 2.0, 1)),
+        "y_mm": max(10.0, round(m.y_mm - y_drop, 1)),
+        "answer_mm": max(5.2, round(m.answer_mm - ans_drop, 1)),
     })
     new_profile = profile.model_copy(update={
-        "font_size_pt": max(9.5, round(profile.font_size_pt - 0.5, 1)),
+        "font_size_pt": max(9.0, round(profile.font_size_pt - font_drop, 1)),
     })
     return new_ast, new_profile
 
@@ -149,13 +184,24 @@ class TypstPDFRenderer:
                     result = RenderResult(pdf, selected, (perf_counter()-start)*1000,
                                           list(dict.fromkeys([*notes, *extra])), main)
                     if _allow_compact and profile.mode == "student_exam":
-                        pages, tail_chars = _pdf_page_stats(pdf)
-                        if pages > 1 and tail_chars < 180:
-                            c_ast, c_profile = _compact_ast_profile(ast, profile)
-                            compact_res = self.render(c_ast, c_profile, engine=engine, _allow_compact=False)
-                            c_pages, _ = _pdf_page_stats(compact_res.pdf_bytes)
-                            if 0 < c_pages < pages:
-                                return compact_res
+                        pages, tail_chars, is_blank = _pdf_page_stats(pdf)
+                        if pages > 1 and (is_blank or tail_chars < 180):
+                            best = result
+                            best_pages = pages
+                            best_blank = is_blank
+                            for step in (1, 2):
+                                c_ast, c_profile = _compact_ast_profile(ast, profile, step=step)
+                                compact_res = self.render(c_ast, c_profile, engine=engine, _allow_compact=False)
+                                c_pages, _c_tail, c_blank = _pdf_page_stats(compact_res.pdf_bytes)
+                                if 0 < c_pages < best_pages or (c_pages == best_pages and best_blank and not c_blank):
+                                    best = compact_res
+                                    best_pages = c_pages
+                                    best_blank = c_blank
+                                if not best_blank and best_pages < pages:
+                                    break
+                                if not is_blank and step == 1:
+                                    break
+                            return best
                     return result
                 except Exception as exc:
                     diagnostic = getattr(exc, "diagnostic", None) or str(exc)

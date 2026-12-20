@@ -1176,7 +1176,7 @@ export function Workspace() {
         }:undefined}
         working={setWorking} recent={paperList} offline={runtimeMode==="offline"} open={handleOpenPaper}
         blank={startBlank} back={()=>setScreen("edit")}
-        done={(result,mode,usageNote)=>{
+        done={(result,mode,usageNote,mergeMatchingSections=true)=>{
           try{sessionStorage.removeItem("paper.raw")}catch{}
           const incoming=result.draft
           const create=()=>{
@@ -1186,8 +1186,8 @@ export function Workspace() {
           if(mode==="new"){if(isHome)create();else runWithDirtyGuard(create)}
           else {
             if(mode==="append"){
-              const appended=appendPaper(doc,incoming,result.checks.issues)
-              handleDocChange(appended.doc,[...issues,...appended.issues])
+              const appended=appendPaper(doc,incoming,result.checks.issues,{mergeMatchingSections},issues)
+              handleDocChange(appended.doc,[...appended.existingIssues,...appended.issues])
             }else handleDocChange(updateMeta(incoming,identity(doc.meta)),result.checks.issues)
             setDocumentEpoch(v=>v+1);setScreen("edit");setMobilePane("edit")
           }

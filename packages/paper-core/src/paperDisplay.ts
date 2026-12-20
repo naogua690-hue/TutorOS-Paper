@@ -18,12 +18,28 @@ export function normalizeGrade(grade: string) {
   return grade.replace(/^[1-9](?=年级)/, digit => "一二三四五六七八九"[Number(digit) - 1]);
 }
 
+export function extractDurationMinutes(text: string): number | undefined {
+  const src = String(text || "");
+  if (!src.trim()) return undefined;
+  const patterns = [
+    /(?:限时|时长|用时|时间|建议时间|建议用时|作答时间)\s*[:：]?\s*(\d{1,3})\s*(?:分钟|min(?:utes?)?)/gi,
+    /(\d{1,3})\s*分钟/g,
+  ];
+  for (const pat of patterns) {
+    const matches = [...src.matchAll(pat)].map((m) => Number(m[1])).filter((n) => Number.isInteger(n) && n >= 1 && n <= 600);
+    const unique = new Set(matches);
+    if (unique.size === 1) return [...unique][0];
+  }
+  return undefined;
+}
+
 export function typedConditions(text: string) {
   const grades = new Set((text.match(/[一二三四五六七八九1-9]年级|[初高][一二三]/g) ?? []).map(normalizeGrade));
-  const times = new Set(text.match(/\d+\s*分钟/g));
+  const rawTimes = text.match(/(?:限时|时长|用时)?\s*(\d{1,3})\s*分钟/g) ?? [];
+  const normTimes = new Set(rawTimes.map((t) => `${t.match(/\d+/)?.[0] ?? ""}分钟`).filter((t) => t !== "分钟"));
   return {
     grade: grades.size === 1 ? [...grades][0] : "",
-    duration: times.size === 1 ? [...times][0].replace(/\s/g, "") : "",
+    duration: normTimes.size === 1 ? [...normTimes][0] : "",
   };
 }
 

@@ -1,7 +1,9 @@
 import {
+  gradeFromTitle,
   isBinaryTfOptions,
   mapTfAnswerFromOptions,
 } from "./constants.ts";
+import { extractDurationMinutes } from "./paperDisplay.ts";
 import type {
   OptionKey,
   PaperDocument,
@@ -619,6 +621,9 @@ export function parsePasteTextOffline(
     }
   }
 
+  const inferredGrade = title ? gradeFromTitle(title) : undefined;
+  const headerSlice = `${title}\n${rawSource.split(/^\s*1\s*[.．、]/m)[0] ?? ""}`;
+  const inferredMinutes = extractDurationMinutes(headerSlice);
   const draft: PaperDocument = {
     schema_version: "1.0",
     meta: {
@@ -628,6 +633,8 @@ export function parsePasteTextOffline(
       updated_at: "",
       title: title || "未命名试卷",
       subject_id: subjectId,
+      ...(inferredGrade ? { grade: inferredGrade } : {}),
+      ...(inferredMinutes !== undefined ? { minutes: inferredMinutes } : {}),
       print_profile: {
         preset,
         show_binding_line: showBindingLine,

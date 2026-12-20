@@ -153,6 +153,13 @@ export function isTrueFalseQuestion(
 const INLINE_BLANK_ONLY_STEM_RE =
   /^(?:[（(\[]\s*\d+\s*[)）\]]\s*(?:_{2,}|＿{2,})?|第?\s*\d+\s*(?:空|题)?\s*[.．、]?|_{2,}\s*\d*\s*_{0,}|＿{2,}\s*\d*\s*＿{0,}|\[\[\s*\d+\s*\]\])$/;
 
+const PASSAGE_INLINE_BLANK_TOKEN_RE =
+  /(?:[（(]\s*\d+\s*[)）]\s*(?:_{2,}|＿{2,})|(?:_{2,}|＿{2,})\s*\d+\s*(?:_{2,}|＿{2,})|\[\[\s*\d+\s*\]\])/;
+
+export function passageHasInlineBlanks(passage?: string): boolean {
+  return Boolean(passage && PASSAGE_INLINE_BLANK_TOKEN_RE.test(passage));
+}
+
 export function isPassageInlineBlankOnly(q: {
   stem?: string;
   options?: unknown[];

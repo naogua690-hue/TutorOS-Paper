@@ -593,16 +593,27 @@ def parse_paste_text(
                 }
             )
 
+    meta: dict[str, Any] = {
+        "title": title or "未命名试卷",
+        "subject_id": subject_id or "general",
+        "print_profile": {
+            "preset": preset if preset in ("a4_1", "b4_2") else "a4_1",
+            "show_binding_line": bool(show_binding_line),
+        },
+    }
+    if title:
+        m_grade = re.search(r"[一二三四五六七八九1-9]年级|[初高][一二三]", title)
+        if m_grade:
+            meta["grade"] = m_grade.group(0)
+    raw_head = re.split(r"(?m)^\s*1\s*[.．、]", raw_source, maxsplit=1)[0]
+    from backend.print_rules import extract_duration_minutes
+    detected_minutes = extract_duration_minutes(f"{title}\n{raw_head}")
+    if detected_minutes is not None:
+        meta["minutes"] = detected_minutes
+
     draft_doc = {
         "schema_version": "1.0",
-        "meta": {
-            "title": title or "未命名试卷",
-            "subject_id": subject_id or "general",
-            "print_profile": {
-                "preset": preset if preset in ("a4_1", "b4_2") else "a4_1",
-                "show_binding_line": bool(show_binding_line),
-            },
-        },
+        "meta": meta,
         "sources": [
             {
                 "id": source_id,

@@ -36,7 +36,7 @@ type Props={
   paper?:PaperDocument; variant:string;current:boolean; offline:boolean; recent:PaperListItem[]; profile:PrintProfile
   initial:"home"|"paste"|"add"; subject:string
   resume?:()=>void; open:(id:string)=>void; blank:(subject:string)=>void; back:()=>void
-  done:(result:ParseResponse,mode:string,usageNote?:string)=>void; working:(busy:boolean)=>void
+  done:(result:ParseResponse,mode:string,usageNote?:string,mergeMatchingSections?:boolean)=>void; working:(busy:boolean)=>void
 }
 function remembered(key:string, fallback=""){
   try{return sessionStorage.getItem("paper."+key)??fallback}catch{return fallback}
@@ -80,6 +80,7 @@ export function Start(p:Props){
     setReviewing(true)
   }
   const [pending,setPending]=useState<ParseResponse>()
+  const [appendSeparate,setAppendSeparate]=useState(false)
   const [usageNote,setUsageNote]=useState("")
   const lock=useRef(false)
   const area=useRef<HTMLTextAreaElement>(null)
@@ -177,7 +178,9 @@ export function Start(p:Props){
         const grade=assistant ? assistant.grade : paste ? choices[0] : selectedGrade
         const time=assistant ? assistant.duration : paste ? choices[2] : duration
         if(grade)result.draft.meta.grade=grade
-        if(time||minutes)result.draft.meta.minutes=time?parseInt(time):minutes
+        const parsedTime=time?parseInt(time.replace(/\D+/g,""),10):NaN
+        if(Number.isFinite(parsedTime)&&parsedTime>0)result.draft.meta.minutes=parsedTime
+        else if(minutes)result.draft.meta.minutes=minutes
       }
       if(p.current||warning||truncated||result.summary.unparsed_count){
         setPending(result)
@@ -401,7 +404,15 @@ export function Start(p:Props){
             </div>
           })}
           <div className="reviewActions">
-            {p.current&&<button className="stamp" onClick={()=>p.done(pending,"append",usageNote)}>作为新大题追加</button>}
+            {p.current&&<>
+              <button className="stamp" onClick={()=>p.done(pending,"append",usageNote,!appendSeparate)}>
+                {appendSeparate?"作为独立新大题追加":"追加并归位合并"}
+              </button>
+              <label style={{display:"inline-flex",alignItems:"center",gap:"0.35rem",fontSize:"0.85em",cursor:"pointer"}}>
+                <input type="checkbox" checked={appendSeparate} onChange={e=>setAppendSeparate(e.target.checked)}/>
+                作为独立新大题追加
+              </label>
+            </>}
             <button onClick={()=>p.done(pending,"new",usageNote)}>新建独立试卷</button>
           </div>
           {p.current&&<div className="replacePaper"><button onClick={()=>{if(confirm("替换整卷会移除当前所有题目，确认替换？"))p.done(pending,"replace",usageNote)}}>替换整卷</button></div>}

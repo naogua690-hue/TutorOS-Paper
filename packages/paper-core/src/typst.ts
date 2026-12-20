@@ -1,8 +1,10 @@
 import {
+  getSubjectLabel,
   isBinaryTfOptions,
   isPassageInlineBlankOnly,
   isTrueFalseQuestion,
   normalizeTrueFalseStem,
+  passageHasInlineBlanks,
 } from "./constants.ts";
 import type { FilteredPaperSnapshot, MediaItem } from "./types.ts";
 import { buildStoredZip, type ZipEntry } from "./zip.ts";
@@ -106,6 +108,10 @@ export function snapshotToTypstSource(
   if (snapshot.meta.grade) {
     metaParts.push(`年级：${escTypst(snapshot.meta.grade)}`);
   }
+  const subjLabel = getSubjectLabel(snapshot.meta.subject_id || "general");
+  if (subjLabel && subjLabel !== "通用" && !snapshot.meta.title.includes(subjLabel)) {
+    metaParts.push(`学科：${escTypst(subjLabel)}`);
+  }
   if (typeof snapshot.meta.minutes === "number" && snapshot.meta.minutes > 0) {
     metaParts.push(`建议时长：${snapshot.meta.minutes} 分钟`);
   }
@@ -206,7 +212,8 @@ export function snapshotToTypstSource(
         if (
           snapshot.audience === "student" &&
           grp.passage_body &&
-          ["translation", "grammar", "word_bank"].includes(sec.section_type) &&
+          (["translation", "grammar", "word_bank"].includes(sec.section_type) ||
+            passageHasInlineBlanks(grp.passage_body)) &&
           isPassageInlineBlankOnly(q)
         ) {
           continue;

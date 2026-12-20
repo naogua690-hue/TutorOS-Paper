@@ -449,13 +449,18 @@ class TableClassifier:
                     )
                 )
             return options
+        def _is_essay_marker_row(row):
+            return len(row) == 1 and row[0].colspan == 20 and bool(
+                re.fullmatch(r"\d+\s*字", "".join(n.text for n in row[0].inlines if isinstance(n, TextRun)).strip())
+            )
+
+        essay_rows = [row for row in rows if len(row) == 20 and all(not c.inlines for c in row)]
         if (
             bordered
-            and rows
-            and all(len(row) == 20 for row in rows)
-            and all(not c.inlines for c in cells)
+            and essay_rows
+            and all((len(row) == 20 and all(not c.inlines for c in row)) or _is_essay_marker_row(row) for row in rows)
         ):
-            return AnswerBoxBlock(kind="essay_grid", rows=len(rows))
+            return AnswerBoxBlock(kind="essay_grid", rows=len(essay_rows))
         if (
             bordered
             and len(rows) == 1

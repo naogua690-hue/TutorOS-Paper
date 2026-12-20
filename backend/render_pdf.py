@@ -15,7 +15,7 @@ from tutoros_typst.renderer.fonts import discover_font_dirs
 from tutoros_typst.renderer.pdf_renderer import TypstCompilationError, TypstPDFRenderer
 
 
-RENDERER_VERSION = "p1-word-bridge-v4"
+RENDERER_VERSION = "p1-word-bridge-v5"
 _FONT_VERSION = f"fonts-{len(discover_font_dirs())}"
 
 
@@ -145,18 +145,33 @@ def render_locked_document(
         return out
 
     # P1 locked PDF bridge: Word bytes -> read_edition(...).ast -> TypstPDFRenderer
-    settings = build_render_profile(audience, preset, show_binding_line, compact=bool(compact))
-    with TemporaryDirectory(prefix="tutoros-paper-pdf-") as directory:
-        assets_dir = Path(directory)
-        edition = read_edition(docx_bytes, assets_dir, title)
-        ast = edition.ast
-        if ast.header.integrated_header and "font_size_pt" not in settings.model_fields_set:
-            settings = settings.model_copy(update={"font_size_pt": 9.8 if compact else 12.0})
-        renderer = TypstPDFRenderer(asset_root=assets_dir)
-        try:
-            result = renderer.render(ast, settings)
-        except TypstCompilationError as exc:
-            raise RuntimeError(f"Typst PDF 编译失败：{exc}") from exc
+    from tutoros_typst.renderer.pdf_renderer import _pdf_page_stats
+
+    def _compile_pdf(use_compact: bool) -> tuple[Any, bytes]:
+        c_docx = docx_bytes if (use_compact == bool(compact)) else render_word_bytes(
+            material, audience, image_resolver=image_resolver, compact=use_compact
+        )
+        settings = build_render_profile(audience, preset, show_binding_line, compact=use_compact)
+        with TemporaryDirectory(prefix="tutoros-paper-pdf-") as directory:
+            assets_dir = Path(directory)
+            edition = read_edition(c_docx, assets_dir, title)
+            ast = edition.ast
+            if ast.header.integrated_header and "font_size_pt" not in settings.model_fields_set:
+                settings = settings.model_copy(update={"font_size_pt": 9.8 if use_compact else 12.0})
+            renderer = TypstPDFRenderer(asset_root=assets_dir)
+            try:
+                return renderer.render(ast, settings), c_docx
+            except TypstCompilationError as exc:
+                raise RuntimeError(f"Typst PDF 编译失败：{exc}") from exc
+
+    result, _ = _compile_pdf(bool(compact))
+    if audience == "student" and not compact:
+        pages, _tail, is_blank = _pdf_page_stats(result.pdf_bytes)
+        if pages > 1 and is_blank:
+            compact_result, _ = _compile_pdf(True)
+            c_pages, _c_tail, c_blank = _pdf_page_stats(compact_result.pdf_bytes)
+            if 0 < c_pages < pages or (c_pages == pages and not c_blank):
+                result = compact_result
 
     out = RenderOutput(
         content=result.pdf_bytes,

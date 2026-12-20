@@ -20,7 +20,7 @@ def _answer_area(box):
     if box is None:
         return s.AnswerArea()
     kinds = {"blank": "box", "lined": "lines", "grid": "grid", "essay_grid": "grid"}
-    return s.AnswerArea(kind=kinds[box["kind"]], lines=min(30, box.get("rows", 3)))
+    return s.AnswerArea(kind=kinds[box["kind"]], lines=min(60, box.get("rows", 3)))
 
 
 class LegacyWordPdfASTAdapter:

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from decimal import Decimal
 from io import BytesIO
 from itertools import groupby
+import json
 import re
 from typing import Callable
 
@@ -240,24 +242,70 @@ def _cloze_grid(doc, rows: list[dict], start: int, profile: dict) -> None:
             rich_text(line, prefix + "ABCD"[n] + ". " + option)
 
 
-def _essay_grid(doc, rows: int, cell_mm: float) -> None:
-    grid = doc.add_table(rows=rows, cols=ESSAY_COLUMNS, style="TOSEssay")
+def _set_cell_borders(cell, *, top=None, bottom=None, left="none", right="none") -> None:
+    tcPr = cell._tc.get_or_add_tcPr()
+    borders = OxmlElement("w:tcBorders")
+    for side, spec in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
+        edge = OxmlElement("w:" + side)
+        if spec == "none" or spec is None:
+            edge.set(qn("w:val"), "none")
+        else:
+            sz, color = spec
+            edge.set(qn("w:val"), "single")
+            edge.set(qn("w:sz"), str(sz))
+            edge.set(qn("w:color"), color)
+        borders.append(edge)
+    tcPr.append(borders)
+
+
+def _essay_grid(doc, rows: int, cell_mm: float, *, start_cells: int = 0) -> None:
+    grid = doc.add_table(rows=0, cols=ESSAY_COLUMNS, style="TOSEssay")
     grid.alignment = WD_TABLE_ALIGNMENT.CENTER
     grid.autofit = False
+    tblPr = grid._tbl.tblPr
     borders = OxmlElement("w:tblBorders")
     for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
         edge = OxmlElement("w:" + side)
         for key, value in {"val": "single", "sz": "4", "color": "999999"}.items():
             edge.set(qn("w:" + key), value)
         borders.append(edge)
-    grid._tbl.tblPr.append(borders)
+    tblPr.append(borders)
     for col in grid.columns:
         col.width = Mm(cell_mm)
-    for row in grid.rows:
+    for r_idx in range(1, rows + 1):
+        row = grid.add_row()
         row.height = Mm(cell_mm)
         row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
         for cell in row.cells:
             cell.width = Mm(cell_mm)
+        total_cells = start_cells + r_idx * ESSAY_COLUMNS
+        if total_cells % 200 == 0:
+            m_row = grid.add_row()
+            m_row.height = Mm(3.6)
+            m_row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+            m_row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+            merged = m_row.cells[0]
+            for extra in m_row.cells[1:]:
+                merged = merged.merge(extra)
+            merged.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+            _set_cell_borders(
+                merged,
+                top=(4, "999999"),
+                bottom=(4, "999999") if r_idx < rows else "none",
+                left="none",
+                right="none",
+            )
+            p = merged.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.line_spacing = Pt(9)
+            p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+            run = p.add_run(f"{total_cells}字")
+            run.font.size = Pt(7.5)
+            from docx.shared import RGBColor
+            run.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
 
 
 def _space(doc, count: int, *, working: bool = False, follow: bool = False) -> None:
@@ -282,11 +330,20 @@ def _space(doc, count: int, *, working: bool = False, follow: bool = False) -> N
         )
 
 
+_INLINE_BLANK_TOKEN_RE = re.compile(
+    r"(?:[（(](\d+)[)）]\s*_{2,}|_{2,}(\d+)_{2,}|\[\[(\d+)\]\])"
+)
+
+
+def _passage_has_inline_blank(body: str) -> bool:
+    return bool(body and _INLINE_BLANK_TOKEN_RE.search(body))
+
+
 def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict, q_count: int = 0, show_label: bool = True, keep_with_questions: bool = False) -> None:
     if kind == "reading" and show_label:
         doc.add_paragraph(chr(65 + index), "TOSArticle")
-    if kind in ("cloze", "grammar", "word_bank", "translation"):
-        blank_pat = re.compile(r"(?:[（(](\d+)[)）]\s*_{2,}|_{2,}(\d+)_{2,}|\[\[(\d+)\]\])")
+    if kind in ("cloze", "grammar", "word_bank", "translation") or _passage_has_inline_blank(body):
+        blank_pat = _INLINE_BLANK_TOKEN_RE
         matched_nums = [int(m[1] or m[2] or m[3]) for m in blank_pat.finditer(body)]
         already_global = bool(
             matched_nums
@@ -432,6 +489,7 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
                 cell.paragraphs[0].paragraph_format.keep_with_next = True
 
     allocations = part_lines(parts, lines) if short else []
+    keep_whole_parts = bool(short and len(parts) >= 2 and lines <= 12 and len(stem) + sum(len(part["text"]) for part in parts) <= 450)
     for i, part in enumerate(parts, 1):
         p = doc.add_paragraph(style="TOSPart")
         if len(parts) > 1:
@@ -445,16 +503,16 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         p.paragraph_format.keep_together = len(body) <= 360
         p.paragraph_format.keep_with_next = True
         if short:
-            _space(doc, allocations[i - 1], working=area == "working", follow=compact and lines <= 8 and i < len(parts))
+            _space(doc, allocations[i - 1], working=area == "working", follow=(compact or keep_whole_parts) and i < len(parts))
     if area == "essay_grid":
         height = essay_cell_mm(stem, direction, profile, lines)
         if lines > 45 or (height == 5 and lines > 40):
-            first = lines // 2
-            _essay_grid(doc, first, essay_cell_mm(stem, direction, profile, first))
+            first = max(10, (lines // 20) * 10) if lines >= 40 else lines // 2
+            _essay_grid(doc, first, essay_cell_mm(stem, direction, profile, first), start_cells=0)
             doc.add_paragraph(style="TOSSpace").paragraph_format.page_break_before = True
-            _essay_grid(doc, lines - first, ESSAY_CELL_MM)
+            _essay_grid(doc, lines - first, ESSAY_CELL_MM, start_cells=first * ESSAY_COLUMNS)
         else:
-            _essay_grid(doc, lines, height)
+            _essay_grid(doc, lines, height, start_cells=0)
     elif area in ("working", "lines") and (not parts or not short):
         _space(doc, lines, working=area == "working")
 
@@ -506,10 +564,16 @@ def _teacher(doc, no, q, score, profile, quick):
             label = doc.add_paragraph(method.get("name") or f"解法 {i}", "TOSCriterion")
             label.paragraph_format.keep_with_next = True
         steps = method.get("steps") or []
+        from backend.to_material import extract_explicit_line_score
         for j, step in enumerate(steps):
             sub = doc.add_paragraph(style="TOSCriterion")
-            sub.add_run(f"{step['points']:g} 分　").bold = True
-            rich_text(sub, _native(_teacher_text(step["criterion"]), profile))
+            criterion_raw = _teacher_text(step["criterion"])
+            explicit = extract_explicit_line_score(criterion_raw)
+            if explicit is None or explicit == Decimal(str(step["points"])):
+                sub.add_run(f"{step['points']:g} 分　").bold = True
+            else:
+                sub.add_run("•　").bold = True
+            rich_text(sub, _native(criterion_raw, profile))
             sub.paragraph_format.keep_together = True
             sub.paragraph_format.keep_with_next = j < len(steps) - 1 and len(steps) <= 5
 
@@ -596,8 +660,22 @@ def render_word_bytes(
     meta_p._p.get_or_add_pPr().append(border)
     minutes = material.get("minutes")
     has_minutes = isinstance(minutes, int) and not isinstance(minutes, bool) and 0 < minutes <= 600
+    grade = str(material.get("grade") or spec.get("grade") or "").strip()
+    subject_name = str(spec.get("subject_name") or "").strip()
+    meta_tag = ""
+    if grade and grade not in title:
+        meta_tag += grade
+    if subject_name and subject_name != "综合" and subject_name not in title:
+        meta_tag += subject_name
+    doc.core_properties.category = json.dumps(
+        {"grade": grade, "minutes": minutes if has_minutes else None},
+        ensure_ascii=False,
+    )
     if student:
-        parts = [f"姓名：{name or '________'}", "班级：______", "日期：________"]
+        parts = []
+        if meta_tag:
+            parts.append(meta_tag)
+        parts.extend([f"姓名：{name or '________'}", "班级：______", "日期：________"])
         if has_minutes:
             parts.append(f"时长：{minutes}\u00a0分钟")
         parts.append(f"得分：____/{total:g}\u00a0分")
@@ -605,9 +683,13 @@ def render_word_bytes(
         run = meta_p.add_run(identity)
         run.font.size, run.bold = Pt(10), False
     else:
-        label = f"{'简答版' if audience == 'teacher_quick' else '教师版'} · 共 {total:g} 分"
+        label_parts = []
+        if meta_tag:
+            label_parts.append(meta_tag)
+        label_parts.append(f"{'简答版' if audience == 'teacher_quick' else '教师版'} · 共 {total:g} 分")
         if has_minutes:
-            label += f" · 建议时长 {minutes} 分钟"
+            label_parts.append(f"建议时长 {minutes} 分钟")
+        label = " · ".join(label_parts)
         run = meta_p.add_run(label)
         run.font.size, run.bold = Pt(11), False
 
@@ -688,7 +770,11 @@ def render_word_bytes(
                     if len(solution) <= 9 and sum(len(p.text) for p in solution) <= 450:
                         for p in solution[:-1]:
                             p.paragraph_format.keep_with_next = True
-                elif not (passage and kind in {"translation", "grammar", "word_bank"} and _is_passage_inline_blank_only(q)):
+                elif not (
+                    passage
+                    and (kind in {"translation", "grammar", "word_bank"} or _passage_has_inline_blank(passage))
+                    and _is_passage_inline_blank_only(q)
+                ):
                     _student(
                         doc,
                         image_resolver,

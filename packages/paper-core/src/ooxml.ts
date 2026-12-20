@@ -5,10 +5,12 @@
  */
 
 import {
+  getSubjectLabel,
   isBinaryTfOptions,
   isPassageInlineBlankOnly,
   isTrueFalseQuestion,
   normalizeTrueFalseStem,
+  passageHasInlineBlanks,
 } from "./constants.ts";
 import type { FilteredPaperSnapshot, MediaItem } from "./types.ts";
 import { buildStoredZip, type ZipEntry } from "./zip.ts";
@@ -391,10 +393,21 @@ export function generateMobileDocx(
     }
   };
 
-  const subtitle =
-    snapshot.audience === "student"
-      ? `总分：${snapshot.total_score} 分（学生卷）`
-      : `总分：${snapshot.total_score} 分（${snapshot.audience === "teacher_quick" ? "简答版" : "教师版"}）`;
+  const metaTags: string[] = [];
+  if (snapshot.meta.grade && !snapshot.meta.title.includes(snapshot.meta.grade)) {
+    metaTags.push(snapshot.meta.grade);
+  }
+  const subjLabel = getSubjectLabel(snapshot.meta.subject_id || "general");
+  if (subjLabel && subjLabel !== "通用" && !snapshot.meta.title.includes(subjLabel)) {
+    metaTags.push(subjLabel);
+  }
+  if (typeof snapshot.meta.minutes === "number" && snapshot.meta.minutes > 0) {
+    metaTags.push(`时长 ${snapshot.meta.minutes} 分钟`);
+  }
+  metaTags.push(`总分：${snapshot.total_score} 分`);
+  const audienceLabel =
+    snapshot.audience === "student" ? "学生卷" : snapshot.audience === "teacher_quick" ? "简答版" : "教师版";
+  const subtitle = `${metaTags.join(" · ")}（${audienceLabel}）`;
   bodyBlocks.push(makeParagraph(snapshot.meta.title, true, 30));
   bodyBlocks.push(makeParagraph(subtitle, false, 20));
 
@@ -414,7 +427,8 @@ export function generateMobileDocx(
         if (
           snapshot.audience === "student" &&
           grp.passage_body &&
-          ["translation", "grammar", "word_bank"].includes(sec.section_type) &&
+          (["translation", "grammar", "word_bank"].includes(sec.section_type) ||
+            passageHasInlineBlanks(grp.passage_body)) &&
           isPassageInlineBlankOnly(q)
         ) {
           continue;

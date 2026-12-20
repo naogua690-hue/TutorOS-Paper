@@ -85,38 +85,113 @@ export function removeBlockIssue(issues: CheckIssue[], index: number, before: Pa
   });
 }
 
-export function appendPaper(base:PaperDocument, incoming:PaperDocument, checks:CheckIssue[]){
-  const part=structuredClone(incoming)
-  const ids=new Map<string,string>()
-  function rename(item:{id:string},prefix:string){
-    const id=generateEntityId(prefix)
-    ids.set(item.id,id)
-    item.id=id
+export interface AppendPaperOptions {
+  mergeMatchingSections?: boolean;
+}
+
+export function appendPaper(
+  base: PaperDocument,
+  incoming: PaperDocument,
+  checks: CheckIssue[],
+  options: AppendPaperOptions = {},
+  existingChecks: CheckIssue[] = []
+) {
+  const mergeMatchingSections = options.mergeMatchingSections ?? true;
+  const part = structuredClone(incoming);
+  const ids = new Map<string, string>();
+  function rename(item: { id: string }, prefix: string) {
+    const id = generateEntityId(prefix);
+    ids.set(item.id, id);
+    item.id = id;
   }
-  for(const s of part.sources)rename(s,"src")
-  for(const s of part.sections){
-    rename(s,"sec")
-    for(const g of s.groups){
-      rename(g,"grp")
-      for(const q of g.questions){
-        rename(q,"q")
-        if(q.span)q.span.source_id=ids.get(q.span.source_id)??q.span.source_id
-        for(const sub of q.subparts)rename(sub,"part")
+  for (const s of part.sources) rename(s, "src");
+  for (const s of part.sections) {
+    rename(s, "sec");
+    for (const g of s.groups) {
+      rename(g, "grp");
+      for (const q of g.questions) {
+        rename(q, "q");
+        if (q.span) q.span.source_id = ids.get(q.span.source_id) ?? q.span.source_id;
+        for (const sub of q.subparts) rename(sub, "part");
       }
     }
   }
-  for(const [i,b] of part.unparsed_blocks.entries()){
-    ids.set("unparsed_"+i,"unparsed_"+(base.unparsed_blocks.length+i))
-    b.span.source_id=ids.get(b.span.source_id)??b.span.source_id
-    if(b.after_id)b.after_id=ids.get(b.after_id)??null
+  for (const [i, b] of part.unparsed_blocks.entries()) {
+    ids.set("unparsed_" + i, "unparsed_" + (base.unparsed_blocks.length + i));
+    b.span.source_id = ids.get(b.span.source_id) ?? b.span.source_id;
+    if (b.after_id) b.after_id = ids.get(b.after_id) ?? null;
   }
-  const offset=computeNumbering(base).questionCount
-  const appendedIssues=checks.map(issue=>{
-    const n=issue.question_no ? issue.question_no+offset : undefined
-    return {...issue,entity_id:ids.get(issue.entity_id)??issue.entity_id,
-      group_id:issue.group_id ? ids.get(issue.group_id)??issue.group_id : undefined,
-      question_no:n,message:n ? issue.message.replace(/^第\s*\d+\s*题/,"第 "+n+" 题") : issue.message}
-  })
-  return {issues:appendedIssues,doc:{...base,sources:base.sources.concat(part.sources),sections:base.sections.concat(part.sections),
-    unparsed_blocks:base.unparsed_blocks.concat(part.unparsed_blocks)}}
+
+  const mergedSections = base.sections.map((s) => structuredClone(s));
+  const sectionKey = (s: { title: string; section_type: string }) => {
+    const normTitle = stripLeadingSectionNumeral(s.title);
+    if (!normTitle || (normTitle === "普通题组" && s.section_type === "general")) return "";
+    return `${s.section_type}::${normTitle}`;
+  };
+  const baseByKey = new Map<string, number>();
+  mergedSections.forEach((s, idx) => {
+    const key = sectionKey(s);
+    if (key && !baseByKey.has(key)) baseByKey.set(key, idx);
+  });
+
+  const mergedSectionIds: string[] = [];
+  for (const sec of part.sections) {
+    const key = mergeMatchingSections ? sectionKey(sec) : "";
+    const targetIdx = key ? baseByKey.get(key) : undefined;
+    if (targetIdx !== undefined) {
+      const target = mergedSections[targetIdx];
+      // Preserve explicit question score when merging into a section with a different score_each.
+      for (const g of sec.groups) {
+        for (const q of g.questions) {
+          if (q.points_value == null && sec.score_each != null && sec.score_each !== target.score_each) {
+            q.points_value = sec.score_each;
+          }
+        }
+      }
+      target.groups.push(...sec.groups);
+      mergedSectionIds.push(target.id);
+      ids.set(sec.id, target.id);
+    } else {
+      mergedSections.push(sec);
+      if (key && !baseByKey.has(key)) baseByKey.set(key, mergedSections.length - 1);
+    }
+  }
+
+  const mergedDoc: PaperDocument = {
+    ...base,
+    sources: base.sources.concat(part.sources),
+    sections: mergedSections,
+    unparsed_blocks: base.unparsed_blocks.concat(part.unparsed_blocks),
+  };
+
+  const finalNumbering = computeNumbering(mergedDoc);
+  const remapIssueList = (list: CheckIssue[], mapIds: boolean) =>
+    list.map((issue) => {
+      const entityId = mapIds ? (ids.get(issue.entity_id) ?? issue.entity_id) : issue.entity_id;
+      const groupId = issue.group_id
+        ? mapIds
+          ? (ids.get(issue.group_id) ?? issue.group_id)
+          : issue.group_id
+        : undefined;
+      const mappedNo = finalNumbering.questionNoById[entityId];
+      const n = mappedNo ?? issue.question_no;
+      return {
+        ...issue,
+        entity_id: entityId,
+        group_id: groupId,
+        question_no: n,
+        message: n != null && mappedNo != null
+          ? issue.message.replace(/^第\s*\d+\s*题/, "第 " + n + " 题")
+          : issue.message,
+      };
+    });
+
+  const appendedIssues = remapIssueList(checks, true);
+  const remappedExisting = remapIssueList(existingChecks, false);
+  return {
+    issues: appendedIssues,
+    existingIssues: remappedExisting,
+    mergedCount: mergedSectionIds.length,
+    doc: mergedDoc,
+  };
 }

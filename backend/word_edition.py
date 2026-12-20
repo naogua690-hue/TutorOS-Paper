@@ -9,6 +9,7 @@ from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
+from backend.print_rules import ESSAY_COLUMNS as ESSAY_COLUMNS_DEFAULT
 from backend.exam_engine.assets import AssetStore
 from backend.exam_engine.ast_schema import MathNode, ParagraphBlock, TextRun
 from backend.exam_engine.parsers.docx_xml import NumberingResolver, RunCoalescer, TableClassifier
@@ -174,8 +175,22 @@ def read_edition(raw,assets,title=""):
     native_title = None
     native_identity = False
     printed = doc.core_properties.keywords == "TutorOS/Print:1"
+    header_grade = None
+    header_minutes = None
+    essay_cells_cursor = 0
     if printed:
         header_title = doc.core_properties.title or header_title
+        try:
+            import json
+            cat_data = json.loads(doc.core_properties.category or "{}")
+            if isinstance(cat_data, dict):
+                g_val = str(cat_data.get("grade") or "").strip()
+                header_grade = g_val or None
+                m_val = cat_data.get("minutes")
+                if isinstance(m_val, int) and not isinstance(m_val, bool) and 0 < m_val <= 600:
+                    header_minutes = m_val
+        except (ValueError, TypeError):
+            pass
     for element in doc.element.body:
         if element.tag==qn("w:sectPr"):
             continue
@@ -183,11 +198,41 @@ def read_edition(raw,assets,title=""):
         role = ""
         if element.tag == qn("w:tbl") and printed and getattr(Table(element, doc).style, "style_id", "") == "TOSEssay":
             grid = Table(element, doc)
-            child = schema.TableBlock(essay_rows=len(grid.rows), essay_columns=len(grid.columns),
-                                      essay_cell_mm=round(grid.rows[0].height.mm, 2))
+            writing_rows = [tr for tr in grid._tbl.tr_lst if len(tr.tc_lst) == ESSAY_COLUMNS_DEFAULT]
+            row_count = len(writing_rows) if writing_rows else len(grid.rows)
+            row_h_mm = 7.0
+            try:
+                first_tr = writing_rows[0] if writing_rows else grid.rows[0]._tr
+                tr_h = first_tr.find("./" + qn("w:trPr") + "/" + qn("w:trHeight"))
+                if tr_h is not None and tr_h.get(qn("w:val")):
+                    row_h_mm = round(int(tr_h.get(qn("w:val"))) / 56.6929, 2)
+                else:
+                    row_h_mm = round(grid.rows[0].height.mm, 2)
+            except (AttributeError, IndexError, ValueError, TypeError):
+                row_h_mm = 7.0
+            child = schema.TableBlock(
+                essay_rows=row_count,
+                essay_columns=ESSAY_COLUMNS_DEFAULT,
+                essay_cell_mm=max(1.0, min(15.0, row_h_mm)),
+                essay_start_cells=essay_cells_cursor,
+            )
+            essay_cells_cursor += row_count * ESSAY_COLUMNS_DEFAULT
             children.append(child)
             bindings[id(child)] = (element, child.model_dump())
             continue
+        # Reset essay milestone counter when leaving a single essay (split halves are only separated by an empty page-break TOSSpace).
+        if element.tag == qn("w:p"):
+            _p_chk = Paragraph(element, doc)
+            _is_split_spacer = (
+                printed
+                and getattr(_p_chk.style, "style_id", "") == "TOSSpace"
+                and not _p_chk.text.strip()
+                and bool(_p_chk.paragraph_format.page_break_before)
+            )
+            if not _is_split_spacer:
+                essay_cells_cursor = 0
+        else:
+            essay_cells_cursor = 0
         if element.tag==qn("w:tbl") and printed and getattr(Table(element,doc).style,"style_id","") in ("TOSCloze", "TOSChoices"):
             # Keep the native four columns as a table; legacy table sniffing would flatten them.
             rows = [[schema.TableCell(inlines=adapter._inlines(
@@ -250,6 +295,7 @@ def read_edition(raw,assets,title=""):
             measures = schema.PrintMeasures()
     ast=schema.UniversalRenderAST(document_id=sha256(raw).hexdigest()[:16],
         header=schema.DocumentHeader(title=header_title,subject=doc.core_properties.subject if printed else "",
+             grade=header_grade, duration_minutes=header_minutes,
              show_student_info_bar=not (native_identity or printed), integrated_header=printed, print_measures=measures),
         sections=[schema.SectionBlock(number="",title="",children=children)])
     return WordEdition(ast,doc,bindings,native_title)

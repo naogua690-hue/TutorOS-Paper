@@ -269,10 +269,11 @@ class _Writer:
                         end += 1
                     else:
                         break
-                # Keep short passages and up to 4 following choice/short questions together to avoid orphan tail items.
+                # Keep short passages and following questions together (including short answer lines) to avoid orphan tails.
                 if 0 < passage_chars <= 1200:
                     scan = end
                     valid = True
+                    total_lines = 0
                     while scan < len(nodes) and q_count < 4:
                         cur = nodes[scan]
                         if isinstance(cur, s.ParagraphBlock) and cur.print_role == "Stem":
@@ -282,7 +283,14 @@ class _Writer:
                                 scan += 1
                             if scan < len(nodes) and isinstance(nodes[scan], s.TableBlock) and nodes[scan].choice_grid:
                                 scan += 1
-                            if scan < len(nodes) and isinstance(nodes[scan], s.ParagraphBlock) and nodes[scan].print_role in ("Line", "Space", "Working", "Section"):
+                            line_run = 0
+                            while scan < len(nodes) and isinstance(nodes[scan], s.ParagraphBlock) and nodes[scan].print_role in ("Line", "Space", "Working"):
+                                line_run += 1
+                                scan += 1
+                            total_lines += line_run
+                            if total_lines > 8:
+                                break
+                            if scan < len(nodes) and isinstance(nodes[scan], s.ParagraphBlock) and nodes[scan].print_role == "Section":
                                 break
                         else:
                             break
@@ -304,7 +312,7 @@ class _Writer:
                        and isinstance(nodes[end+1], s.ParagraphBlock)
                        and nodes[end+1].print_role in ("Part", "Working", "Line", "Space")):
                     end += 1
-                if end > stop and end-index <= 14 and nodes[end].print_role in ("Line", "Space"):
+                if end > stop and end-index <= 22 and nodes[end].print_role in ("Line", "Space", "Working"):
                     value = "\n".join(self.block(p) for p in nodes[index:end+1])
                     parts.append("#block(width: 100%, breakable: false)[" + value + "]")
                     skip = end + 1
@@ -342,7 +350,7 @@ class _Writer:
     def table(self, n):
         if n.essay_rows:
             return (f'#answer-area("grid", {n.essay_rows}, columns: {n.essay_columns}, '
-                    f'height-mm: {n.essay_rows * n.essay_cell_mm:g}mm)')
+                    f'height-mm: {n.essay_rows * n.essay_cell_mm:g}mm, start-cells: {n.essay_start_cells})')
         if n.choice_grid:
             cells = ", ".join("[" + self.inlines(c.inlines) + "]" for row in n.rows for c in row)
             above = "1.5pt" if self.profile.compact else "3pt"

@@ -47,15 +47,32 @@ def print_profile(base, *, compact: bool = False):
 ESSAY_COLUMNS = 20
 ESSAY_CELL_MM = 7
 ESSAY_ROWS = 30
+ESSAY_MIN_ROWS = 10
+
+
+def extract_duration_minutes(text: str) -> int | None:
+    """Extract a plain-language exam duration (1..600 min) from title/header/request text."""
+    src = str(text or "")
+    if not src.strip():
+        return None
+    for pat in (
+        r"(?:限时|时长|用时|时间|建议时间|建议用时|作答时间)\s*[:：]?\s*(\d{1,3})\s*(?:分钟|min(?:utes?)?)",
+        r"(\d{1,3})\s*分钟",
+    ):
+        matches = {int(v) for v in re.findall(pat, src, re.I) if 1 <= int(v) <= 600}
+        if len(matches) == 1:
+            return next(iter(matches))
+    return None
 
 
 def essay_cell_mm(stem, direction, profile, rows=ESSAY_ROWS):
-    # Reserve title, directions and wrapped prompt lines on A4 before sizing the squares.
+    # Reserve title, directions, milestone marker strips and wrapped prompt lines on A4.
     width = 210 - 2 * profile["margin_x_mm"]
     chars = max(1, int(width / (profile["body_pt"] * 25.4 / 72)) - 2)
     lines = sum(max(1, ceil(len(line) / chars)) for line in (direction + "\n" + stem).splitlines())
-    available = 297 - 2 * profile["margin_y_mm"] - 22 - lines * profile["line_pt"] * 25.4 / 72
-    return max(5, min(ESSAY_CELL_MM, int(available * 10 / rows) / 10))
+    marker_mm = (rows // 10) * 3.8
+    available = 297 - 2 * profile["margin_y_mm"] - 22 - marker_mm - lines * profile["line_pt"] * 25.4 / 72
+    return max(5, min(ESSAY_CELL_MM, int(available * 10 / max(1, rows)) / 10))
 
 
 _CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -91,6 +108,10 @@ def _writing_lines(q, stem, profile):
         if profile.get("numbered_paragraphs"):
             if limit >= 400:
                 return "essay_grid", max(ESSAY_ROWS, ceil((limit + 180) / ESSAY_COLUMNS))
+            if limit >= 200:
+                return "essay_grid", max(12, ceil((limit + 60) / ESSAY_COLUMNS))
+            if limit >= 30:
+                return "essay_grid", ESSAY_MIN_ROWS
             return "lines", max(3, min(14, ceil(limit / 30) + 1))
         if limit >= 80:
             return "lines", max(10, min(16, ceil(limit / 9) + 2))
@@ -193,6 +214,11 @@ def answer_area(q, kind, profile):
         return style, min(60, count) if type(count) is int and count > 0 else default
     if kind == "writing":
         return _writing_lines(q, stem, profile)
+    options = q.get("options") or []
+    is_tf = is_true_false_question(q, kind)
+    section_title = q.get("section_title") or ""
+    if not options and not is_tf and re.search(r"病句|修改下列?病句|修改病句", f"{section_title}\n{stem}"):
+        return "lines", 2
     if kind == "task_reading" and "____" in stem and not re.search(r"回答|简述|写出|说明|解释", stem):
         ans = "".join(str(a).strip() for a in (q.get("answers") or []))
         if not ans or (len(ans) == 1 and ans.upper() in "ABCDE"):
@@ -205,9 +231,23 @@ def answer_area(q, kind, profile):
         extra = 2 if re.search("分析|论述|证明|推导|说明理由|解释原因", actions) else 0
         return ("working" if working else "lines"), max(profile["solution_lines"], len(parts) * 2,
             min(30, ceil(score * 0.8) + extra), (payload.get("work_lines") or 0) if working else 0)
+    if kind == "reading" and not options and not is_tf:
+        parts = payload.get("subparts") or []
+        score = q.get("points_value") or sum(p.get("points") or 0 for p in parts)
+        actions = stem + "".join(p.get("text", "") for p in parts)
+        has_blank_only = bool(re.search(r"_{2,}|＿{2,}", stem)) and not re.search(
+            r"简述|说明|分析|概括|回答|写出|翻译|谈谈|解释|原因|理由|作用|含义|启示|赏析|[？?]",
+            actions,
+        )
+        if not has_blank_only:
+            by_score = ceil(score * 0.7) if score > 0 else 3
+            rows = max(3, min(8, max(by_score, len(parts) * 2))) if parts else max(3, min(6, by_score))
+            return "lines", rows
+    if kind == "translation" and not options and not is_tf and not (q.get("passage_body") and not stem.strip()):
+        score = q.get("points_value") or 0
+        return "lines", max(2, min(4, ceil(score * 0.7) if score > 0 else 2))
     if kind == "general":
-        options = q.get("options") or []
-        if not options and not is_true_false_question(q, kind):
+        if not options and not is_tf:
             parts = payload.get("subparts") or []
             score = q.get("points_value") or sum(p.get("points") or 0 for p in parts)
             actions = stem + "".join(p.get("text", "") for p in parts)
@@ -244,7 +284,7 @@ def part_lines(parts, lines):
 
 def section_break(kind, first, profile, previous):
     area, lines = answer_area(first, kind, profile)
-    return previous and (kind == "cloze" or area == "essay_grid" or
+    return previous and (kind == "cloze" or (area == "essay_grid" and lines >= 20) or
                          (kind == "writing" and area == "lines" and lines >= 10))
 
 
@@ -252,6 +292,8 @@ def print_instruction(base, kind):
     rules = []
     if kind in {"choice", "reading"}:
         rules.append("给足条件与设问，不拆到 parts。题干不直接给答案。逐项代回确认只有一个正确选项。每个选项独立，不用“以上皆是”等依赖顺序的选项。解析按内容说明理由，不引用选项字母。")
+    if kind == "reading":
+        rules.append("阅读理解设问中的前提、引用原话和人物动作须能在原文中准确定位，避免无据引申。")
     if base == "english" and kind == "choice":
         rules.append("完整读回填好答案的句子，核对动词与修饰语、词性和比较范围。每题一空，排除同样成立的口语变体。")
     if kind == "fill":
@@ -259,14 +301,14 @@ def print_instruction(base, kind):
     if kind == "writing":
         rules.append("题面明写字数范围、情境与具体任务。范文和采分点只放在教师答案中。")
     if base == "chinese" and kind == "short_answer":
-        rules.append("同篇文本只在本组 passage 给一次，按自然段或诗行换行，不预编段号；题干只写设问。")
+        rules.append("同篇文本只在本组 passage 给一次，按自然段或诗行换行，不预编段号；题干只写设问。同音字/形近字辨析题请提供备选字或拼音，避免无提示多解。")
     if base == "zj_social" and kind == "short_answer":
         rules.append("材料一、材料二各起一段放在 stem，给具体事实和必要年份。小问放在 parts，不在 stem 重复。"
                      "参考答案按小问列出关键词、证据及采分点，各点换行。")
     if base in {"physics", "chemistry", "zj_science"}:
-        rules.append(r"量符号用数学斜体，单位、化学式元素用 \mathrm 正体，数字下标规范。计算题给足常数和单位。实验写清预处理、控制变量和观测条件，结论不能超出证据。")
+        rules.append(r"量符号用数学斜体，单位、化学式元素用 \mathrm 正体，数字下标规范。计算题给足常数、方向、初始状态和单位，确保条件齐全、答案唯一。实验写清预处理、控制变量、点数/段数一致与观测条件，结论不能超出证据。")
     if base == "math":
-        rules.append(r"分式写 \frac{分子}{分母}，根式写 \sqrt{}，方程组用 cases，变量与标准函数分开。")
+        rules.append(r"分式写 \frac{分子}{分母}，根式写 \sqrt{}，方程组用 cases，变量与标准函数分开。注意标明定义域与取值范围，确保条件齐全、答案唯一。")
     return "\n".join(rules)
 
 
