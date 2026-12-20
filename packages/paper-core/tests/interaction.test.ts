@@ -4,23 +4,56 @@ import assert from "node:assert/strict";
 import { parsePasteTextOffline } from "../src/parser.ts";
 import { importHint, appendPaper, removeBlockIssue } from "../src/importHints.ts";
 import { computeNumbering } from "../src/numbering.ts";
-import { externalPrompt, teachingBrief, buildAiQuestionPrompt, directPrompt, promptRequirement, supplementContext } from "../src/prompt.ts";
+import { externalPrompt, teachingBrief, buildAiQuestionPrompt, directPrompt, inferSubjectFromText, mergeFollowupRequirement, promptRequirement, regionSpecContextLine, supplementContext } from "../src/prompt.ts";
 
 const quiz = "七年级英语小测\n一、填空题（每题2分）\n1. I ____ (go) home yesterday.\n答案：went\n2. She ____ (see) a bird yesterday.\n答案：saw";
 const parse = (raw = quiz) => parsePasteTextOffline(raw).draft;
 
 test("interaction: direct prompt keeps both ends and edits inside protocol, including blueprint", () => {
-  const brief = teachingBrief("过去时", ["学科：英语"]);
-  assert.equal(directPrompt(externalPrompt(brief)), brief);
-  for (const full of [externalPrompt(brief), buildAiQuestionPrompt({
-    subjectId: "english", mode: "blueprint", sections: [{sectionType:"fill", count:2, scoreEach:2}],
-  })]) {
+  const brief = teachingBrief("过去时", ["学科：英语", regionSpecContextLine("本地测试", "示例教材", "1. 阅读2篇\n2. 写作1篇")]);
+  const fullExt = externalPrompt(brief);
+  const directExt = directPrompt(fullExt);
+  // External copy keeps anchor and output protocol intact.
+  assert.match(fullExt, /【三、极简好题示范锚点】/);
+  assert.match(fullExt, /【四、严格输出协议】/);
+  // Direct JSON payload strips anchor and output protocol, keeping requirements, redlines and region spec.
+  assert.doesNotMatch(directExt, /【三、极简好题示范锚点】/);
+  assert.doesNotMatch(directExt, /【四、严格输出协议】/);
+  assert.match(directExt, /【一、需求锁定】/);
+  assert.match(directExt, /【二、学科实操硬红线】/);
+  assert.match(directExt, /阅读2篇/);
+  assert.match(directExt, /过去时/);
+  assert.ok(directExt.length < brief.length);
+  assert.ok(directExt.length < fullExt.length * 0.65);
+  assert.equal(directPrompt(brief), directExt);
+
+  // Edited anchor is teacher text and must be kept verbatim.
+  const editedAnchor = brief.replace("日常英语小练", "老师自改锚点");
+  assert.equal(directPrompt(editedAnchor), editedAnchor);
+
+  const blueprintFull = buildAiQuestionPrompt({
+    subjectId: "english", mode: "blueprint", topic: "时态",
+    sections: [{sectionType:"fill", count:2, scoreEach:2}, {sectionType:"reading", count:3, scoreEach:2}],
+  });
+  // External blueprint keeps trailing plain-text template intact.
+  assert.match(blueprintFull, /大题：填空题 \| 填空题 \| 2（共 2 题）/);
+  assert.match(blueprintFull, /材料：\n<连贯短文>\n材料结束\n组结束/);
+
+  for (const full of [fullExt, blueprintFull]) {
     const edited = "前段甲\n" + full + "\n末尾乙";
     const request = directPrompt(edited);
     assert.ok(request.startsWith("前段甲") && request.endsWith("末尾乙"));
+    assert.doesNotMatch(request, /【三、极简好题示范锚点】/);
+    assert.doesNotMatch(request, /【四、严格输出协议】/);
+    assert.doesNotMatch(request, /大题：填空题 \| 填空题 \| 2（共 2 题）/);
+    assert.doesNotMatch(request, /<连贯短文>/);
     const middle = edited.replace("严格输出协议", "严格输出协议 · 手改丙");
     assert.equal(directPrompt(middle), middle);
-    if (full.includes("共 2 题")) assert.match(request, /共 2 题/);
+    if (full.includes("共 5 题")) {
+      assert.match(request, /填空题 2 题/);
+      assert.match(request, /阅读理解 3 题/);
+      assert.match(request, /共 5 题/);
+    }
   }
 });
 
@@ -108,4 +141,62 @@ test("interaction: adopting marks clears only resolved missing-score warnings be
   const marked = importHint(titled,0)!.apply();
   assert.deepEqual(removeBlockIssue(remaining,0,titled,marked),unrelated);
   assert.equal(appendPaper(doc,titled,remaining).issues[0].entity_id,"unparsed_2");
+});
+
+test("wave3: standalone 每题2分 line offers one-click score adoption and clears warnings", () => {
+  for (const scoreLine of ["每题2分", "每题 2 分", "（每题 2 分）"]) {
+    const raw = `七年级数学小测\n${scoreLine}\n1. 计算 1+1。\n答案：2\n2. 计算 2+2。\n答案：4`;
+    const doc = parse(raw);
+    const hint = importHint(doc, 1);
+    assert.ok(hint, scoreLine);
+    assert.equal(hint.label, "每题设为 2 分");
+    const [qa, qb] = doc.sections[0].groups.map(g => g.questions[0].id);
+    const missingA: CheckIssue = { level: "warning", code: "score_check", entity_id: qa, field: "points_value", message: "第 1 题：该题缺少分值，请核对。" };
+    const missingB: CheckIssue = { level: "warning", code: "score_check", entity_id: qb, field: "points_value", message: "第 2 题：该题缺少分值，请核对。" };
+    const unparsed0: CheckIssue = { level: "warning", code: "unparsed_block", entity_id: "unparsed_0", field: "raw", message: "未归位0" };
+    const unparsed1: CheckIssue = { level: "warning", code: "unparsed_block", entity_id: "unparsed_1", field: "raw", message: "未归位1" };
+    const scored = hint.apply();
+    assert.equal(computeNumbering(scored).totalScore, 4);
+    assert.equal(scored.unparsed_blocks.length, 1);
+    const remaining = removeBlockIssue([unparsed0, unparsed1, missingA, missingB], 1, doc, scored);
+    assert.deepEqual(remaining, [unparsed0]);
+  }
+  assert.equal(importHint(parse("每题2分\n1. A\n二、选择题（每题5分）\n2. B"), 0), undefined);
+});
+
+test("wave3: clarify follow-up merges into requirement header and re-infers subject", () => {
+  const initial = "帮我出几道期中复习题";
+  const reply = "老师补充：初一数学有理数加减混合运算，来4道计算题";
+  assert.equal(inferSubjectFromText(initial), undefined);
+  const inferred = inferSubjectFromText(initial + "\n" + reply);
+  assert.equal(inferred, "math");
+
+  const full = "前段甲\n" + externalPrompt(teachingBrief(initial, [])) + "\n末尾乙";
+  const merged = mergeFollowupRequirement(full, reply, inferred);
+  const direct = directPrompt(merged);
+  assert.ok(direct.startsWith("前段甲") && direct.endsWith("末尾乙"));
+  assert.match(direct, /学科：数学/);
+  const reqIdx = direct.indexOf("【本次教师原话，最高优先】");
+  const replyIdx = direct.indexOf(reply);
+  const redlineIdx = direct.indexOf("【二、学科实操硬红线】");
+  assert.ok(reqIdx >= 0 && reqIdx < replyIdx && replyIdx < redlineIdx);
+  assert.equal(promptRequirement(merged).value, `${initial}\n${reply}`);
+});
+
+test("wave3: supplementContext summarizes up to 15 stems per section and requests TF balance", () => {
+  const lines = ["标题：社会随堂练习", "大题：判断题 | 判断题 | 2"];
+  for (let i = 1; i <= 17; i++) {
+    lines.push(`${i}. 这是第${i}道用于检验去重摘要长度与覆盖范围的判断题干内容测试。`);
+    lines.push("答案：" + (i % 2 === 0 ? "正确" : "错误"));
+  }
+  const doc = parse(lines.join("\n"));
+  const ctx = supplementContext(doc);
+  for (let i = 1; i <= 15; i++) {
+    assert.ok(ctx.includes(`${i}. 这是第${i}道`), `missing question ${i}`);
+  }
+  assert.ok(!ctx.includes("16. 这是第16道"));
+  assert.match(ctx, /另有 2 题略/);
+  assert.match(ctx, /不重复已有小题/);
+  assert.match(ctx, /兼顾“正确”与“错误”/);
+  assert.ok(!ctx.includes("答案："));
 });

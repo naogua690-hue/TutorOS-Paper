@@ -5,14 +5,17 @@ import { SUBJECT_OPTIONS, gradeFromTitle, stripLeadingSectionNumeral } from "./c
 import { defaultQtype, normalizeSectionType } from "./parser.ts";
 
 const headingPattern = /^([^（）()，,。:：]{1,24}?)\s*[（(]?\s*每(?:小)?题\s*(\d+(?:\.\d+)?)\s*分\s*[）)]?$/;
+const standaloneScorePattern = /^[（(]?\s*每(?:小)?题\s*(\d+(?:\.\d+)?)\s*分\s*[）)]?[。；;]?$/;
 
 export function importHint(doc: PaperDocument, index: number) {
   const block = doc.unparsed_blocks[index];
   const text = block.raw.trim();
   const source = doc.sources.find(s => s.id === block.span.source_id);
   if (!source || !text || /[\r\n]/.test(text)) return;
-  const heading = stripLeadingSectionNumeral(text).match(headingPattern);
-  if (!heading) {
+  const stripped = stripLeadingSectionNumeral(text);
+  const heading = stripped.match(headingPattern);
+  const standalone = heading ? null : stripped.match(standaloneScorePattern);
+  if (!heading && !standalone) {
     if (!source.raw_source.trimStart().startsWith(text) || block.after_id || text.length > 64 ||
         !/试卷|练习|检测|测试|小测|考试|作业|测验|复习|周测|月考|[卷题]$/.test(text) ||
         /每题|分[）)]?$|^[一二三四五六七八九十]+、/.test(text)) return;
@@ -25,10 +28,11 @@ export function importHint(doc: PaperDocument, index: number) {
       return { ...doc, meta, unparsed_blocks: doc.unparsed_blocks.filter(b => b !== block) };
     }};
   }
-  const title = heading[1].trim();
-  const score = Number(heading[2]);
-  const [type, known] = normalizeSectionType(title, title);
-  if (!known || !Number.isFinite(score) || score <= 0) return;
+  const title = heading ? heading[1].trim() : "";
+  const score = Number((heading ?? standalone)![heading ? 2 : 1]);
+  if (!Number.isFinite(score) || score <= 0) return;
+  const [type, known] = heading ? normalizeSectionType(title, title) : ["general", true] as const;
+  if (!known) return;
   // A shared passage is indivisible. Never apply a heading to later sections or another paste.
   const follows = (span?: typeof block.span) => span && span.source_id === block.span.source_id && span.start >= block.span.end;
   const section = doc.sections.find(s => s.groups.some(g => follows(g.questions[0]?.span)));
@@ -36,6 +40,14 @@ export function importHint(doc: PaperDocument, index: number) {
       section.title !== "普通题组" || !follows(section.groups[0]?.questions[0]?.span)) return;
   if (doc.unparsed_blocks.some(b => b !== block && b.span.source_id === block.span.source_id &&
       /每(?:小)?题|^[一二三四五六七八九十]+、/.test(b.raw.trim()))) return;
+  if (standalone) {
+    return { kind: "heading" as const, label: "每题设为 " + score + " 分", apply() {
+      return {
+        ...doc, unparsed_blocks: doc.unparsed_blocks.filter(b => b !== block),
+        sections: doc.sections.map(s => s !== section ? s : { ...s, score_each: score }),
+      };
+    }};
+  }
   return { kind: "heading" as const, label: "设为" + title + "，每题 " + score + " 分", apply() {
     return {
       ...doc, unparsed_blocks: doc.unparsed_blocks.filter(b => b !== block),

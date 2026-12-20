@@ -6,7 +6,7 @@ import { formatDraftTime, formatTokenUsage, gradeForStage, humanizeProtocolLine,
 import {useConnection} from "./Connection"
 import {RegionSpecDialog,type RegionSpecItem} from "./RegionSpecDialog"
 import {RegionPicker} from "./RegionPicker"
-import { teachingModes, teachingBrief, externalPrompt, directPrompt, supplementContext, regionSpecContextLine } from "../../../packages/paper-core/src/prompt"
+import { teachingModes, teachingBrief, externalPrompt, directPrompt, inferSubjectFromText, mergeFollowupRequirement, promptRequirement, supplementContext, regionSpecContextLine } from "../../../packages/paper-core/src/prompt"
 import { importHint, removeBlockIssue } from "../../../packages/paper-core/src/importHints"
 import { computeNumbering } from "../../../packages/paper-core/src/numbering"
 import { PromptReview, type PromptDraft } from "./PromptReview"
@@ -86,16 +86,13 @@ export function Start(p:Props){
   const originalQuestion=useRef<HTMLTextAreaElement>(null)
   const stationeryRef=useRef<HTMLElement>(null)
   const replyInputRef=useRef<HTMLInputElement>(null)
-  const inferred=SUBJECT_OPTIONS.find(o=>text.includes(o.label))?.value
-  const kind=subject||inferred||"general"
-  const pages=usePages(p.offline,!paste&&!assistant&&!busy)
   const [region,setRegion]=useState(()=>remembered("region"))
-  const [edition,setEdition]=useState(()=>remembered("edition."+kind))
+  const [edition,setEdition]=useState(()=>remembered("edition."+(subject||inferSubjectFromText(text)||"general")))
   const [matchedSpec,setMatchedSpec]=useState<RegionSpecItem|null>(null)
   const [unmatchedGradeCount,setUnmatchedGradeCount]=useState(0)
   const [specDialogOpen,setSpecDialogOpen]=useState(false)
   const [specTick,setSpecTick]=useState(0)
-  const lastKind=useRef(kind)
+  const lastKind=useRef(subject||inferSubjectFromText(text)||"general")
   const [unit,setUnit]=useState("")
 
   const [stageNote,setStageNote]=useState("")
@@ -104,6 +101,9 @@ export function Start(p:Props){
   const [followup,setFollowup]=useState("")
   const [question,setQuestion]=useState("")
   const [reply,setReply]=useState("")
+  const mergedRequirement=[text.trim(),followup.trim()].filter(Boolean).join("\n")
+  const inferred=inferSubjectFromText(mergedRequirement)
+  const kind=subject||inferred||"general"
   useEffect(()=>{
     stationeryRef.current?.scrollTo({top:0,behavior:"auto"})
     if(question&&!paste)replyInputRef.current?.focus({preventScroll:true})
@@ -143,18 +143,23 @@ export function Start(p:Props){
     lastKind.current=kind
     setEdition(next)
   },[kind,edition])
+  const pages=usePages(p.offline,!paste&&!assistant&&!busy)
   const regionNote=regionSpecContextLine(region,edition,activeSpec?.spec_text||"","已套用地区模板")
+  function buildContext(activeKind:string){
+    const activeSubjectContext=activeKind!=="general"?"学科："+getSubjectLabel(activeKind):""
+    return [
+      activeSubjectContext,
+      region.trim()?"地区："+region.trim():"",
+      edition.trim()?"教材："+edition.trim():"",
+      unit.trim()?"单元或考点："+unit.trim():"",
+      ...choices,scene?scene+"："+teachingModes[scene].goal:"",
+      regionNote, p.paper&&!p.variant?supplementContext(p.paper):"",
+    ].filter(Boolean)
+  }
   const subjectContext=kind!=="general"?"学科："+getSubjectLabel(kind):""
-  const context=[
-    subjectContext,
-    region.trim()?"地区："+region.trim():"",
-    edition.trim()?"教材："+edition.trim():"",
-    unit.trim()?"单元或考点："+unit.trim():"",
-    ...choices,scene?scene+"："+teachingModes[scene].goal:"",
-    regionNote, p.paper&&!p.variant?supplementContext(p.paper):"", followup
-  ].filter(Boolean)
+  const context=buildContext(kind)
   const source=[scene==="错题变式"?ref:"",pages.source].filter(Boolean).join("\n")
-  const brief=teachingBrief(text,context,source)
+  const brief=teachingBrief(mergedRequirement,context,source)
   const prompt=externalPrompt(brief)
 
   useEffect(()=>{if(!p.variant)remember(wishKey,text)},[text,wishKey,p.variant])
@@ -229,15 +234,28 @@ export function Start(p:Props){
       if(saved.original===prompt){openDraft(0);void generate(directPrompt(saved.full));return}
       if(!confirm("本次只发送当前要求，手改提示词仍保留在本机。继续出题？"))return
     }
-    void generate(brief)
+    void generate(directPrompt(brief))
   }
   function submitReply(){
     if(!reply.trim()||lock.current)return
     const addition="老师补充："+reply.trim()
-    if(assistant)storeDrafts([{...assistant,full:assistant.full+"\n"+addition},...drafts.slice(1)])
-    else setFollowup([followup,addition].filter(Boolean).join("\n"))
     setReply("");setQuestion("")
-    void generate((assistant?directPrompt(assistant.full):brief)+"\n"+addition)
+    if(assistant){
+      const baseReq=promptRequirement(assistant.full).value
+      const nextSubject=assistant.subject!=="general"
+        ? assistant.subject
+        : (inferSubjectFromText([baseReq,addition].filter(Boolean).join("\n"))||"general")
+      const nextFull=mergeFollowupRequirement(assistant.full,addition,nextSubject)
+      storeDrafts([{...assistant,full:nextFull,subject:nextSubject},...drafts.slice(1)])
+      void generate(directPrompt(nextFull),nextSubject)
+      return
+    }
+    const nextFollowup=[followup,addition].filter(Boolean).join("\n")
+    const nextRequirement=[text.trim(),nextFollowup].filter(Boolean).join("\n")
+    const nextKind=subject||inferSubjectFromText(nextRequirement)||"general"
+    const nextBrief=teachingBrief(nextRequirement,buildContext(nextKind),source)
+    setFollowup(nextFollowup)
+    void generate(directPrompt(nextBrief),nextKind)
   }
   const disclosure="将发送要求、所选条件和参考材料"+(p.paper&&!p.variant?"、原卷摘要（含材料和题干节选）":"")+"给已连接的模型。"
   const total=pending?computeNumbering(pending.draft).totalScore:0
@@ -349,7 +367,7 @@ export function Start(p:Props){
         <button key={s} aria-pressed={s===scene} onClick={()=>{setScene(s===scene?undefined:s);area.current?.focus()}}>{s}</button>)}</div>
       {scene&&<p className="modeHint">{teachingModes[scene].hint}</p>}
       <div className="shortcuts">
-        <PromptDialog conflict={conflict} pages={pages} context={[...context.filter(value=>value!==subjectContext&&value!==choices[0]),text,scene==="错题变式"?ref:""].filter(Boolean).join("\n")} subjectId={kind} grade={selectedGrade} onPaste={()=>setPaste(true)} onUse={(s,id,summary)=>showPrompt(s,id,[getSubjectLabel(id),summary].filter(Boolean).join(" · "))}/>
+        <PromptDialog conflict={conflict} pages={pages} context={[...context.filter(value=>value!==subjectContext&&value!==choices[0]),mergedRequirement,scene==="错题变式"?ref:""].filter(Boolean).join("\n")} subjectId={kind} grade={selectedGrade} onPaste={()=>setPaste(true)} onUse={(s,id,summary)=>showPrompt(s,id,[getSubjectLabel(id),summary].filter(Boolean).join(" · "))}/>
       </div>
       <RegionSpecDialog open={specDialogOpen} offline={p.offline} defaultRegion={region} defaultSubjectId={kind} defaultGrade={selectedGrade}
         onClose={()=>setSpecDialogOpen(false)} onChanged={()=>setSpecTick(t=>t+1)}/></>:assistant&&!paste?<div className="guide">

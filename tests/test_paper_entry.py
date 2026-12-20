@@ -38,3 +38,55 @@ def test_duplicate_word_after_blank_is_only_a_warning():
     from backend.structured import repeated_boundary
     assert repeated_boundary("They ____ (look) up the word and ____.", "looked up|left")
     assert not repeated_boundary("They ____ (look) up the word.", "looked")
+
+
+def test_unpack_missing_title_and_section_name_fallback():
+    from backend.text_parser import parse_paste_text
+
+    # Real-world variant JSON omitting top-level title.
+    no_title = {
+        "target": {"count": 1, "points": 5, "minutes": None},
+        "sections": [{
+            "name": "错题变式练习",
+            "type": "solution",
+            "points": 5,
+            "instruction": "写出解答过程。",
+            "questions": [{
+                "stem": "计算 $(-2) + 5 - 3$。",
+                "answer": "0",
+                "explanation": "从左到右计算：$3 - 3 = 0$。",
+            }],
+        }],
+    }
+    res = unpack(json.dumps(no_title, ensure_ascii=False))
+    assert not res.get("needs_review")
+    assert res["text"].startswith("标题：错题变式练习\n")
+    parsed = parse_paste_text(res["text"], subject_id="math")
+    assert parsed["summary"]["question_count"] == 1
+    assert parsed["draft"]["meta"]["title"] == "错题变式练习"
+
+    # Both title and section name omitted -> default fallbacks, still parseable.
+    no_names = {
+        "target": {"count": 1, "points": 2},
+        "sections": [{
+            "type": "choice",
+            "points": 2,
+            "questions": [{
+                "stem": "下列哪项正确？",
+                "options": ["甲", "乙", "丙", "丁"],
+                "answer": "A",
+                "explanation": "基础判断。",
+            }],
+        }],
+    }
+    res2 = unpack(json.dumps(no_names, ensure_ascii=False))
+    assert not res2.get("needs_review")
+    assert res2["text"].startswith("标题：未命名练习\n")
+    assert "大题：选择题 | 选择题 | 2" in res2["text"]
+    parsed2 = parse_paste_text(res2["text"], subject_id="general")
+    assert parsed2["summary"]["question_count"] == 1
+    assert parsed2["draft"]["meta"]["title"] == "未命名练习"
+
+    # Truly invalid sections payload still falls back safely to needs_review.
+    bad = unpack(json.dumps({"sections": "oops"}))
+    assert bad.get("needs_review") is True

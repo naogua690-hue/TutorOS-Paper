@@ -247,7 +247,17 @@ def unpack(raw, limits=None, *, raw_requirement=""):
         data = json.loads(raw.strip().removeprefix("```json").removesuffix("```"))
         if data.get("clarify"):
             return {"clarify": field(data["clarify"])}
-        title = field(data["title"])
+        sections = data.get("sections")
+        if not isinstance(sections, list):
+            raise ValueError
+        first_section_name = ""
+        for sec in sections:
+            if isinstance(sec, dict):
+                candidate = field(sec.get("name"))
+                if candidate:
+                    first_section_name = candidate
+                    break
+        title = field(data.get("title")) or first_section_name or "未命名练习"
         lines = ["标题：" + title]
         target = data.get("target")
         if not isinstance(target, dict):
@@ -266,21 +276,27 @@ def unpack(raw, limits=None, *, raw_requirement=""):
                         break
         number = 0
         score = 0.0
-        for section in data["sections"]:
+        for section in sections:
+            if not isinstance(section, dict):
+                raise ValueError
             kind = section.get("type", "general")
-            if kind not in KNOWN_SECTION_TYPES:
+            if not isinstance(kind, str) or kind not in KNOWN_SECTION_TYPES:
                 kind = "general"
             points = section.get("points")
             if points is None or points == "":
                 points = 1
+            sec_name = field(section.get("name")) or _SECTION_TYPE_LABELS.get(kind, "综合")
             sec_instr = field(section.get("instruction"))
-            lines.append("大题：" + field(section["name"]) + " | " + _SECTION_TYPE_LABELS.get(kind, kind) + " | " + field(points))
+            lines.append("大题：" + sec_name + " | " + _SECTION_TYPE_LABELS.get(kind, kind) + " | " + field(points))
             if sec_instr:
                 lines.append("说明：" + sec_instr)
             passage_text = _strip_passage_wrappers(section.get("passage")) if section.get("passage") else ""
             if passage_text:
                 lines.extend(["材料：", passage_text, "材料结束"])
-            for q in section["questions"]:
+            questions = section.get("questions")
+            if not isinstance(questions, list):
+                raise ValueError
+            for q in questions:
                 number += 1
                 score += float(points)
                 q_stem = field(q["stem"])
@@ -296,7 +312,7 @@ def unpack(raw, limits=None, *, raw_requirement=""):
                 if not q.get("options"):
                     if repeated_boundary(q_stem, q_answer):
                         warnings.append(f"第 {number} 题答案末尾与空后单词重复，请核对。")
-                    issue = equation_warning(field(section.get("name")) + "：" + q_stem, q_answer)
+                    issue = equation_warning(sec_name + "：" + q_stem, q_answer)
                     if issue:
                         warnings.append(f"第 {number} 题请核对，{issue}。")
                 warnings.extend(lint_student_question(number, q_stem, kind, sec_instr))
