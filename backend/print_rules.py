@@ -309,7 +309,8 @@ def answer_area(q, kind, profile):
         actions = stem + "".join(p.get("text", "") for p in parts)
         extra = 2 if re.search("分析|论述|证明|推导|说明理由|解释原因", actions) else 0
         if profile.get("compact"):
-            compact_rows = max(3, min(4, len(parts))) if parts else 3
+            min_rows = 4 if score >= 8 else 3
+            compact_rows = max(min_rows, min(5, len(parts) + 1)) if parts else min_rows
             return ("working" if working else "lines"), compact_rows
         return ("working" if working else "lines"), max(profile["solution_lines"], len(parts) * 2,
             min(30, ceil(score * 0.8) + extra), (payload.get("work_lines") or 0) if working else 0)
@@ -323,7 +324,8 @@ def answer_area(q, kind, profile):
         )
         if not has_blank_only:
             if profile.get("compact"):
-                return "lines", (max(3, min(4, len(parts))) if parts else 3)
+                min_rows = 4 if score >= 8 else 3
+                return "lines", (max(min_rows, min(5, len(parts) + 1)) if parts else min_rows)
             by_score = ceil(score * 0.7) if score > 0 else 3
             rows = max(3, min(8, max(by_score, len(parts) * 2))) if parts else max(3, min(6, by_score))
             return "lines", rows
@@ -345,7 +347,8 @@ def answer_area(q, kind, profile):
             )
             if not has_blank and (score >= 3 or is_open_prompt):
                 if profile.get("compact"):
-                    return "lines", (max(3, min(4, len(parts))) if parts else 3)
+                    min_rows = 4 if score >= 8 else 3
+                    return "lines", (max(min_rows, min(5, len(parts) + 1)) if parts else min_rows)
                 by_score = ceil(score * 0.8) if score > 0 else 3
                 rows = max(3, min(6, max(by_score, len(parts) * 2))) if parts else max(3, min(5, by_score))
                 return "lines", rows

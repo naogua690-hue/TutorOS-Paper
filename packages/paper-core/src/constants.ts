@@ -55,9 +55,21 @@ export function gradeFromTitle(title: string) {
   return title.match(/[一二三四五六七八九1-9]年级|[高初][一二三]/)?.[0];
 }
 
+const EXTRA_SUBJECT_LABELS: Record<string, string> = {
+  history: "历史",
+  geography: "地理",
+  biology: "生物",
+  politics: "道德与法治",
+  morality: "道德与法治",
+  science: "科学",
+  social: "社会",
+  it: "信息技术",
+};
+
 export function getSubjectLabel(subjectId: string): string {
   const found = SUBJECT_OPTIONS.find((s) => s.value === subjectId);
-  return found ? found.label : subjectId;
+  if (found) return found.label;
+  return EXTRA_SUBJECT_LABELS[subjectId] || subjectId;
 }
 
 export function getSectionTypeLabel(sectionType: string): string {

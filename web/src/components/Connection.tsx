@@ -105,7 +105,7 @@ export function useConnection(offline: boolean) {
     if (activeModel) setModelInput(activeModel)
     setMessage(
       activeModel
-        ? `${x.source || "本机"} · ${activeModel} · 直接出题按用量计费`
+        ? "已连接 AI · 直接出题按用量计费"
         : x.reason === "configuration"
           ? "本机设置读取失败，可重新设置。"
           : "免费整理提示词，连接后可在这里直接出题。"
