@@ -32,14 +32,18 @@ def _docx_xml(raw: bytes) -> str:
 
 
 # ---------------------------------------------------------------------------
-# P1-01: Social compact mode compresses answer lines to 2 and fits 1 page
+# P1-01 / P1-5: Social compact mode preserves writable floor (>=3 lines, >=6mm)
+# and stays honest (1-2 pages without crushing handwriting into unusable slits)
 # ---------------------------------------------------------------------------
 
 def test_p1_01_social_compact_answer_lines_and_1page(tmp_path: Path):
     c_prof = print_profile("zj_social", compact=True)
-    assert answer_area({"stem": "概括变化趋势。", "points_value": 6}, "short_answer", c_prof) == ("lines", 2)
-    assert answer_area({"stem": "分析原因。", "points_value": 6}, "reading", c_prof) == ("lines", 2)
-    assert answer_area({"stem": "谈谈你的看法。", "points_value": 6}, "general", c_prof) == ("lines", 2)
+    u_prof = print_profile("zj_social", compact=True, ultra_compact=True)
+    assert c_prof["answer_mm"] >= 6.5
+    assert u_prof["answer_mm"] >= 6.0
+    assert answer_area({"stem": "概括变化趋势。", "points_value": 6}, "short_answer", c_prof) == ("lines", 3)
+    assert answer_area({"stem": "分析原因。", "points_value": 6}, "reading", c_prof) == ("lines", 3)
+    assert answer_area({"stem": "谈谈你的看法。", "points_value": 6}, "general", c_prof) == ("lines", 3)
 
     store = PaperStore(tmp_path / "store")
     bar_aid = store.save_asset(
@@ -76,7 +80,8 @@ def test_p1_01_social_compact_answer_lines_and_1page(tmp_path: Path):
         compact=True,
         image_resolver=lambda blk: store.get_asset(blk["asset_id"]),
     )
-    assert len(PdfReader(io.BytesIO(pdf_out.content)).pages) == 1
+    pages = len(PdfReader(io.BytesIO(pdf_out.content)).pages)
+    assert pages in (1, 2), f"expected honest 1-2 pages with writable floor, got {pages}"
 
 
 # ---------------------------------------------------------------------------

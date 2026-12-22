@@ -204,6 +204,7 @@ def render_locked_document(
                 raise RuntimeError(f"Typst PDF 编译失败：{exc}") from exc
 
     result, _ = _compile_pdf(bool(compact), False)
+    extra_warnings: list[str] = []
     pages, tail_chars, is_blank = _pdf_page_stats(result.pdf_bytes)
     if pages > 1:
         tail_ratio = _pdf_tail_content_ratio(result.pdf_bytes)
@@ -216,24 +217,28 @@ def render_locked_document(
                     result = compact_result
                     pages, tail_chars, is_blank = c_pages, _c_tail, c_blank
                     tail_ratio = _pdf_tail_content_ratio(result.pdf_bytes)
+                    extra_warnings.append("已自动收紧版面以消除尾页空白（PDF 版面可能比 Word 更紧凑，主观题已保留最低书写空间）。")
                 # Tier 2 gentle ultra-compact retry if teacher edition still leaves a sparse orphan tail
                 if audience == "teacher" and pages > 1 and (is_blank or tail_ratio < 0.28 or 0 < tail_chars < 220):
                     ultra_result, _ = _compile_pdf(True, True)
                     u_pages, _u_tail, _u_blank = _pdf_page_stats(ultra_result.pdf_bytes)
                     if 0 < u_pages < pages:
                         result = ultra_result
+                        if not extra_warnings:
+                            extra_warnings.append("已自动收紧教师卷版面以消除尾页零散溢出。")
         elif pages == 2 and tail_ratio < 0.50:
-            # Tier 2 gentle press so a 15-q compact paper never spills a short tail onto page 2
+            # Tier 2 gentle press so a slightly overflowing compact paper fits 1 page while keeping writable floor
             ultra_result, _ = _compile_pdf(True, True)
             u_pages, _u_tail, _u_blank = _pdf_page_stats(ultra_result.pdf_bytes)
             if u_pages == 1:
                 result = ultra_result
+                extra_warnings.append("紧凑省纸模式已微调行距收束至单页，并保留主观题最低书写空间。")
 
     out = RenderOutput(
         content=result.pdf_bytes,
         media_type="application/pdf",
         filename=paper_filename(subject_name, title, audience, "pdf"),
-        warnings=list(result.warnings),
+        warnings=[*list(result.warnings), *extra_warnings],
         engine_used=result.engine_used,
         compile_ms=float(result.compile_ms),
         cache_hit=False,

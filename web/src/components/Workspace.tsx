@@ -547,7 +547,7 @@ export function Workspace() {
     setExporting(format);
     setStatusError(null);
     try {
-      const { blob, filename } = await exportPaper(target.meta.id, {
+      const { blob, filename, warnings } = await exportPaper(target.meta.id, {
         revision: target.meta.revision,
         version_digest: target.meta.version_digest,
         audience,
@@ -565,7 +565,8 @@ export function Workspace() {
       a.remove();
       URL.revokeObjectURL(url);
       setPreflightModal(null);
-      showToast(`已导出 ${format === "word" ? "Word" : "PDF"}：${filename}`);
+      const warningSuffix = warnings.length > 0 ? `（${warnings[0]}）` : "";
+      showToast(`已导出 ${format === "word" ? "Word" : "PDF"}：${filename}${warningSuffix}`);
     } catch (err) {
       if (err instanceof ApiError && err.error_code === "export_confirmation_required" && err.preflight) {
         setPreflightModal({
@@ -827,10 +828,10 @@ export function Workspace() {
       );
       if (missingAssetIds.length > 0) {
         setToastMsg(
-          `已本地离线生成 Word (.docx)，注意：${missingAssetIds.length} 张图片未缓存，未能嵌入`
+          `已本地离线生成简排 Word (.docx)，注意：${missingAssetIds.length} 张图片未缓存，未能嵌入（完整印刷排版请用桌面端）`
         );
       } else {
-        setToastMsg("已本地离线生成 Word (.docx)");
+        setToastMsg("已本地离线生成简排 Word (.docx)（完整印刷排版请用桌面端）");
       }
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : "离线生成 Word 失败");
@@ -1321,6 +1322,7 @@ export function Workspace() {
           />
           <ExportBar audience={audience} preset={doc.meta.print_profile.preset}
             disabled={saving} exporting={exporting}
+            offlineMode={runtimeMode === "offline"}
             compact={compactLayout}
             onCompactChange={runtimeMode === "offline" ? undefined : setCompactLayout}
             onExport={fmt => beforePrint(()=>{

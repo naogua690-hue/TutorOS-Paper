@@ -234,7 +234,7 @@ export async function exportPaper(
     compact?: boolean;
   },
   signal?: AbortSignal
-): Promise<{ blob: Blob; filename: string }> {
+): Promise<{ blob: Blob; filename: string; warnings: string[] }> {
   const res = await fetch(`/api/papers/${encodeURIComponent(paperId)}/export`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -247,8 +247,18 @@ export async function exportPaper(
   const cd = res.headers.get("Content-Disposition") || "";
   const match = cd.match(/filename\*=UTF-8''([^;]+)/i);
   const filename = match ? decodeURIComponent(match[1]) : `paper.${params.format === "word" ? "docx" : "pdf"}`;
+  let warnings: string[] = [];
+  const rawWarnings = res.headers.get("X-Paper-Warnings");
+  if (rawWarnings) {
+    try {
+      const parsed = JSON.parse(decodeURIComponent(rawWarnings));
+      if (Array.isArray(parsed)) warnings = parsed.filter((item): item is string => typeof item === "string");
+    } catch {
+      // ignore malformed warning header
+    }
+  }
   const blob = await res.blob();
-  return { blob, filename };
+  return { blob, filename, warnings };
 }
 
 export async function exportPaperBundle(paperId: string): Promise<{ blob: Blob; filename: string }> {

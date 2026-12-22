@@ -25,14 +25,14 @@ _COMPACT_OVERRIDES = dict(
     body_pt=9.0,
     line_pt=12.0,
     gap_pt=0.8,
-    answer_mm=4.2,
+    answer_mm=6.5,
     margin_x_mm=11,
     margin_y_mm=8,
     title_pt=12.5,
     section_pt=10.0,
     article_pt=9.0,
     direction_pt=8.2,
-    solution_lines=2,
+    solution_lines=3,
     compact=True,
 )
 
@@ -43,17 +43,17 @@ def print_profile(base, *, compact: bool = False, ultra_compact: bool = False):
         profile.update(_COMPACT_OVERRIDES)
     if ultra_compact:
         profile.update(
-            body_pt=8.2,
-            line_pt=10.8,
-            gap_pt=0.4,
-            answer_mm=3.6,
+            body_pt=8.4,
+            line_pt=11.0,
+            gap_pt=0.5,
+            answer_mm=6.0,
             margin_x_mm=9,
             margin_y_mm=7,
             title_pt=11.5,
             section_pt=9.2,
             article_pt=8.5,
             direction_pt=7.8,
-            solution_lines=2,
+            solution_lines=3,
             ultra_compact=True,
         )
     return profile
@@ -309,7 +309,7 @@ def answer_area(q, kind, profile):
         actions = stem + "".join(p.get("text", "") for p in parts)
         extra = 2 if re.search("分析|论述|证明|推导|说明理由|解释原因", actions) else 0
         if profile.get("compact"):
-            compact_rows = min(3, max(2, len(parts))) if parts else 2
+            compact_rows = max(3, min(4, len(parts))) if parts else 3
             return ("working" if working else "lines"), compact_rows
         return ("working" if working else "lines"), max(profile["solution_lines"], len(parts) * 2,
             min(30, ceil(score * 0.8) + extra), (payload.get("work_lines") or 0) if working else 0)
@@ -323,7 +323,7 @@ def answer_area(q, kind, profile):
         )
         if not has_blank_only:
             if profile.get("compact"):
-                return "lines", (min(3, max(2, len(parts))) if parts else 2)
+                return "lines", (max(3, min(4, len(parts))) if parts else 3)
             by_score = ceil(score * 0.7) if score > 0 else 3
             rows = max(3, min(8, max(by_score, len(parts) * 2))) if parts else max(3, min(6, by_score))
             return "lines", rows
@@ -345,7 +345,7 @@ def answer_area(q, kind, profile):
             )
             if not has_blank and (score >= 3 or is_open_prompt):
                 if profile.get("compact"):
-                    return "lines", (min(3, max(2, len(parts))) if parts else 2)
+                    return "lines", (max(3, min(4, len(parts))) if parts else 3)
                 by_score = ceil(score * 0.8) if score > 0 else 3
                 rows = max(3, min(6, max(by_score, len(parts) * 2))) if parts else max(3, min(5, by_score))
                 return "lines", rows

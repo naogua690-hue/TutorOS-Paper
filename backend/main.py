@@ -648,6 +648,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             "X-Typst-Engine": rendered.engine_used,
             "X-Typst-Compile-Ms": f"{rendered.compile_ms:.1f}",
             "X-Typst-Warnings-Count": str(len(rendered.warnings)),
+            "X-Paper-Warnings": quote(json.dumps(rendered.warnings, ensure_ascii=False), safe=""),
             "X-Render-Cache": "hit" if rendered.cache_hit else "miss",
         }
         return Response(content=rendered.content, media_type=rendered.media_type, headers=headers)
