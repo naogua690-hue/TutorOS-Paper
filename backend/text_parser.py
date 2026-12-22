@@ -88,6 +88,56 @@ _RUBRIC_LEADING_PREFIX_RE = re.compile(r"^(?:(?:评分(?:标准|要点|细则)?|
 def strip_rubric_prefix(text: str) -> str:
     """Strip one or more leading rubric labels such as '评分：' or '评分标准：'."""
     return _RUBRIC_LEADING_PREFIX_RE.sub("", str(text or "").strip()).strip()
+
+
+def split_outside_math(text: str, seps: str = "|", *, keep_empty: bool = False) -> list[str]:
+    """Split text on delimiters in `seps`, ignoring delimiters inside $...$ / $$...$$ or escaped with '\\'."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_math: str | None = None
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt in ("$", "|") or (in_math is None and nxt in seps):
+                buf.append(ch)
+                buf.append(nxt)
+                i += 2
+                continue
+        if ch == "$":
+            if i + 1 < n and text[i + 1] == "$":
+                if in_math == "$$":
+                    in_math = None
+                elif in_math is None:
+                    in_math = "$$"
+                buf.append("$$")
+                i += 2
+                continue
+            if in_math == "$":
+                in_math = None
+            elif in_math is None:
+                in_math = "$"
+            buf.append("$")
+            i += 1
+            continue
+        if in_math is None and ch in seps:
+            token = "".join(buf)
+            if keep_empty or token.strip():
+                parts.append(token)
+            buf = []
+            i += 1
+            if not keep_empty:
+                while i < n and text[i] in seps:
+                    i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    token = "".join(buf)
+    if keep_empty or token.strip():
+        parts.append(token)
+    return parts
 _IMAGE_RE = re.compile(r"^图\s*[:：]\s*([a-f0-9]{64})(?:\s*\|\s*(.*))?$")
 _FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*$")
 
@@ -329,7 +379,7 @@ def parse_paste_text(
         if m:
             finalize_question()
             current_shared_group = None
-            raw_parts = [p.strip() for p in m.group(1).split("|")]
+            raw_parts = [p.strip() for p in split_outside_math(m.group(1), "|", keep_empty=True)]
             sec_title = raw_parts[0] if raw_parts and raw_parts[0] else f"大题 {sec_seq + 1}"
             raw_type = raw_parts[1] if len(raw_parts) >= 2 else ""
             sec_type, known = _normalize_section_type(raw_type, sec_title)
@@ -572,7 +622,7 @@ def parse_paste_text(
             if current_question is None:
                 add_unparsed(start, end, "无归属的评分字段")
             else:
-                items = [strip_rubric_prefix(s) for s in re.split(r"[|；;]+", m.group(1))]
+                items = [strip_rubric_prefix(s) for s in split_outside_math(m.group(1), "|；;")]
                 items = [s for s in items if s]
                 current_question["rubric"].extend(items)
                 current_question["span"]["end"] = end

@@ -1,7 +1,7 @@
 """Normalize the small model response into the same editable text as external AI."""
 import json
 import re
-from .text_parser import KNOWN_SECTION_TYPES, strip_rubric_prefix
+from .text_parser import KNOWN_SECTION_TYPES, split_outside_math, strip_rubric_prefix
 
 _SECTION_TYPE_LABELS = {
     "choice": "选择题",
@@ -466,7 +466,7 @@ def _parse_rubric_items(raw_rubric) -> list[str]:
     if isinstance(raw_rubric, list):
         items = [strip_rubric_prefix(field(r)) for r in raw_rubric]
     elif isinstance(raw_rubric, str) and raw_rubric.strip():
-        items = [strip_rubric_prefix(s) for s in re.split(r"[|；;\n]+", raw_rubric)]
+        items = [strip_rubric_prefix(s) for s in split_outside_math(raw_rubric, "|；;\n")]
     else:
         items = []
     return [s for s in items if s]
@@ -1050,6 +1050,7 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
             if synthesized_diag_note:
                 warnings.append(synthesized_diag_note)
             sec_diagram_item = None
+            has_sec_passage_img = False
             if raw_sec_diag is not None and raw_sec_diag != "":
                 sec_stems = "\n".join(
                     [passage_text] + [field(q.get("stem")) for q in questions if isinstance(q, dict)]
@@ -1074,6 +1075,7 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                     if passage_text:
                         for s_aid, s_alt in sec_imgs:
                             lines.append(f"图：{s_aid} | {s_alt}")
+                        has_sec_passage_img = True
                     else:
                         sec_diagram_item = sec_imgs
             # Detect exact section-total-in-section.points mistake when model wrote explicit per-question rubrics.
@@ -1166,15 +1168,9 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                     issue = equation_warning(sec_name + "：" + q_stem, q_answer)
                     if issue:
                         warnings.append(f"第 {number} 题请核对，{issue}。")
-                warnings.extend(lint_student_question(number, q_stem, kind, sec_instr))
-                lines.append(f"{number}. " + q_stem)
-                if q_pts is not None:
-                    lines.append("分值：" + _fmt_points(q_pts))
-                if sec_diagram_item is not None:
-                    for s_aid, s_alt in sec_diagram_item:
-                        lines.append(f"图：{s_aid} | {s_alt}")
-                    sec_diagram_item = None
                 raw_q_diag = q.get("diagram")
+                q_imgs: list[tuple[str, str]] = []
+                has_shared_img = bool(sec_diagram_item is not None or has_sec_passage_img)
                 if raw_q_diag is not None and raw_q_diag != "":
                     q_imgs, q_notes = _try_render_diagram(
                         raw_q_diag,
@@ -1185,8 +1181,18 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                         label=f"第 {number} 题配图",
                     )
                     warnings.extend(q_notes)
-                    for q_aid, q_alt in q_imgs:
-                        lines.append(f"图：{q_aid} | {q_alt}")
+                    if not q_imgs and not has_shared_img:
+                        q_stem = re.sub(r"^如图(?:所示)?[，,、]\s*", "", q_stem)
+                warnings.extend(lint_student_question(number, q_stem, kind, sec_instr))
+                lines.append(f"{number}. " + q_stem)
+                if q_pts is not None:
+                    lines.append("分值：" + _fmt_points(q_pts))
+                if sec_diagram_item is not None:
+                    for s_aid, s_alt in sec_diagram_item:
+                        lines.append(f"图：{s_aid} | {s_alt}")
+                    sec_diagram_item = None
+                for q_aid, q_alt in q_imgs:
+                    lines.append(f"图：{q_aid} | {q_alt}")
                 options = q.get("options") or []
                 if not isinstance(options, list) or len(options) > 8:
                     raise ValueError

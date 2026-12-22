@@ -659,3 +659,157 @@ def test_multi_choice_answer_key_validation(ans: str, expected_valid: bool):
         assert "invalid_answer_key" not in err_codes, f"unexpected error for {ans!r}: {report['errors']}"
     else:
         assert "invalid_answer_key" in err_codes, f"expected invalid_answer_key for {ans!r}, got {report['errors']}"
+
+
+# ---------------------------------------------------------------------------
+# 7. Wave 1c: bare "如图，" dangling ref, failed diagram prefix cleanup,
+#             math-aware '|' split in rubric / header / blank widths
+# ---------------------------------------------------------------------------
+
+
+def test_dangling_figure_ref_bare_ru_tu_comma():
+    doc = {
+        "schema_version": "1.0",
+        "meta": {"id": "p_rt", "title": "几何测试"},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "解答题",
+                "section_type": "solution",
+                "score_each": 8,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {
+                                "id": "q1",
+                                "qtype": "solution",
+                                "stem": "如图，在 Rt△ABC 中，∠C=90°，求 AB 的长。",
+                                "options": [],
+                                "answers": ["5"],
+                                "media": [],
+                            },
+                            {
+                                "id": "q2",
+                                "qtype": "solution",
+                                "stem": "小明去如图书馆一样安静的阅览室复习。",
+                                "options": [],
+                                "answers": ["略"],
+                                "media": [],
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    report = draft_check.check_paper(doc)
+    dangling_ids = {i["entity_id"] for i in report["warnings"] if i["code"] == "dangling_figure_ref"}
+    assert "q1" in dangling_ids
+    assert "q2" not in dangling_ids
+
+
+def test_unpack_strips_leading_ru_tu_when_diagram_render_fails():
+    raw_obj = {
+        "title": "几何微修测试",
+        "target": {"count": 1, "points": 8, "minutes": 15},
+        "sections": [
+            {
+                "name": "解答题",
+                "type": "solution",
+                "points": 8,
+                "instruction": "",
+                "questions": [
+                    {
+                        "stem": "如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，求 AB 的长。",
+                        "answer": "5",
+                        "explanation": "勾股定理得 AB=5。",
+                        "diagram": {"kind": "invalid_kind_for_test"},
+                    }
+                ],
+            }
+        ],
+    }
+    res = structured.unpack(json.dumps(raw_obj, ensure_ascii=False))
+    assert "如图，" not in res["text"]
+    assert "1. 在 Rt△ABC 中，∠C=90°，AC=3，BC=4，求 AB 的长。" in res["text"]
+    assert res.get("warnings")
+
+
+def test_unpack_keeps_leading_ru_tu_when_shared_section_diagram_exists():
+    raw_obj = {
+        "title": "几何共享图测试",
+        "target": {"count": 1, "points": 8, "minutes": 15},
+        "sections": [
+            {
+                "name": "解答题",
+                "type": "solution",
+                "points": 8,
+                "instruction": "",
+                "diagram": {"kind": "valid_sec_diag"},
+                "questions": [
+                    {
+                        "stem": "如图，在 Rt△ABC 中，∠C=90°，AC=3，BC=4，求 AB 的长。",
+                        "answer": "5",
+                        "explanation": "勾股定理得 AB=5。",
+                        "diagram": {"kind": "invalid_q_diag"},
+                    }
+                ],
+            }
+        ],
+    }
+
+    def _fake_render(raw_spec, **kwargs):
+        if isinstance(raw_spec, dict) and raw_spec.get("kind") == "valid_sec_diag":
+            return [("a" * 64, "大题共享图")], []
+        return [], ["配图渲染失败"]
+
+    with patch.object(structured, "_try_render_diagram", side_effect=_fake_render):
+        res = structured.unpack(json.dumps(raw_obj, ensure_ascii=False))
+    assert "1. 如图，在 Rt△ABC 中" in res["text"]
+    assert "图：" + "a" * 64 in res["text"]
+
+
+def test_rubric_and_material_math_aware_pipe_split():
+    from backend import text_parser, to_material
+
+    draft = (
+        "标题：二次函数综合\n"
+        "大题：含 $|x|$ 的解答题 | solution | 5\n"
+        "1. 求点 P 的坐标。\n"
+        "答案：$|y_P|=4$ | $(2,4)$\n"
+        "解析：由面积得 $|y_P|=4$。\n"
+        "评分：由面积得 $|y_P|=4$（2分）| 联立求得坐标（3分）\n"
+    )
+    parsed = text_parser.parse_paste_text(draft)
+    sec = parsed["draft"]["sections"][0]
+    assert sec["title"] == "含 $|x|$ 的解答题"
+    assert sec["section_type"] == "solution"
+    assert sec["score_each"] == 5
+
+    q = sec["groups"][0]["questions"][0]
+    assert q["rubric"] == ["由面积得 $|y_P|=4$（2分）", "联立求得坐标（3分）"]
+    for item in q["rubric"]:
+        assert item.count("$") % 2 == 0, f"unbalanced $ in rubric item: {item!r}"
+
+    mat = to_material.to_material(parsed["draft"], audience="teacher")
+    steps = mat["paper"]["sections"][0]["groups"][0]["questions"][0]["payload"]["rubric"]["methods"][0]["steps"]
+    assert len(steps) == 2
+    assert steps[0]["criterion"] == "由面积得 $|y_P|=4$（2分）"
+    assert steps[1]["criterion"] == "联立求得坐标（3分）"
+    assert steps[0]["points"] == 2
+    assert steps[1]["points"] == 3
+    for step in steps:
+        assert step["criterion"].count("$") % 2 == 0
+
+    widths = to_material._blank_widths_for_question(
+        {"options": [], "answers": ["$|y_P|=4$|$(2,4)$"]},
+        uniform_width=12,
+    )
+    assert len(widths) == 2
+
+    # structured._parse_rubric_items also preserves $|y_P|=4$
+    items = structured._parse_rubric_items("由面积得 $|y_P|=4$（2分）| 联立求得坐标（3分）")
+    assert items == ["由面积得 $|y_P|=4$（2分）", "联立求得坐标（3分）"]

@@ -11,7 +11,7 @@ from typing import Any
 from backend.draft_check import _SCORE_UNIT_EXCLUDE_FOLLOW, effective_question_score
 from backend.diagrams import STUDENT_ONLY_IMG_PREFIX, TEACHER_ONLY_IMG_PREFIX
 from backend.print_rules import is_binary_tf_options, is_true_false_question, map_tf_answer_from_options
-from backend.text_parser import strip_rubric_prefix
+from backend.text_parser import split_outside_math, strip_rubric_prefix
 
 
 def _filter_media_images_for_audience(media_list: list[dict[str, Any]], audience: str) -> list[dict[str, Any]]:
@@ -239,7 +239,7 @@ def _section_uniform_blank_width(sec: dict[str, Any]) -> int:
             if q.get("options"):
                 continue
             for raw in q.get("answers") or []:
-                for part in str(raw).split("|"):
+                for part in split_outside_math(str(raw), "|"):
                     token = part.strip()
                     if token and not _is_sentence_blank(token):
                         short_lens.append(_best_answer_len(token))
@@ -259,7 +259,7 @@ def _blank_widths_for_question(q: dict[str, Any], uniform_width: int) -> list[in
         return []
     widths: list[int] = []
     for raw in answers:
-        for part in str(raw).split("|"):
+        for part in split_outside_math(str(raw), "|"):
             token = part.strip()
             if not token:
                 continue

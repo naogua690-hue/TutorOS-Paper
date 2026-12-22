@@ -1132,7 +1132,7 @@ def check_paper(
             )
 
     # Dangling figure reference check (warning so teachers can still attach images manually).
-    _FIG_REF_RE = re.compile(r"(?:下图(?:为|示|所示)?|如图所示|右图|左图|见下图|根据下?图|如图\s*\d)")
+    _FIG_REF_RE = re.compile(r"(?:下图(?:为|示|所示)?|如图所示|右图|左图|见下图|根据下?图|如图\s*\d|如图(?=[，,。：:、\s]|$))")
     for qm in all_questions_meta:
         has_img = any(
             isinstance(m, dict) and m.get("type") == "image"
