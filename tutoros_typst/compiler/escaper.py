@@ -35,7 +35,7 @@ _SYMBOLS.update(approx="approx", le="lt.eq", ge="gt.eq", ne="eq.not", cdot="dot"
                 Longrightarrow="arrow.r.double.long", Longleftarrow="arrow.l.double.long",
                 Longleftrightarrow="arrow.l.r.double.long",
                 uparrow="arrow.t", downarrow="arrow.b", circ="circle.small", rightleftharpoons="harpoons.rtlb")
-_TOKEN = re.compile(r"\\[A-Za-z]+|[0-9]+|[A-Za-z]|[\[\]{}^_=+\-*/(),.]|\\%|[\u4e00-\u9fff\u3001\uff0c℃°]+|\s+")
+_TOKEN = re.compile(r"\\ |\\[A-Za-z]+|[0-9]+|[A-Za-z]|[\[\]{}^_=+\-*/(),.]|\\%|[\u4e00-\u9fff\u3001\uff0c℃°]+|\s+")
 
 
 def _fallback(expr: str) -> str:
@@ -53,7 +53,7 @@ def _fallback(expr: str) -> str:
     tokens = _TOKEN.findall(expr)
     if "".join(tokens) != expr:
         raise ValueError("unsupported character")
-    tokens = [token for token in tokens if not token.isspace()]
+    tokens = [token for token in tokens if not token.isspace() and token != r"\ "]
     index = 0
 
     def group(allow_empty: bool = False) -> str:

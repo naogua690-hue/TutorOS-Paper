@@ -170,17 +170,51 @@ def _table_row(line: str):
     return cells[int(not cells[0]) : len(cells) - int(not cells[-1])]
 
 
+def _split_outside_brackets(text: str, sep_pattern: str) -> list[str]:
+    """Split text on sep_pattern only when bracket nesting depth is zero."""
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    sep_re = re.compile(sep_pattern)
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "（(【[":
+            depth += 1
+            i += 1
+            continue
+        if ch in "）)】]":
+            depth = max(0, depth - 1)
+            i += 1
+            continue
+        if depth == 0:
+            m = sep_re.match(text, i)
+            if m:
+                chunk = text[start:i].strip()
+                if chunk:
+                    parts.append(chunk)
+                i = m.end()
+                start = i
+                continue
+        i += 1
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
 def _pseudo_table_row(line: str) -> list[str]:
     """Parse tab-, fullwidth-space (\\u3000), or multi-space-aligned pseudo-table lines."""
     raw = str(line or "").strip()
     if not raw or "|" in raw:
         return []
     if "\t" in raw:
-        cells = [c.strip() for c in re.split(r"\t+", raw) if c.strip()]
+        cells = _split_outside_brackets(raw, r"\t+")
     elif "\u3000" in raw:
-        cells = [c.strip() for c in re.split(r"[\u3000]+", raw) if c.strip()]
+        cells = _split_outside_brackets(raw, r"[\u3000]+")
     elif re.search(r"[ ]{2,}", raw):
-        cells = [c.strip() for c in re.split(r"[ ]{2,}", raw) if c.strip()]
+        cells = _split_outside_brackets(raw, r"[ ]{2,}")
     else:
         return []
     return cells if 2 <= len(cells) <= 8 else []

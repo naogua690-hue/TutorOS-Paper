@@ -24,8 +24,62 @@ def _bind_blank_clues(text: str) -> str:
     return _BIND_BLANK_CLUE.sub(_glue, text)
 
 
+_CHEM_ISOLATED_SCRIPT_RE = re.compile(
+    r"(?<![\\$A-Za-z0-9])"
+    r"(?P<coef>\d*)"
+    r"(?P<body>"
+    r"(?:[A-Za-z()]*\$"
+    r"(?:[_^](?:\{[^{}]+\}|[A-Za-z0-9+\-]+))+"
+    r"(?:\\(?:uparrow|downarrow))?\$)+"
+    r"[A-Za-z()]*"
+    r")"
+)
+_INLINE_SCRIPT_PIECE_RE = re.compile(
+    r"\$((?:[_^](?:\{[^{}]+\}|[A-Za-z0-9+\-]+))+(?:\\(?:uparrow|downarrow))?)\$"
+)
+
+
+def _normalize_isolated_scripts(text: str) -> str:
+    """Merge chemical/identifier isolated sub/superscript spans like KMnO$_4$ or CO$_2\\uparrow$ into valid math."""
+    if not text or "$" not in text or ("_" not in text and "^" not in text):
+        return text
+
+    def _merge(match: re.Match) -> str:
+        coef = match.group("coef")
+        body = match.group("body")
+        # Guard against capturing an unbalanced outer '(' or ')' adjacent to the formula.
+        leading = ""
+        trailing = ""
+        while body.startswith("(") and body.count("(") > body.count(")"):
+            leading += "("
+            body = body[1:]
+        while body.endswith(")") and body.count(")") > body.count("("):
+            trailing = ")" + trailing
+            body = body[:-1]
+        if not body or "$" not in body:
+            return match.group(0)
+        # Require at least one letter or ')' right before the first script span.
+        first_dollar = body.find("$")
+        if first_dollar == 0:
+            return match.group(0)
+        merged = _INLINE_SCRIPT_PIECE_RE.sub(lambda m: m.group(1), body)
+        # Single lowercase letter with simple subscript/superscript (e.g. a$_1$, x$_n$) stays italic math.
+        if re.fullmatch(r"[a-z][_^{}A-Za-z0-9+\-]+", merged) and r"\uparrow" not in merged and r"\downarrow" not in merged:
+            return f"{leading}{coef}${merged}${trailing}"
+        # Chemistry formulas: wrap letter/paren runs in \mathrm{...} so element symbols stay upright.
+        latex = re.sub(
+            r"\\[A-Za-z]+|[A-Za-z()]+",
+            lambda m: m.group(0) if m.group(0).startswith("\\") else r"\mathrm{" + m.group(0) + "}",
+            merged,
+        )
+        return f"{leading}{coef}${latex}${trailing}"
+
+    return _CHEM_ISOLATED_SCRIPT_RE.sub(_merge, text)
+
+
 def rich_text(paragraph, text, *, bold=False, blank_width=None, blank_widths=None, blank_cursor=None):
     """Keep unsupported notation visible and render supported spans as native Office Math."""
+    text = _normalize_isolated_scripts(text)
     def _next_blank(_match):
         if blank_widths and blank_cursor is not None:
             idx = blank_cursor[0]

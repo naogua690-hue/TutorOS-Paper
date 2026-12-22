@@ -759,7 +759,29 @@ _INLINE_BLANK_ONLY_STEM_RE = re.compile(
 )
 
 
-def _is_passage_inline_blank_only(q: dict) -> bool:
+_INLINE_BLANK_WITH_CLUE_STEM_RE = re.compile(
+    r"^[（(\[]\s*(\d+)\s*[)）\]]\s*(?:_{2,}|＿{2,})?\s*\(?([A-Za-z][A-Za-z'’\s\-/]{0,30})\)?$"
+)
+
+
+def _passage_has_inline_blank_clue(passage: str, blank_num: str, clue: str) -> bool:
+    """Return True when passage already displays an inline blank followed by the same parenthetical clue."""
+    norm_clue = re.sub(r"\s+", " ", clue.strip()).lower()
+    if not passage or not norm_clue:
+        return False
+    # Check exact blank number + (clue), e.g. "(1)____ (take)".
+    num_pat = re.compile(
+        rf"(?:[（(]\s*{re.escape(blank_num)}\s*[)）]\s*(?:_{{2,}}|＿{{2,}})|(?:_{{2,}}|＿{{2,}})\s*{re.escape(blank_num)}\s*(?:_{{2,}}|＿{{2,}})|\[\[\s*{re.escape(blank_num)}\s*\]\])"
+        r"\s*[（(]\s*([^()（）\n]{1,36}?)\s*[)）]",
+        re.IGNORECASE,
+    )
+    for m in num_pat.finditer(passage):
+        if re.sub(r"\s+", " ", m.group(1).strip()).lower() == norm_clue:
+            return True
+    return False
+
+
+def _is_passage_inline_blank_only(q: dict, passage: str = "") -> bool:
     """Only skip per-question student body when the question lives purely inside passage blanks."""
     stem = (q.get("stem") or "").strip()
     options = q.get("options") or []
@@ -768,7 +790,13 @@ def _is_passage_inline_blank_only(q: dict) -> bool:
     content = payload.get("content") or []
     if options or subparts or content:
         return False
-    return not stem or bool(_INLINE_BLANK_ONLY_STEM_RE.match(stem))
+    if not stem or _INLINE_BLANK_ONLY_STEM_RE.match(stem):
+        return True
+    if passage:
+        m = _INLINE_BLANK_WITH_CLUE_STEM_RE.match(stem)
+        if m and _passage_has_inline_blank_clue(passage, m.group(1), m.group(2)):
+            return True
+    return False
 
 
 def render_word_bytes(
@@ -961,7 +989,7 @@ def render_word_bytes(
                 elif not (
                     passage
                     and (kind in {"translation", "grammar", "word_bank"} or _passage_has_inline_blank(passage))
-                    and _is_passage_inline_blank_only(q)
+                    and _is_passage_inline_blank_only(q, passage)
                 ):
                     _student(
                         doc,
