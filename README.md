@@ -4,6 +4,16 @@
 
 > 完全本地运行，无云端账号强制绑定，API Key 仅保存在你的本机（Windows 下经系统 DPAPI 加密，macOS/Linux 下仅当前用户可读）。
 
+## 界面与成品试卷预览
+
+| 首页 · 三条入口零门槛开工 | 编辑与印刷级实时预览 · 一键导出 Word / PDF / 打印 |
+| :---: | :---: |
+| ![首页界面](docs/images/home-desktop.png) | ![预览与导出界面](docs/images/workspace-preview.png) |
+
+| 八年级数学（原生公式 + 紧凑单页学生卷） | 七年级历史（中文卷头 + 材料分析手写线） |
+| :---: | :---: |
+| ![数学真卷示例](docs/images/paper-math-sample.png) | ![历史真卷示例](docs/images/paper-history-sample.png) |
+
 ---
 
 ## 核心特性
@@ -108,6 +118,14 @@ node --test packages/paper-core/tests/*.test.ts
 # 前端类型检查与构建
 cd web && npm run build
 ```
+
+---
+
+## 常见问题（首次启动）
+
+- **首次运行需要安装哪些环境？** 只需安装 Python 3.11+（Windows 安装时请勾选 *Add Python to PATH*）和 Node.js 20+。双击 `start.bat`（或运行 `./start.sh`）会自动创建 `.venv` 并安装依赖。
+- **PDF 导出提示缺少中文字体怎么办？** Windows 与 macOS 默认系统字体即可直接编译；Linux 服务器/桌面若缺少中文宋体/黑体，安装 `fonts-noto-cjk` 即可。
+- **不想花钱买 API 能不能用？** 可以。直接点击首页「生成提示词（免费）」复制给常用 AI 网页版，再粘贴回本工具即可免费完成全套排版与 Word/PDF 导出。
 
 ---
 

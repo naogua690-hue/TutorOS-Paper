@@ -504,6 +504,9 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         stem += "（　　）"
     if not is_tf and kind == "fill" and not parts and not re.search(r"_{2,}|[（(]\s+[）)]|\\underline", stem):
         stem += "　________"
+    if score is not None and not parts:
+        score_str = f"{score:g}"
+        stem = re.sub(rf"\s*[（(]\s*{re.escape(score_str)}\s*分\s*[）)]\s*$", "", stem).rstrip()
     head = f"{no}.\u00a0" if score is None else f"{no}.（{score:g} 分）"
     blank_widths = payload.get("blank_widths") if not options else None
     blank_cursor = [0]
