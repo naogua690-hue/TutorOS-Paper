@@ -77,9 +77,50 @@ def _normalize_isolated_scripts(text: str) -> str:
     return _CHEM_ISOLATED_SCRIPT_RE.sub(_merge, text)
 
 
+_PLAIN_CHEM_ARROW_RE = re.compile(
+    r"(?P<lhs>(?:[0-9]*[A-Z][A-Za-z0-9()·]*[↑↓]?(?:\s*\+\s*[0-9]*[A-Z][A-Za-z0-9()·]*[↑↓]?)*))\s*"
+    r"(?:--(?P<c1>[^-\n]{0,20})-->|==(?P<c2>[^=\n]{0,20})==>|——(?P<c3>[^—\n]{0,20})——>)\s*"
+    r"(?P<rhs>(?:[0-9]*[A-Z][A-Za-z0-9()·]*[↑↓]?(?:\s*\+\s*[0-9]*[A-Z][A-Za-z0-9()·]*[↑↓]?)*))"
+)
+_PLAIN_CHEM_TOKEN_RE = re.compile(r"(?P<coef>\d*)(?P<formula>[A-Z][A-Za-z0-9()·]*)(?P<arrow>[↑↓]?)")
+_MATH_SPAN_SPLIT_RE = re.compile(r"(\$\$[^\n$]+\$\$|\$[^\n$]+\$)")
+
+
+def _chem_token_to_latex(match: re.Match) -> str:
+    coef = match.group("coef")
+    formula = match.group("formula")
+    arrow = match.group("arrow")
+    # Convert digits immediately following an element letter or ')' to subscripts.
+    subbed = re.sub(r"([A-Za-z)])(\d+)", lambda m: f"{m.group(1)}_{{{m.group(2)}}}" if len(m.group(2)) > 1 else f"{m.group(1)}_{m.group(2)}", formula)
+    latex = re.sub(r"[A-Za-z()·]+", lambda m: r"\mathrm{" + m.group(0) + "}", subbed)
+    tail = r"\uparrow" if arrow == "↑" else (r"\downarrow" if arrow == "↓" else "")
+    return f"{coef}{latex}{tail}"
+
+
+def _normalize_plain_chem_equations(text: str) -> str:
+    """Convert plain-text chemical equations like '2KMnO4 --加热--> K2MnO4 + MnO2 + O2↑' into inline LaTeX."""
+    if not text or ("-->" not in text and "==>" not in text and "——>" not in text):
+        return text
+
+    def _conv(match: re.Match) -> str:
+        lhs = _PLAIN_CHEM_TOKEN_RE.sub(_chem_token_to_latex, match.group("lhs").strip())
+        rhs = _PLAIN_CHEM_TOKEN_RE.sub(_chem_token_to_latex, match.group("rhs").strip())
+        cond = (match.group("c1") or match.group("c2") or match.group("c3") or "").strip()
+        if cond:
+            arrow_tex = r"\xrightarrow{\text{" + cond + "}}"
+        else:
+            arrow_tex = r"\rightarrow"
+        return f"${lhs} {arrow_tex} {rhs}$"
+
+    parts = _MATH_SPAN_SPLIT_RE.split(text)
+    for idx in range(0, len(parts), 2):
+        parts[idx] = _PLAIN_CHEM_ARROW_RE.sub(_conv, parts[idx])
+    return "".join(parts)
+
+
 def rich_text(paragraph, text, *, bold=False, blank_width=None, blank_widths=None, blank_cursor=None):
     """Keep unsupported notation visible and render supported spans as native Office Math."""
-    text = _normalize_isolated_scripts(text)
+    text = _normalize_plain_chem_equations(_normalize_isolated_scripts(text))
     def _next_blank(_match):
         if blank_widths and blank_cursor is not None:
             idx = blank_cursor[0]

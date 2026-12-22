@@ -406,14 +406,47 @@ def print_instruction(base, kind):
 _LETTERS = "ABCD"
 _DEPENDENT = re.compile(r"以上(选项|说法)?(均|都|全)|上述(选项)?(均|都|全)|[A-D]、[A-D](两项|都|均)|"
                         r"(?:all|none) of (?:the )?above|both [A-D] and [A-D]", re.I)
-_REFERENCE = re.compile(r"((?:选项|故选|应选|所以选|因此选|答案是|答案为|排除|选择|正确选项为)\s*)([A-D])(?![a-zA-Z])"
-                        r"|(?<![a-zA-Z])([A-D])(?=项|选项|正确|错误|不符|符合|错[误，。]|[.．、：]\s*[^0-9])")
+_MATH_SPAN_RE = re.compile(r"(\$\$[^\n$]+\$\$|\$[^\n$]+\$)")
+_ENTITY_PREFIX_GUARD = r"(?<![A-Za-z0-9.点角边线面圆弧段体物块球杯管瓶液气灯表关极板])"
+_OPT_REF_RE = re.compile(
+    r"(?P<prefix>(?:选项|故选|应选|所以选|因此选|本题选|故答案[是为]|正确答案[是为]|答案[是为]|正确选项[是为]|排除|选择)\s*)"
+    r"(?P<klist>[A-D](?:\s*[、,，和与及]\s*[A-D])*)(?![A-Za-z0-9])"
+    r"|" + _ENTITY_PREFIX_GUARD +
+    r"(?P<clist>[A-D](?:\s*[、,，和与及]\s*[A-D]){1,3})"
+    r"(?=\s*(?:项|选项|两项|三项|四项|均|都|全|是|为|属|错|对|正|不|符|违|无|有|中|的|指|描|表|说|可|能|未|仅|只))"
+    r"|" + _ENTITY_PREFIX_GUARD +
+    r"(?P<single>[A-D])"
+    r"(?=项|选项|正确|错误|不符|符合|不对|错[误，。；]|对[，。；]|[.．、：:]\s*\S|"
+    r"(?:中|为|是|属|能|不|指|描|表|说|可|无|有|违|未|仅|只|应|将|的|所)[\u4e00-\u9fff])"
+)
+
+
+def _remap_explanation_letters(explanation: str, mapping: dict[str, str]) -> str:
+    """Remap choice option letters in explanation text while preserving math spans and physical symbols."""
+    if not explanation:
+        return ""
+
+    def _sub_letters(chunk: str) -> str:
+        return re.sub(r"[A-D]", lambda m: mapping[m.group(0)], chunk)
+
+    def _replace(match: re.Match) -> str:
+        if match.group("klist") is not None:
+            return (match.group("prefix") or "") + _sub_letters(match.group("klist"))
+        if match.group("clist") is not None:
+            return _sub_letters(match.group("clist"))
+        return mapping[match.group("single")]
+
+    parts = _MATH_SPAN_RE.split(explanation)
+    for idx in range(0, len(parts), 2):
+        parts[idx] = _OPT_REF_RE.sub(_replace, parts[idx])
+    return "".join(parts)
 
 
 def stated_key(explanation):
     """Only an explicit choice conclusion, never a letter in a formula or an incidental reference."""
     keys = {a or b for a, b in re.findall(
-        r"(?:^|[，。；：,;！\n]\s*)(?:故选|因此选|所以选|正确答案[是为]|答案[是为])\s*([A-E])(?=\s*(?:[。；，.,;！]|$))"
+        r"(?:^|[，。；：,;！\n]\s*)(?:故选|因此选|所以选|本题选|正确答案[是为]|答案[是为])"
+        r"\s*([A-E])(?=\s*(?:[。；，.,;！]|$))"
         r"|(?:^|[，。；：,;！\n]\s*)选项\s*([A-E])\s*是正确(?:的|答案|选项|的答案|的选项)(?=[。；，.,;！]|$)",
         explanation or "")}
     return keys.pop() if len(keys) == 1 else None
@@ -434,14 +467,20 @@ def balance_choices(rows, existing=()):
         least = min(counts[c] for c in _LETTERS)
         candidates = [c for c in _LETTERS if counts[c] == least]
         target = rng.choice(candidates) if sum(counts.values()) else answer
-        counts[target] += 1
         if target == answer:
+            counts[target] += 1
             continue
         order = list(_LETTERS)
         order.remove(answer)
         rng.shuffle(order)
         order.insert(_LETTERS.index(target), answer)
         mapping = dict(zip(order, _LETTERS))
+        orig_expl = q.get("explanation") or ""
+        new_expl = _remap_explanation_letters(orig_expl, mapping)
+        # Guard: if original explanation had a consistent stated_key and remapping broke it, skip shuffling.
+        if stated_key(orig_expl) == answer and stated_key(new_expl) != target:
+            counts[answer] += 1
+            continue
+        counts[target] += 1
         q.update(options=[options[_LETTERS.index(c)] for c in order], answers=[target])
-        q["explanation"] = _REFERENCE.sub(
-            lambda m: (m[1] or "") + mapping[m[2] or m[3]], q.get("explanation") or "")
+        q["explanation"] = new_expl

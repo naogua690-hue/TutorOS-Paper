@@ -155,6 +155,8 @@ class LegacyWordPdfASTAdapter:
                                sub_questions=[self._question(q) for q in raw.get("sub_questions", [])])
 
     def _analysis_inlines(self, text):
+        from backend.word_rich import _normalize_isolated_scripts, _normalize_plain_chem_equations
+        text = _normalize_plain_chem_equations(_normalize_isolated_scripts(text or ""))
         return [s.MathInline(expr=part[1:-1]) if len(part)>2 and part.startswith("$") and part.endswith("$")
                 else s.TextRun(text=part) for part in re.split(r"(\$[^$\n]+\$)",text) if part]
 

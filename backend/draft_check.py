@@ -7,7 +7,7 @@ from decimal import Decimal
 import re
 from typing import Any, Callable
 
-from backend.print_rules import estimate_recommended_minutes, is_binary_tf_options
+from backend.print_rules import estimate_recommended_minutes, is_binary_tf_options, stated_key
 from backend.text_parser import KNOWN_SECTION_TYPES
 
 
@@ -653,6 +653,24 @@ def check_paper(
                         add_issue("error", "broken_math", qid, "answers", f"第 {q_no} 题答案公式异常：{err_msg}", q_no, grp_id)
                 for err_msg in check_math_syntax(q.get("explanation") or ""):
                     add_issue("warning", "broken_math", qid, "explanation", f"第 {q_no} 题解析公式异常：{err_msg}", q_no, grp_id)
+                if (
+                    options
+                    and len(answers) == 1
+                    and str(answers[0]).strip().upper() in {"A", "B", "C", "D"}
+                    and (q.get("explanation") or "").strip()
+                ):
+                    sk = stated_key(q.get("explanation") or "")
+                    ans_letter = str(answers[0]).strip().upper()
+                    if sk is not None and sk != ans_letter:
+                        add_issue(
+                            "warning",
+                            "explanation_answer_mismatch",
+                            qid,
+                            "explanation",
+                            f"第 {q_no} 题解析结论指向选项 {sk}，与答案键 {ans_letter} 不一致，请核对。",
+                            q_no,
+                            grp_id,
+                        )
                 for p in subparts:
                     for err_msg in check_math_syntax(p.get("stem") or ""):
                         add_issue("error", "broken_math", p["id"], "stem", f"第 {q_no} 题分问公式异常：{err_msg}", q_no, grp_id)
