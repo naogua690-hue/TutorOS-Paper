@@ -350,6 +350,16 @@ class _Writer:
                             first_work_end = k
                         elif role_k == "Working":
                             first_work_end = k
+                            # Keep at least 3 blank working lines attached to "解：" so it never sits stranded at page bottom.
+                            kept_blank = 0
+                            while (
+                                kept_blank < 3
+                                and first_work_end + 1 <= end
+                                and isinstance(nodes[first_work_end + 1], s.ParagraphBlock)
+                                and nodes[first_work_end + 1].print_role in ("Space", "Line")
+                            ):
+                                first_work_end += 1
+                                kept_blank += 1
                             break
                         else:
                             break

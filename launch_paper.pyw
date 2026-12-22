@@ -26,7 +26,18 @@ READY_TIMEOUT_SEC = 12.0
 POLL_INTERVAL_SEC = 0.2
 
 ROOT = Path(__file__).resolve().parent
-VENV_PYTHON = Path(r"C:\Users\89250\Documents\ChatGPT\TutorOS\.venv\Scripts\python.exe")
+
+
+def _candidate_pythons() -> list[Path]:
+    candidates: list[Path] = []
+    env_py = os.environ.get("TUTOROS_PAPER_PYTHON", "").strip()
+    if env_py:
+        candidates.append(Path(env_py).expanduser())
+    candidates.extend([
+        ROOT / ".venv" / "Scripts" / "python.exe",
+        ROOT / ".venv" / "bin" / "python",
+    ])
+    return candidates
 
 EDGE_CANDIDATES = (
     Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
@@ -87,8 +98,9 @@ def _is_healthy(timeout: float = 0.8) -> bool:
 
 
 def _resolve_python() -> Path:
-    if VENV_PYTHON.is_file():
-        return VENV_PYTHON
+    for candidate in _candidate_pythons():
+        if candidate.is_file():
+            return candidate
     exe = Path(sys.executable)
     if exe.name.lower() == "pythonw.exe":
         sibling = exe.with_name("python.exe")

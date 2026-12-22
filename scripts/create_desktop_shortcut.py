@@ -4,12 +4,30 @@ Never modifies or deletes existing `TutorOS.lnk` or `TutorOS 空白体验版.lnk
 """
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 
-SHORTCUT_PATH = Path(r"C:\Users\89250\Desktop\TutorOS Paper.lnk")
-TARGET_PATH = Path(r"C:\Users\89250\Documents\ChatGPT\TutorOS\.venv\Scripts\pythonw.exe")
-MAIN_REPO = Path(r"C:\Users\89250\Documents\ChatGPT\TutorOS-Paper")
+MAIN_REPO = Path(__file__).resolve().parents[1]
+SHORTCUT_PATH = Path.home() / "Desktop" / "TutorOS Paper.lnk"
+
+
+def _resolve_pythonw() -> Path:
+    env_py = os.environ.get("TUTOROS_PAPER_PYTHONW", "").strip()
+    candidates = [
+        Path(env_py).expanduser() if env_py else None,
+        MAIN_REPO / ".venv" / "Scripts" / "pythonw.exe",
+        Path(sys.executable).with_name("pythonw.exe"),
+        Path(sys.executable),
+    ]
+    for cand in candidates:
+        if cand and cand.is_file():
+            return cand
+    return Path(sys.executable)
+
+
+TARGET_PATH = _resolve_pythonw()
 ARGUMENTS = f'"{MAIN_REPO / "launch_paper.pyw"}"'
 ICON_LOCATION = f"{MAIN_REPO / 'assets' / 'tutoros-paper-v3.ico'},0"
 DESCRIPTION = "TutorOS Paper 备课手记"

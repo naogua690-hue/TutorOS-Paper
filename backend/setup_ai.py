@@ -25,13 +25,8 @@ _PROVIDER_ORDER = ("DeepSeek", "Qwen", "Kimi", "OpenAI", "Gemini", "Ark", "Custo
 
 
 def modules():
-    tutor = tutor_root()
-    if not (tutor / "tutoros" / "llm.py").is_file():
-        raise RuntimeError("missing tutoros")
-    if str(tutor) not in sys.path:
-        sys.path.append(str(tutor))
-    from tutoros import local_api, llm
-    return local_api, llm
+    from backend import local_ai
+    return local_ai, local_ai
 
 
 def _paper_db_path() -> Path:
@@ -43,7 +38,10 @@ def settings():
     own = api.read_credentials(_paper_db_path())
     if own:
         return own, "Paper"
-    return llm.load_settings(tutor_root()), "TutorOS"
+    env_cfg = llm.load_settings(ROOT)
+    if env_cfg:
+        return env_cfg, "Env"
+    return None, "Paper"
 
 
 def providers_catalog() -> list[dict]:
@@ -190,17 +188,19 @@ def reset_to_tutoros() -> dict:
 
 
 def configure():
-    if sys.platform != "win32" or not (tutor_root() / "tutoros" / "llm.py").is_file():
-        raise HTTPException(503, "请在已安装 TutorOS 的 Windows 电脑上连接。")
+    if sys.platform != "win32":
+        raise HTTPException(503, "请直接在网页的「AI 设置」面板中保存配置。")
     if not _lock.acquire(False):
         raise HTTPException(409, "请先完成已打开的设置窗口。")
     try:
         exe = Path(sys.executable).with_name("pythonw.exe")
+        if not exe.is_file():
+            exe = Path(sys.executable)
         result = subprocess.run([str(exe), "-B", "-m", "backend.setup_ai"], cwd=ROOT,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=600)
         if result.returncode not in (0, 2):
-            raise HTTPException(503, "无法打开本机设置，请检查 TutorOS 安装。")
+            raise HTTPException(503, "无法打开本机设置窗口，请直接在网页的「AI 设置」中配置。")
         return {"saved": result.returncode == 0}
     except (OSError, subprocess.TimeoutExpired):
         raise HTTPException(503, "本机设置没有完成，请重试。") from None

@@ -8,6 +8,7 @@ dist/
 build/
 *.egg-info/
 *.api.dpapi
+*.api.json
 .env
 .env.*
 data/

@@ -323,10 +323,10 @@ export function Start(p:Props){
           placeholder={scene?scenes[scene]:"比如，初二英语，现在完成时和一般过去时总是分不清，来份 15 分钟的小练习。"} />
         {(error||busy||conflict)&&<div className="entryFeedback" role="status">{busy||error||"文字和快捷选项不一致，请修改要求或取消冲突的年级、时长。"}</div>}
         <div className="entryPaths">
-          <div><button className="stamp" disabled={review} onClick={()=>start(false)}>生成提示词</button>
-            <small>本机整理，可复制给 AI</small></div>
-          <div><button disabled={review||!model} onClick={()=>start(true)}>直接出题 · 按量计费</button>
-            <small>{model?disclosure:"连接模型后可用"}</small></div>
+          <div><button className={model ? "stamp" : ""} disabled={review||!model} onClick={()=>start(true)}>直接出题</button>
+            <small>{model?"使用已连接的 AI（按用量计费）":"连接 AI 后可用"}</small></div>
+          <div><button className={model ? "" : "stamp"} disabled={review} onClick={()=>start(false)}>生成提示词（免费）</button>
+            <small>本机整理，可复制给常用 AI</small></div>
         </div>
         <div className="padChipsWrap">
           <div className="padChipsHead">

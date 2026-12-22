@@ -219,7 +219,7 @@ export function useConnection(offline: boolean) {
       if (!r.ok) throw Error(data.detail || "未能恢复。")
       setApiKey("")
       applyStatus(data as AiStatusData)
-      setNotice("已恢复沿用 TutorOS 配置。")
+      setNotice("已清除本机保存的密钥。")
     } catch (e) {
       setError(e instanceof Error ? e.message : "未能恢复。")
     } finally {
@@ -270,7 +270,7 @@ export function useConnection(offline: boolean) {
           </button>
         </header>
         <p className="connectHint">
-          支持切换服务商与自定义兼容接口。配置经本机加密保存，仅供当前账户的 Paper 使用，不会改动 TutorOS。保存不扣费，直接出题按用量计费。
+          支持切换服务商与自定义兼容接口。密钥仅保存在你的本机（Windows 下自动加密，不上传任何服务器）。保存不扣费，直接出题按用量计费。
         </p>
         <div className="connectFields">
           <label>
@@ -333,7 +333,7 @@ export function useConnection(offline: boolean) {
           </button>
           {hasOwnKey && (
             <button type="button" disabled={saving || offline} onClick={() => void resetToTutoros()}>
-              恢复沿用 TutorOS
+              清除已保存密钥
             </button>
           )}
           <button type="button" onClick={() => void check()}>重新检测</button>

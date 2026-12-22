@@ -69,6 +69,20 @@ _BARE_LATEX_SPAN_RE = re.compile(
 )
 
 
+_RANGE_WRAP_RE = re.compile(r"(\d+)\s*([—–~～-])\s*(\d+)(\s*[字分词题秒项条个]?)")
+
+
+def _keep_ranges_together(text: str) -> str:
+    """Prevent line breaks inside numeric ranges like '100—200 字' in student stems."""
+    if not text:
+        return text
+    return _RANGE_WRAP_RE.sub(
+        lambda m: f"{m.group(1)}\u2060{m.group(2)}\u2060{m.group(3)}"
+        + (f"\u00a0{m.group(4).strip()}" if m.group(4).strip() else m.group(4)),
+        text,
+    )
+
+
 def _wrap_bare_latex(text: str) -> str:
     """Wrap undelimited LaTeX math fragments (e.g. mg\\cos\\theta) in $...$ without touching already-delimited spans."""
     if not text or "\\" not in text:
@@ -360,7 +374,8 @@ def _space(doc, count: int, *, working: bool = False, follow: bool = False) -> N
                 border.append(edge)
             p._p.get_or_add_pPr().append(border)
         p.paragraph_format.keep_with_next = follow or (
-            index < count - 1 and (count <= 8 or index == 0 or index == count - 2)
+            index < count - 1
+            and (count <= 8 or index < (3 if working else 1) or index == count - 2)
         )
 
 
@@ -511,7 +526,7 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
                 head = ""
             rich_text(
                 p,
-                _native(line.strip(), profile),
+                _native(_keep_ranges_together(line.strip()), profile),
                 blank_width=8 if options else 9,
                 blank_widths=blank_widths,
                 blank_cursor=blank_cursor,
