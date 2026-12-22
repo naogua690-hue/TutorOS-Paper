@@ -40,7 +40,7 @@ FRACTION_PROMPT = (
 
 _TERM = r"(?:\([^()\n/]+\)|(?:\d+(?:\.\d+)?|[A-Za-z])(?:[_^](?:\{[^{}]+\}|[A-Za-z0-9]))*)"
 _SLASH_FRACTION = re.compile(
-    rf"(?<![A-Za-z0-9.\\/])(?P<top>{_TERM})\s*/\s*(?P<bottom>{_TERM})(?![A-Za-z0-9./]|\s*/)"
+    rf"(?<![A-Za-z0-9.\\/·⋅])(?P<top>{_TERM})\s*/\s*(?P<bottom>{_TERM})(?![A-Za-z0-9./·⋅Ω℃°]|\s*/)"
 )
 _UPRIGHT = re.compile(r"(\\(?:text|mathrm|ce)\{(?:[^{}]|\{[^{}]*\})*\})")
 

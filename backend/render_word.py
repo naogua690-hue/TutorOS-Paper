@@ -147,8 +147,10 @@ def _native(text: str, style: dict) -> str:
         return normalize_option(raw, chemistry=style.get("chemistry", False))
 
     return re.sub(
-        r"(?<!\\)\${1,2}[^$\n]+\${1,2}|(?<![a-zA-Z0-9_\\])(?:[A-Za-z]_(?:\{[A-Za-z0-9']{1,3}\}|\d{1,2}|[A-Z][0-9]?)|"
-        r"[A-Za-z0-9]+\^-?\d+|(?:√|sqrt)\d+|(?:[A-Z][a-z]?[₀-₉\d]*){1,5}[₀-₉\d]+|[a-zA-Z0-9]+/[0-9]+)(?![a-zA-Z0-9_])",
+        r"(?<!\\)\${1,2}[^$\n]+\${1,2}"
+        r"|(?<![a-zA-Z0-9_\\.·⋅/^])[a-zA-Z0-9]+/[1-9][0-9]*(?![a-zA-Z0-9_.·⋅/^Ω℃°])"
+        r"|(?<![a-zA-Z0-9_\\])(?:[A-Za-z]_(?:\{[A-Za-z0-9']{1,3}\}|\d{1,2}|[A-Z][0-9]?)|"
+        r"[A-Za-z0-9]+\^-?\d+|(?:√|sqrt)\d+|(?:[A-Z][a-z]?[₀-₉\d]*){1,5}[₀-₉\d]+)(?![a-zA-Z0-9_])",
         convert,
         text,
     )

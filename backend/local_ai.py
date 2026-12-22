@@ -135,6 +135,7 @@ class LLMReply:
     request_number: int | None = None
     served_model: str | None = None
     total_tokens: int | None = None
+    reasoning_chars: int = 0
 
 
 @dataclass(frozen=True)
@@ -344,7 +345,7 @@ def _cap_max_tokens(provider: str, model: str, requested: int) -> int:
     if name == "deepseek-chat" or (name.startswith("deepseek-v3") and "reasoner" not in name):
         cap = 8192
     elif is_flash(model) or "reasoner" in name:
-        cap = 16384
+        cap = 32768
     elif (
         model == PRO_MODEL
         or provider in {"Gemini", "OpenAI", "Qwen", "Kimi", "Ark"}
@@ -394,15 +395,18 @@ class DeepSeekClient:
         provider = self.settings.provider
         model_name = (model or self.settings.model).strip()
         effective_max = _cap_max_tokens(provider, model_name, requested_max)
+        is_deepseek_host = urllib.parse.urlsplit(self.settings.base_url).hostname == "api.deepseek.com"
         payload: dict = {
             "model": model_name,
             "messages": messages,
-            "stream": False,
+            "stream": is_deepseek_host,
             "max_tokens": effective_max,
             "temperature": temperature,
         }
+        if is_deepseek_host:
+            payload["stream_options"] = {"include_usage": True}
 
-        if urllib.parse.urlsplit(self.settings.base_url).hostname == "api.deepseek.com":
+        if is_deepseek_host:
             if is_flash(model_name) or model_name == PRO_MODEL:
                 use_reasoning = bool(reasoning)
                 payload["thinking"] = {"type": "enabled" if use_reasoning else "disabled"}
@@ -424,18 +428,28 @@ class DeepSeekClient:
             payload["response_format"] = {"type": "json_object"}
 
         req_timeout = timeout or self.settings.timeout
-        request = self._build_request(payload)
-        try:
-            return self._send(request, req_timeout)
-        except LLMError as exc:
-            if effective_max > 8192 and ("max_tokens" in str(exc) or "未接受请求" in str(exc)):
-                fallback_payload = {**payload}
-                if "max_completion_tokens" in fallback_payload:
-                    fallback_payload["max_completion_tokens"] = 8192
-                else:
-                    fallback_payload["max_tokens"] = 8192
-                return self._send(self._build_request(fallback_payload), req_timeout)
-            raise
+        cur_payload = dict(payload)
+        cur_max = effective_max
+        while True:
+            try:
+                return self._send(self._build_request(cur_payload), req_timeout)
+            except LLMError as exc:
+                err_text = str(exc)
+                err_status = getattr(exc, "http_status", None)
+                is_400 = err_status == 400 or "未接受请求" in err_text
+                if is_400 and "stream_options" in cur_payload and ("stream_options" in err_text or "未接受请求" in err_text):
+                    cur_payload = {k: v for k, v in cur_payload.items() if k != "stream_options"}
+                    continue
+                if cur_max > 8192 and ("max_tokens" in err_text or "未接受请求" in err_text):
+                    next_max = 16384 if cur_max > 16384 else 8192
+                    cur_max = next_max
+                    cur_payload = dict(cur_payload)
+                    if "max_completion_tokens" in cur_payload:
+                        cur_payload["max_completion_tokens"] = next_max
+                    else:
+                        cur_payload["max_tokens"] = next_max
+                    continue
+                raise
 
     def _build_request(self, payload: dict) -> urllib.request.Request:
         return urllib.request.Request(
@@ -448,10 +462,82 @@ class DeepSeekClient:
             method="POST",
         )
 
+    def _parse_sse(self, response) -> LLMReply:
+        content_parts: list[str] = []
+        reasoning_chars = 0
+        finish_reason = ""
+        prompt_tokens = 0
+        completion_tokens = 0
+        total_tokens: int | None = None
+        usage_known = False
+        served_model: str | None = None
+        saw_done = False
+
+        for raw_line in response:
+            if isinstance(raw_line, bytes):
+                line = raw_line.decode("utf-8", errors="replace").strip()
+            else:
+                line = str(raw_line).strip()
+            if not line or line.startswith(":"):
+                continue
+            if not line.startswith("data:"):
+                continue
+            payload_str = line[5:].strip()
+            if not payload_str:
+                continue
+            if payload_str == "[DONE]":
+                saw_done = True
+                break
+            try:
+                chunk = json.loads(payload_str)
+            except json.JSONDecodeError:
+                raise LLMError(f"{self.settings.provider} 流式返回内容无法识别，请稍后重试。") from None
+            if not isinstance(chunk, dict):
+                continue
+            if chunk.get("error"):
+                raise LLMError(f"{self.settings.provider} 流式返回错误，请稍后重试。")
+            if isinstance(chunk.get("model"), str):
+                served_model = chunk["model"]
+            usage = chunk.get("usage")
+            if isinstance(usage, dict) and "prompt_tokens" in usage and "completion_tokens" in usage:
+                prompt_tokens = int(usage.get("prompt_tokens", 0))
+                completion_tokens = int(usage.get("completion_tokens", 0))
+                total_tokens = usage.get("total_tokens")
+                usage_known = True
+            choices = chunk.get("choices") or []
+            if not choices:
+                continue
+            c0 = choices[0]
+            delta = c0.get("delta") or {}
+            if isinstance(delta.get("reasoning_content"), str):
+                reasoning_chars += len(delta["reasoning_content"])
+            if isinstance(delta.get("content"), str):
+                content_parts.append(delta["content"])
+            fr = c0.get("finish_reason")
+            if fr:
+                finish_reason = str(fr)
+
+        if not saw_done and not finish_reason:
+            raise LLMError("服务商流式传输中断，请稍后重试。")
+        return LLMReply(
+            content="".join(content_parts),
+            finish_reason=finish_reason,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            usage_known=usage_known,
+            total_tokens=total_tokens,
+            served_model=served_model,
+            reasoning_chars=reasoning_chars,
+        )
+
     def _send(self, request: urllib.request.Request, timeout: int) -> LLMReply:
         try:
             opener = self.open_request or urllib.request.urlopen
             with opener(request, timeout=timeout) as response:
+                headers = getattr(response, "headers", None)
+                content_type = (headers.get("Content-Type") or "") if headers and hasattr(headers, "get") else ""
+                if "text/event-stream" in content_type.lower():
+                    return self._parse_sse(response)
                 body = response.read()
                 data = json.loads(body.decode("utf-8"))
         except urllib.error.HTTPError as exc:

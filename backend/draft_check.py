@@ -747,6 +747,8 @@ def check_paper(
                     "options": options,
                     "answers": answers,
                     "subparts": subparts,
+                    "media": q.get("media") or [],
+                    "grp_media": grp.get("media") or [],
                 })
                 if options and len(answers) == 1 and answers[0].strip().upper() in tuple("ABCDEFGH"):
                     letter = answers[0].strip().upper()
@@ -1108,6 +1110,57 @@ def check_paper(
                 qm["id"],
                 "stem",
                 f"第 {qm['q_no']} 题疑似轻绳连接体牵引方向与物块左右位置冲突（轻绳只能拉不能推），请核对物理可行性。",
+                qm["q_no"],
+                qm["grp_id"],
+            )
+
+    # Dangling figure reference check (warning so teachers can still attach images manually).
+    _FIG_REF_RE = re.compile(r"(?:下图(?:为|示|所示)?|如图所示|右图|左图|见下图|根据下?图|如图\s*\d)")
+    for qm in all_questions_meta:
+        has_img = any(
+            isinstance(m, dict) and m.get("type") == "image"
+            for m in (*(qm.get("media") or []), *(qm.get("grp_media") or []))
+        )
+        if has_img:
+            continue
+        raw_p = raw_passage_by_grp.get(qm["grp_id"], "")
+        if _FIG_REF_RE.search(qm.get("stem") or "") or _FIG_REF_RE.search(raw_p):
+            add_issue(
+                "warning",
+                "dangling_figure_ref",
+                qm["id"],
+                "media",
+                f"第 {qm['q_no']} 题提及图示/下图，但本题与共享材料均未附图片，请补图或改为纯文字情境。",
+                qm["q_no"],
+                qm["grp_id"],
+            )
+
+    # Classical Chinese sentence-break punctuation leak check (warning).
+    _BREAK_PUNCT_RE = re.compile(r"[，。；、！？：]")
+    for qm in all_questions_meta:
+        stem_str = qm.get("stem") or ""
+        if "断句" not in stem_str:
+            continue
+        opts = qm.get("options") or []
+        sample_opt = next((str(o.get("text") or "") for o in opts if "/" in str(o.get("text") or "")), "")
+        if not sample_opt:
+            continue
+        raw_p = raw_passage_by_grp.get(qm["grp_id"], "")
+        if not raw_p:
+            continue
+        plain_chars = re.sub(r"[\s/，。；、！？：:“”‘’《》〈〉（）()\"'·—…]+", "", sample_opt)
+        if len(plain_chars) < 6:
+            continue
+        gap = r"[\s，。；、！？：:“”‘’《》〈〉（）()\"'·—…]*"
+        pat = re.compile(gap.join(re.escape(ch) for ch in plain_chars))
+        m_span = pat.search(raw_p)
+        if m_span and _BREAK_PUNCT_RE.search(m_span.group(0)):
+            add_issue(
+                "warning",
+                "classical_punctuation_leak",
+                qm["id"],
+                "passage_body",
+                f"第 {qm['q_no']} 题文言断句目标句在原文中仍带标点，可能泄答，请去掉目标句标点。",
                 qm["q_no"],
                 qm["grp_id"],
             )

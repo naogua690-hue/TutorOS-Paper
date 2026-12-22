@@ -201,7 +201,7 @@ export function Start(p:Props){
     try{
       const isSupplement = Boolean(p.paper && !p.variant);
       const response=await fetch("/api/ai/generate",{
-        signal:AbortSignal.timeout(180_000),method:"POST",
+        signal:AbortSignal.timeout(300_000),method:"POST",
         headers:{"Content-Type":"application/json","X-Paper-Action":"generate"},
         body:JSON.stringify({
           prompt:content,

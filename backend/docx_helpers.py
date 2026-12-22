@@ -420,6 +420,8 @@ def normalize_option(text, *, chemistry: bool = False):
         return r"$\sqrt{" + match[1].removeprefix("(").removesuffix(")") + "}$"
     if re.fullmatch(rf"{_OPTION_TERM}\s*/\s*{_OPTION_TERM}", source):
         top, bottom = (part.strip().removeprefix("(").removesuffix(")") for part in source.split("/"))
+        if bottom == "0" or bottom.startswith("0"):
+            return text
         top, bottom = (re.sub(r"\^(-?\d+)", r"^{\1}", part) for part in (top, bottom))
         if not any(re.search(r"[a-zA-Z]{2,}", part) for part in (top, bottom)):
             return r"$\frac{" + top + "}{" + bottom + "}$"

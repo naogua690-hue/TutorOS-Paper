@@ -180,10 +180,12 @@ def _writing_lines(q, stem, profile):
     section_title = q.get("section_title") or ""
     direction = q.get("student_direction") or ""
     combined = f"{section_title}\n{direction}\n{stem}"
-    word_pat = r"(\d{1,4})\s*(?:个?单词|词|words?|字)"
-    size = re.findall(word_pat, stem, re.I) or re.findall(word_pat, combined, re.I)
-    if size:
-        limit = min(1200, max(map(int, size)))
+    word_pat = r"(\d{1,4})\s*(个?单词|词|words?|字)"
+    matches = re.findall(word_pat, stem, re.I) or re.findall(word_pat, combined, re.I)
+    if matches:
+        best_val, best_unit = max(((int(v), u) for v, u in matches), key=lambda pair: pair[0])
+        limit = min(1200, best_val)
+        is_cjk_chars = "字" in best_unit
         if profile.get("numbered_paragraphs"):
             if limit >= 400:
                 return "essay_grid", max(ESSAY_ROWS, ceil((limit + 200) / ESSAY_COLUMNS))
@@ -192,6 +194,12 @@ def _writing_lines(q, stem, profile):
             if limit >= 30:
                 return "essay_grid", ESSAY_MIN_ROWS
             return "lines", max(3, min(14, ceil(limit / 30) + 1))
+        if is_cjk_chars:
+            if limit >= 80:
+                return "lines", max(6, min(20, ceil(limit / 25) + 2))
+            if limit >= 40:
+                return "lines", max(4, min(10, ceil(limit / 25) + 2))
+            return "lines", max(3, ceil(limit / 25) + 1)
         if limit >= 80:
             return "lines", max(10, min(16, ceil(limit / 9) + 2))
         if limit >= 40:
@@ -408,17 +416,40 @@ _DEPENDENT = re.compile(r"以上(选项|说法)?(均|都|全)|上述(选项)?(�
                         r"(?:all|none) of (?:the )?above|both [A-D] and [A-D]", re.I)
 _MATH_SPAN_RE = re.compile(r"(\$\$[^\n$]+\$\$|\$[^\n$]+\$)")
 _ENTITY_PREFIX_GUARD = r"(?<![A-Za-z0-9.点角边线面圆弧段体物块球杯管瓶液气灯表关极板])"
+_ENTITY_SUFFIX_GUARD = r"(?!\s*(?:市|国|地|省|校|卷|级|类|组|股))"
+_NON_OPTION_ENTITY_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:(?:物体|物块|小?球|杯|管|瓶|液|气|灯|表|关|极板|点|角|边|线|面|圆|弧|段|体)\s*[A-D]"
+    r"|[A-D]\s*(?:市|国|地|省|校|卷|级|类|组|股))(?![A-Za-z0-9])"
+    r"|\b(?:Vitamin|Grade|Type|Class|Group|Section|Part|Model|Level|Plan)\s+[A-D]\b"
+)
+_STANDALONE_OPT_LETTER_RE = re.compile(r"(?<![A-Za-z0-9])[A-D](?![A-Za-z0-9])")
 _OPT_REF_RE = re.compile(
     r"(?P<prefix>(?:选项|故选|应选|所以选|因此选|本题选|故答案[是为]|正确答案[是为]|答案[是为]|正确选项[是为]|排除|选择)\s*)"
     r"(?P<klist>[A-D](?:\s*[、,，和与及]\s*[A-D])*)(?![A-Za-z0-9])"
     r"|" + _ENTITY_PREFIX_GUARD +
     r"(?P<clist>[A-D](?:\s*[、,，和与及]\s*[A-D]){1,3})"
-    r"(?=\s*(?:项|选项|两项|三项|四项|均|都|全|是|为|属|错|对|正|不|符|违|无|有|中|的|指|描|表|说|可|能|未|仅|只))"
+    r"(?=\s*(?:项|选项|两项|三项|四项|均|都|全|是|为|属|错|对|正|不|符|违|无|有|中|的|指|描|表|说|可|能|未|仅|只|[“\"‘'(（，,。；;：:]|[\u4e00-\u9fff]|$))"
     r"|" + _ENTITY_PREFIX_GUARD +
-    r"(?P<single>[A-D])"
-    r"(?=项|选项|正确|错误|不符|符合|不对|错[误，。；]|对[，。；]|[.．、：:]\s*\S|"
-    r"(?:中|为|是|属|能|不|指|描|表|说|可|无|有|违|未|仅|只|应|将|的|所)[\u4e00-\u9fff])"
+    r"(?P<single>[A-D])" + _ENTITY_SUFFIX_GUARD +
+    r"(?![、,，和与及]\s*[A-D](?![A-Za-z0-9]))"
+    r"(?=\s*(?:项|选项|正确|错误|不符|符合|不对|错[误，。；]|对[，。；]|最?(?:贴切|恰当|合适|合理)|[“\"‘'(（]|"
+    r"(?:中|为|是|属|能|不|指|描|表|说|可|无|有|违|未|仅|只|应|将|的|所|以|程|否|脱|立)[\u4e00-\u9fff])"
+    r"|[.．：:]\s*\S)"
+    r"|(?:^|(?<=[；;，,。、]))\s*" + _ENTITY_PREFIX_GUARD +
+    r"(?P<clause_single>[A-D])" + _ENTITY_SUFFIX_GUARD +
+    r"(?![、,，和与及]\s*[A-D](?![A-Za-z0-9]))"
+    r"(?=\s*(?:[“\"‘'(（]|[\u4e00-\u9fff]{2,}))"
 )
+
+
+def _has_unmatched_option_letter(explanation: str) -> bool:
+    """Return True if explanation still contains a standalone [A-D] not recognized as an option ref or entity."""
+    if not explanation:
+        return False
+    cleaned = _MATH_SPAN_RE.sub(" ", explanation)
+    cleaned = _NON_OPTION_ENTITY_RE.sub(" ", cleaned)
+    cleaned = _OPT_REF_RE.sub(" ", cleaned)
+    return bool(_STANDALONE_OPT_LETTER_RE.search(cleaned))
 
 
 def _remap_explanation_letters(explanation: str, mapping: dict[str, str]) -> str:
@@ -434,7 +465,12 @@ def _remap_explanation_letters(explanation: str, mapping: dict[str, str]) -> str
             return (match.group("prefix") or "") + _sub_letters(match.group("klist"))
         if match.group("clist") is not None:
             return _sub_letters(match.group("clist"))
-        return mapping[match.group("single")]
+        if match.group("single") is not None:
+            return mapping[match.group("single")]
+        full = match.group(0)
+        letter = match.group("clause_single")
+        pos = full.rfind(letter)
+        return full[:pos] + mapping[letter] + full[pos + 1:]
 
     parts = _MATH_SPAN_RE.split(explanation)
     for idx in range(0, len(parts), 2):
@@ -444,10 +480,12 @@ def _remap_explanation_letters(explanation: str, mapping: dict[str, str]) -> str
 
 def stated_key(explanation):
     """Only an explicit choice conclusion, never a letter in a formula or an incidental reference."""
-    keys = {a or b for a, b in re.findall(
+    keys = {next(g for g in m if g) for m in re.findall(
         r"(?:^|[，。；：,;！\n]\s*)(?:故选|因此选|所以选|本题选|正确答案[是为]|答案[是为])"
         r"\s*([A-E])(?=\s*(?:[。；，.,;！]|$))"
-        r"|(?:^|[，。；：,;！\n]\s*)选项\s*([A-E])\s*是正确(?:的|答案|选项|的答案|的选项)(?=[。；，.,;！]|$)",
+        r"|(?:^|[，。；：,;！\n]\s*)选项\s*([A-E])\s*是正确(?:的|答案|选项|的答案|的选项)(?=[。；，.,;！]|$)"
+        r"|(?:^|[，。；：,;！\n]\s*)([A-D])\s*项最?(?:贴切|恰当|符合|合适|合理|正确)(?=[，。；.,;！]|$)"
+        r"|(?:^|[，。；：,;！\n]\s*)([A-D])\s*(?:项)?正确(?=[，。；;]|$)",
         explanation or "")}
     return keys.pop() if len(keys) == 1 else None
 
@@ -463,6 +501,11 @@ def balance_choices(rows, existing=()):
         if any(_DEPENDENT.search(o) for o in options):
             counts[answer] += 1
             continue
+        orig_expl = q.get("explanation") or ""
+        # Fail-closed guard: skip shuffling if any standalone [A-D] is not safely matched.
+        if _has_unmatched_option_letter(orig_expl):
+            counts[answer] += 1
+            continue
         rng = Random((q.get("stem") or "") + "\n".join(options))
         least = min(counts[c] for c in _LETTERS)
         candidates = [c for c in _LETTERS if counts[c] == least]
@@ -475,7 +518,6 @@ def balance_choices(rows, existing=()):
         rng.shuffle(order)
         order.insert(_LETTERS.index(target), answer)
         mapping = dict(zip(order, _LETTERS))
-        orig_expl = q.get("explanation") or ""
         new_expl = _remap_explanation_letters(orig_expl, mapping)
         # Guard: if original explanation had a consistent stated_key and remapping broke it, skip shuffling.
         if stated_key(orig_expl) == answer and stated_key(new_expl) != target:

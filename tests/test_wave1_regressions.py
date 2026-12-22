@@ -263,7 +263,7 @@ def test_reasoning_routing_for_stem_vs_humanities(tmp_path, monkeypatch):
     assert res_math.status_code == 200
     assert res_math.json()["used_reasoning"] is True
     assert fake.chat.call_args.kwargs["reasoning"] is True
-    assert fake.chat.call_args.kwargs["max_tokens"] == 16384
+    assert fake.chat.call_args.kwargs["max_tokens"] == 32768
 
 
 def test_local_anti_leak_and_count_mismatch_warnings():
