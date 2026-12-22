@@ -34,7 +34,8 @@ _SYMBOLS.update(approx="approx", le="lt.eq", ge="gt.eq", ne="eq.not", cdot="dot"
                 implies="arrow.r.double.long", iff="arrow.l.r.double.long",
                 Longrightarrow="arrow.r.double.long", Longleftarrow="arrow.l.double.long",
                 Longleftrightarrow="arrow.l.r.double.long",
-                uparrow="arrow.t", downarrow="arrow.b", circ="circle.small", rightleftharpoons="harpoons.rtlb")
+                uparrow="arrow.t", downarrow="arrow.b", circ="circle.small", rightleftharpoons="harpoons.rtlb",
+                odot="⊙", bigcirc="circle.big", square="□", Box="□", mid="divides")
 _TOKEN = re.compile(r"\\ |\\[A-Za-z]+|[0-9]+|[A-Za-z]|[\[\]{}^_=+\-*/(),.]|\\%|[\u4e00-\u9fff\u3001\uff0c℃°]+|\s+")
 
 
@@ -155,7 +156,11 @@ def compile_math(expr: str, dialect: str, *, warnings: list[str] | None = None) 
         raise ValueError(f"未知公式语法 {dialect}")
     try:
         if tex2typst is not None:
-            result = tex2typst(body, non_strict=False)
+            t2t_body = re.sub(r"\\odot(?![A-Za-z])", "⊙", body)
+            t2t_body = re.sub(r"\\(?:square|Box)(?![A-Za-z])", "□", t2t_body)
+            result = tex2typst(t2t_body, non_strict=False)
+            if result:
+                result = result.replace("dot.circle", "⊙")
             if r"\mathrm{" in body and result:
                 # Inside a physical unit a slash is printed as a slash, even inside a fraction.
                 result = re.sub(r"upright\(([^()]*)\)", lambda m: re.sub(r"(?<!\\)/", r"\\/", m[0]), result)

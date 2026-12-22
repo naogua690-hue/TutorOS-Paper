@@ -557,3 +557,105 @@ def test_tiered_humanities_reasoning_routing():
     # English (even hard Gaokao-level large paper) -> False
     assert paper_ai.needs_reasoning("english", "高一英语高考级综合测试，满分150分，时长120分钟", "generate") is False
     assert paper_ai.needs_reasoning("general", "学科：英语\n高三高考模拟卷", "generate") is False
+
+
+# ---------------------------------------------------------------------------
+# 6. Wave 1b P0: \odot / geometry symbols + multi-choice answer keys
+# ---------------------------------------------------------------------------
+
+
+def test_geometry_symbols_math_check_omml_and_typst():
+    from docx import Document
+    from backend.math_omml import append_equation
+    from tutoros_typst.compiler import escaper
+
+    samples = [r"\odot O", r"\bigcirc", r"\square ABCD", r"\Box ABCD", r"a \mid b"]
+    for expr in samples:
+        assert draft_check.check_math_syntax(f"${expr}$") == [], f"blocked: {expr}"
+        w: list[str] = []
+        compiled = escaper.compile_math(expr, "latex", warnings=w)
+        assert not w, f"typst compile_math warned for {expr}: {w}"
+        assert "#raw(" not in compiled, f"fell back to raw for {expr}: {compiled}"
+        assert "dot.circle" not in compiled, f"incompatible Typst symbol for {expr}: {compiled}"
+
+    # Verify OMML renders \odot as ⊙ (and \square, \Box, \mid as Unicode symbols)
+    doc = Document()
+    para = doc.add_paragraph()
+    append_equation(para, r"\odot O, \square ABCD, \Box E, a \mid b")
+    xml = para._element.xml
+    assert "⊙" in xml
+    assert "□" in xml
+    assert "∣" in xml
+
+    # Verify actual Typst PDF compilation if typst is installed
+    try:
+        import typst
+    except ImportError:
+        typst = None
+    if typst is not None:
+        for expr in samples:
+            compiled = escaper.compile_math(expr, "latex")
+            pdf_bytes = typst.compile(f"${compiled}$".encode("utf-8"))
+            assert pdf_bytes.startswith(b"%PDF-"), f"invalid PDF for {expr}"
+
+
+@pytest.mark.parametrize(
+    "ans,expected_valid",
+    [
+        ("ABC", True),
+        ("ABD", True),
+        ("A,B,C", True),
+        ("A、C", True),
+        ("A C", True),
+        ("A，B", True),
+        ("ABCD", True),
+        ("B", True),
+        ("AE", False),
+        ("AA", False),
+        ("ABA", False),
+        ("E", False),
+        ("", False),
+        ("   ", False),
+    ],
+)
+def test_multi_choice_answer_key_validation(ans: str, expected_valid: bool):
+    doc = {
+        "schema_version": "1.0",
+        "meta": {"id": "p_mc", "title": "多选题校验测试", "subject_id": "physics", "revision": 1},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "多选题",
+                "section_type": "choice",
+                "score_each": 4,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {
+                                "id": "q1",
+                                "qtype": "choice",
+                                "stem": "关于受力分析，下列说法正确的是",
+                                "options": [
+                                    {"key": "A", "text": "选项一"},
+                                    {"key": "B", "text": "选项二"},
+                                    {"key": "C", "text": "选项三"},
+                                    {"key": "D", "text": "选项四"},
+                                ],
+                                "answers": [ans],
+                                "media": [],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    report = draft_check.check_paper(doc)
+    err_codes = {e["code"] for e in report["errors"]}
+    if expected_valid:
+        assert "invalid_answer_key" not in err_codes, f"unexpected error for {ans!r}: {report['errors']}"
+    else:
+        assert "invalid_answer_key" in err_codes, f"expected invalid_answer_key for {ans!r}, got {report['errors']}"

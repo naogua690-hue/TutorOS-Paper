@@ -80,6 +80,11 @@ function latexToTypstMath(latex: string): string {
     .replace(/\\perp\b/g, "perp")
     .replace(/\\angle\b/g, "angle")
     .replace(/\\triangle\b/g, "triangle.t")
+    .replace(/\\odot\b/g, "⊙")
+    .replace(/\\bigcirc\b/g, "circle.big")
+    .replace(/\\square\b/g, "□")
+    .replace(/\\Box\b/g, "□")
+    .replace(/\\mid\b/g, "divides")
     .replace(/\^\\circ/g, "degree")
     .replace(/\b([A-Z]{2,})\b/g, '"$1"');
 }

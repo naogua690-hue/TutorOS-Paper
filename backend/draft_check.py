@@ -52,6 +52,7 @@ _KNOWN_TEX_COMMANDS = {
     "phi", "omega", "Delta", "Omega", "Sigma", "Pi", "Phi",
     "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "lg", "lim", "max", "min",
     "sum", "prod", "int", "angle", "triangle", "perp", "parallel", "circ", "degree",
+    "odot", "bigcirc", "square", "Box", "mid",
     "overline", "underline", "vec", "hat", "bar", "tilde", "dot",
     "begin", "end", "cases", "matrix", "pmatrix", "bmatrix", "aligned",
     "rightarrow", "leftarrow", "leftrightarrow", "Rightarrow", "Leftarrow", "Leftrightarrow",
@@ -64,6 +65,21 @@ _KNOWN_TEX_COMMANDS = {
 
 _FORBIDDEN_TEX_MACROS = {"def", "gdef", "edef", "xdef", "newcommand", "renewcommand", "input", "include", "write18", "catcode"}
 _LEAK_IN_STEM_RE = re.compile(r"(?:参考答案|标准答案|正确答案)\s*[:：]\s*\S+")
+_MULTI_KEY_SEP_RE = re.compile(r"[,，、\s]+")
+
+
+def _is_valid_multi_choice_answer(ans: str, valid_keys: set[str]) -> bool:
+    raw = ans.strip()
+    if not raw or not valid_keys:
+        return False
+    compact = _MULTI_KEY_SEP_RE.sub("", raw)
+    if len(compact) < 2:
+        return False
+    if all(len(k) == 1 for k in valid_keys):
+        chars = list(compact)
+        return all(ch in valid_keys for ch in chars) and len(set(chars)) == len(chars)
+    parts = [p for p in _MULTI_KEY_SEP_RE.split(raw) if p]
+    return len(parts) >= 2 and all(p in valid_keys for p in parts) and len(set(parts)) == len(parts)
 
 _OBJECTIVE_QTYPES = {"choice", "true_false"}
 _OBJECTIVE_SEC_TYPES = {"choice", "true_false", "cloze", "grammar", "word_bank"}
@@ -625,7 +641,8 @@ def check_paper(
                     if answers:
                         valid_keys = set(keys)
                         for ans in answers:
-                            if ans.strip() not in valid_keys:
+                            ans_text = str(ans)
+                            if ans_text.strip() not in valid_keys and not _is_valid_multi_choice_answer(ans_text, valid_keys):
                                 add_issue("error", "invalid_answer_key", qid, "answers", f"第 {q_no} 题答案“{ans}”不在选项 {sorted(valid_keys)} 中", q_no, grp_id)
                     if len(options) >= 2 and _PINYIN_SAME_STEM_RE.search(stem):
                         opt_pinyin_lists = [
