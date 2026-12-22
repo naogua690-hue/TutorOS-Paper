@@ -276,7 +276,7 @@ export function Start(p:Props){
   function focusReviewSource(){
     if(reviewSourceRef.current)reviewSourceRef.current.open=true
     window.requestAnimationFrame(()=>{
-      reviewSourceRef.current?.scrollIntoView({behavior:"smooth",block:"nearest"})
+      reviewSourceRef.current?.scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"nearest"})
       rawInputRef.current?.focus({preventScroll:true})
     })
   }
@@ -289,7 +289,7 @@ export function Start(p:Props){
         ? CSS.escape(targetId)
         : targetId.replace(/["\\]/g,"\\$&")
       const node=container.querySelector(`[data-entity-id="${escaped}"]`)
-      node?.scrollIntoView({behavior:"smooth",block:"center"})
+      node?.scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"center"})
     })
   }
   function adopt(index:number){

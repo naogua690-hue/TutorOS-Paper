@@ -1104,7 +1104,7 @@ export function Workspace() {
               : !isPersisted
                 ? "保存"
                 : runtimeMode === "offline"
-                  ? autoSaved ? "已自动保存在本机" : "已保存在本机"
+                  ? <>{autoSaved ? "已自动保存" : "已保存"}<span className="saveLocation">在本机</span></>
                   : autoSaved ? "已自动保存" : "已保存"}
         </button>
         <button className="stamp" disabled={!totalQuestions&&!previewOpen} onClick={()=>{
@@ -1479,7 +1479,6 @@ export function Workspace() {
             onModeChange={setPreviewMode}
             onProfileChange={handleProfileChange}
             onSaveAndRefreshPdf={() => void handleSave()}
-            onOfflinePrint={runtimeMode === "offline" ? ()=>beforePrint(handleOfflinePrintPdf) : undefined}
             saving={saving}
             pdfUrl={pdfUrl}
             pdfLoading={pdfLoading}

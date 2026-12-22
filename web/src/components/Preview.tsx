@@ -28,7 +28,6 @@ interface PreviewProps {
   onModeChange: (m: "content" | "print") => void;
   onProfileChange: (p: PrintProfile) => void;
   onSaveAndRefreshPdf: () => void;
-  onOfflinePrint?: () => void;
   saving: boolean;
   pdfUrl: string | null;
   pdfLoading: boolean;
@@ -89,7 +88,6 @@ export function Preview({
   onModeChange,
   onProfileChange,
   onSaveAndRefreshPdf,
-  onOfflinePrint,
   saving,
   pdfUrl,
   pdfLoading,
@@ -168,16 +166,6 @@ export function Preview({
           />
           密封线
         </label>
-
-        {onOfflinePrint && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={onOfflinePrint}
-          >
-            打印/PDF
-          </button>
-        )}
 
       </div>
 
