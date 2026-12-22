@@ -453,6 +453,10 @@
 .reviewSheet .paper-sheet {box-shadow:none;background:transparent;width:100%;min-height:0}
 .reviewSheet .paper-body {columns:1}
 .reviewSheet .paper-title {font-size:22px}
+.reviewSheet .is-highlighted {background:#fff4d7;outline:2px solid #bb8833;outline-offset:4px;border-radius:4px;transition:background-color .25s ease}
+.reviewIssueRow.is-error span {color:#8a2c1d}
+.reviewSourceLinkRow {margin-top:8px;text-align:right}
+.desk .reviewSourceLinkRow button:not(.btn) {font-size:13px;padding:4px 8px;color:var(--primary);text-decoration:underline;text-underline-offset:3px}
 .reviewCard input[type=checkbox] {width:auto}
 .saveStatus {color:var(--primary);background:none;border:1px solid var(--border);border-radius:6px;padding:8px 12px;white-space:nowrap;cursor:pointer;font-size:14px}
 .saveStatus:hover {background:var(--primary-soft)}

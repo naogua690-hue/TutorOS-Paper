@@ -2,7 +2,7 @@ import test from "node:test";
 import type { CheckIssue } from "../src/types.ts";
 import assert from "node:assert/strict";
 import { parsePasteTextOffline } from "../src/parser.ts";
-import { importHint, appendPaper, removeBlockIssue } from "../src/importHints.ts";
+import { importHint, appendPaper, removeBlockIssue, describeReviewIssues } from "../src/importHints.ts";
 import { computeNumbering } from "../src/numbering.ts";
 import { externalPrompt, teachingBrief, buildAiQuestionPrompt, directPrompt, inferSubjectFromText, mergeFollowupRequirement, promptRequirement, regionSpecContextLine, supplementContext } from "../src/prompt.ts";
 
@@ -199,4 +199,43 @@ test("wave3: supplementContext summarizes up to 15 stems per section and request
   assert.match(ctx, /不重复已有小题/);
   assert.match(ctx, /兼顾“正确”与“错误”/);
   assert.ok(!ctx.includes("答案："));
+});
+
+test("p1-4: describeReviewIssues maps locate targets, removes raw codes, and updates after adopt", () => {
+  const doc = parse();
+  const sec = doc.sections[0];
+  const grp = sec.groups[0];
+  const q1 = grp.questions[0];
+  const q2 = sec.groups[1].questions[0];
+  const issues: CheckIssue[] = [
+    { level: "warning", code: "unparsed_block", entity_id: "unparsed_0", field: "raw", message: "未归位卷名" },
+    { level: "error", code: "missing_answer", entity_id: q1.id, field: "answers", message: "missing_answer: 第 1 题缺答案" },
+    { level: "warning", code: "score_check", entity_id: q2.id, field: "points_value", message: "第 2 题缺少分值，请核对。" },
+    { level: "warning", code: "empty_stem", entity_id: "missing-id", group_id: grp.id, field: "stem", message: "" },
+    { level: "warning", code: "missing_score", entity_id: sec.id, field: "score_each", message: "大题缺少分值" },
+    { level: "warning", code: "custom_note", entity_id: "orphan", field: "meta", message: "请确认试卷年级" },
+  ];
+
+  const described = describeReviewIssues(doc, issues);
+  assert.equal(described.length, 5);
+  assert.equal(described[0].targetId, q1.id);
+  assert.equal(described[0].targetLabel, "第 1 题");
+  assert.equal(described[0].message, "第 1 题缺答案");
+  assert.doesNotMatch(described[0].message, /missing_answer/);
+  assert.equal(described[1].targetId, q2.id);
+  assert.equal(described[1].targetLabel, "第 2 题");
+  assert.equal(described[2].targetId, grp.id);
+  assert.match(described[2].targetLabel, /题组/);
+  assert.equal(described[2].message, "题干内容为空");
+  assert.equal(described[3].targetId, sec.id);
+  assert.equal(described[4].targetId, null);
+  assert.equal(described[4].targetLabel, "");
+
+  // Adopting the score heading removes the resolved missing-score warnings from describeReviewIssues.
+  const titled = importHint(doc, 0)!.apply();
+  const afterTitle = removeBlockIssue(issues, 0, doc, titled);
+  const scored = importHint(titled, 0)!.apply();
+  const afterScore = removeBlockIssue(afterTitle, 0, titled, scored);
+  const remaining = describeReviewIssues(scored, afterScore);
+  assert.deepEqual(remaining.map((r) => r.message), ["第 1 题缺答案", "题干内容为空", "请确认试卷年级"]);
 });

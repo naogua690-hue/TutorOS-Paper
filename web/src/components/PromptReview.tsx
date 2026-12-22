@@ -39,7 +39,10 @@ export function PromptReview({draft,change,paste,back}:{
   }
   const ready=!!full.trim()
   return <>
-    <div className="reviewAlerts" role="status">{manual&&"已选中全文，请按 Ctrl+C 或长按复制。"}</div>
+    <div className="reviewAlerts" role="status">
+      {!ready&&<p>当前提示词为空，请填写出题要求后再复制。</p>}
+      {manual&&<p>已选中全文，请按 Ctrl+C 或长按复制。</p>}
+    </div>
     <strong>{draft.summary || getSubjectLabel(draft.subject)}</strong>
     <label className="briefEdit">出题要求
       <textarea className="source" placeholder="补充想练的内容或题量" value={requirement.value}

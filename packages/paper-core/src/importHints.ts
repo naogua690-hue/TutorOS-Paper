@@ -391,3 +391,73 @@ export function appendPaper(
     doc: mergedDoc,
   };
 }
+
+export interface ReviewIssueItem {
+  key: string;
+  level: CheckIssue["level"];
+  message: string;
+  targetId: string | null;
+  targetLabel: string;
+}
+
+const REVIEW_CODE_LABELS: Record<string, string> = {
+  missing_answer: "缺少参考答案",
+  missing_score: "缺少分值设置",
+  empty_stem: "题干内容为空",
+  empty_options: "选项内容为空",
+  score_check: "分值需要核对",
+};
+
+function sanitizeReviewMessage(raw: string, code: string): string {
+  const cleaned = String(raw || "")
+    .replace(/\b(missing_answer|missing_score|empty_stem|empty_options|score_check|unparsed_block)\b/gi, "")
+    .replace(/^[\s:：·\-—]+/, "")
+    .trim();
+  return cleaned || REVIEW_CODE_LABELS[code] || "请核对题目内容";
+}
+
+export function describeReviewIssues(doc: PaperDocument, issues: CheckIssue[]): ReviewIssueItem[] {
+  const numbering = computeNumbering(doc);
+  const sectionLabels = new Map(numbering.sections.map((s) => [s.sectionId, s.displayHeading]));
+  const groupIds = new Set<string>();
+  const groupSectionLabel = new Map<string, string>();
+  for (const [sIdx, sec] of doc.sections.entries()) {
+    const heading = numbering.sections[sIdx]?.displayHeading || sec.title || "大题";
+    for (const grp of sec.groups) {
+      groupIds.add(grp.id);
+      groupSectionLabel.set(grp.id, heading);
+    }
+  }
+
+  return issues
+    .filter((issue) => issue.code !== "unparsed_block")
+    .map((issue, idx) => {
+      const entityId = issue.entity_id || "";
+      const fallbackGroupId = issue.group_id || "";
+      let targetId: string | null = null;
+      let targetLabel = "";
+
+      if (entityId && entityId in numbering.questionNoById) {
+        targetId = entityId;
+        targetLabel = `第 ${numbering.questionNoById[entityId]} 题`;
+      } else if (entityId && sectionLabels.has(entityId)) {
+        targetId = entityId;
+        targetLabel = sectionLabels.get(entityId) || "大题";
+      } else if (entityId && groupIds.has(entityId)) {
+        targetId = entityId;
+        targetLabel = `${groupSectionLabel.get(entityId) || "大题"} · 题组`;
+      } else if (fallbackGroupId && groupIds.has(fallbackGroupId)) {
+        targetId = fallbackGroupId;
+        targetLabel = `${groupSectionLabel.get(fallbackGroupId) || "大题"} · 题组`;
+      }
+
+      return {
+        key: `${issue.level}-${entityId || fallbackGroupId || "item"}-${idx}`,
+        level: issue.level,
+        message: sanitizeReviewMessage(issue.message, issue.code),
+        targetId,
+        targetLabel,
+      };
+    });
+}
+

@@ -108,11 +108,30 @@ export function Workspace() {
     if(doc.unparsed_blocks.length)setPendingPrint({run})
     else run()
   }
-  const [exportRequest, setExportRequest] = useState<ExportFormat | null>(null);
   const [compactLayout, setCompactLayout] = useState(false);
   // Keep the previous Book on its own layout until the replacement PDF is ready.
   const [pdfCompact, setPdfCompact] = useState(false);
+  const [pdfAudience, setPdfAudience] = useState<Audience>("student");
+  const [pdfProfileKey, setPdfProfileKey] = useState("");
+  const [printing, setPrinting] = useState(false);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const failedAutoSaveSnapshotRef = useRef<PaperDocument | null>(null);
+  const printCleanupRef = useRef<(() => void) | null>(null);
+  const clearAutoSaveTimer = useCallback(() => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => () => {
+    clearAutoSaveTimer();
+    printCleanupRef.current?.();
+    printCleanupRef.current = null;
+  }, [clearAutoSaveTimer]);
   function loadDocument(next: PaperDocument, checks: CheckIssue[] = []) {
+    clearAutoSaveTimer();
+    failedAutoSaveSnapshotRef.current = null;
+    setAutoSaved(false);
     setScreen("edit")
     setShowKeys(false)
     setAudience("student")
@@ -126,11 +145,11 @@ export function Workspace() {
     setHighlightedId(null);
     setPendingAction(null);
     setPendingPrint(null);
-    setExportRequest(null);
     setMobilePane("edit");
     setStatusError(null);
     previewAbortRef.current?.abort();
     setPdfError(null);
+    setPdfProfileKey("");
     document.querySelector(".document-scroll")?.scrollTo(0, 0);
   }
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -140,6 +159,8 @@ export function Workspace() {
   const [revisions, setRevisions] = useState<RevisionInfo[]>([]);
   const [showRevisionMenu, setShowRevisionMenu] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [silentSaving, setSilentSaving] = useState(false);
+  const [autoSaved, setAutoSaved] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [deleted, setDeleted] = useState<{doc: PaperDocument; number: number}>();
   useEffect(() => {
@@ -269,6 +290,8 @@ export function Workspace() {
         if (seq !== previewSeqRef.current) return;
         const nextUrl = URL.createObjectURL(blob);
         setPdfCompact(targetCompact);
+        setPdfAudience(targetAudience);
+        setPdfProfileKey(`${targetDoc.meta.print_profile.preset}:${targetDoc.meta.print_profile.show_binding_line}`);
         setPdfUrl((prev) => {
           revokePdfUrl(prev);
           return nextUrl;
@@ -301,6 +324,8 @@ export function Workspace() {
   ]);
 
   function handleDocChange(next: PaperDocument, checks = issues) {
+    failedAutoSaveSnapshotRef.current = null;
+    setAutoSaved(false);
     setHistory(prev => pushHistory(prev, { doc: next, issues: checks }));
     setStatusError(null);
     setToastMsg(prev => (prev && prev.startsWith("已整理 ") ? null : prev));
@@ -322,14 +347,18 @@ export function Workspace() {
     handleDocChange(updateMeta(doc, { print_profile: profile }));
   }
 
-  const handleSave = useCallback(async (): Promise<PaperDocument | null> => {
+  const handleSave = useCallback(async (opts?: { silent?: boolean }): Promise<PaperDocument | null> => {
+    clearAutoSaveTimer();
     if (saving) return null;
+    const silent = Boolean(opts?.silent);
     setSaving(true);
+    setSilentSaving(silent);
     setStatusError(null);
     try {
       if (runtimeMode === "offline") {
         const savedRecord = await saveLocalPaper(doc as any, doc.meta.revision);
         const savedDoc = savedRecord.document as unknown as PaperDocument;
+        failedAutoSaveSnapshotRef.current = null;
         setHistory(prev => {
           const saved = { doc: savedDoc, issues: [] as CheckIssue[] };
           return prev.present.doc === snapshot
@@ -338,7 +367,8 @@ export function Workspace() {
         });
         setClean(savedDoc);
         setIsPersisted(true);
-        setToastMsg("已保存到本地离线草稿");
+        setAutoSaved(silent);
+        if (!silent) setToastMsg("已保存到本地离线草稿");
         return savedDoc;
       }
       const res = isPersisted
@@ -349,6 +379,7 @@ export function Workspace() {
             doc.meta.version_digest
           )
         : await createPaper(doc);
+      failedAutoSaveSnapshotRef.current = null;
       // A pending image may have finished while the save was in flight.
       setHistory(prev => {
         const saved = { doc: res.document, issues: res.checks.issues };
@@ -358,12 +389,13 @@ export function Workspace() {
       });
       setClean(res.document);
       setIsPersisted(true);
-      setToastMsg(null);
+      setAutoSaved(silent);
+      if (!silent) setToastMsg(null);
       return res.document;
     } catch (err) {
+      if (silent) failedAutoSaveSnapshotRef.current = snapshot;
       if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
         setPendingAction(null);
-        setExportRequest(null);
         setConflictCurrent(err.current);
         setShowConflictDiff(false);
       } else {
@@ -372,8 +404,48 @@ export function Workspace() {
       return null;
     } finally {
       setSaving(false);
+      setSilentSaving(false);
     }
-  }, [doc, snapshot, isPersisted, saving, runtimeMode]);
+  }, [clearAutoSaveTimer, doc, snapshot, isPersisted, saving, runtimeMode]);
+
+  // Gentle debounced autosave while editing (silent, paused on conflict/modals/error on same snapshot)
+  useEffect(() => {
+    if (!editing || !isDirty || saving || conflictCurrent || pendingAction || pendingPrint || !runtimeChecked) {
+      return;
+    }
+    if (failedAutoSaveSnapshotRef.current === snapshot) {
+      return;
+    }
+    const hasValidEdit =
+      isPersisted ||
+      doc.meta.title.trim().length > 0 ||
+      numbering.questionCount > 0 ||
+      doc.sections.length > 0;
+    if (!hasValidEdit) {
+      return;
+    }
+    clearAutoSaveTimer();
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void handleSave({ silent: true });
+    }, 1600);
+    return clearAutoSaveTimer;
+  }, [
+    editing,
+    isDirty,
+    saving,
+    conflictCurrent,
+    pendingAction,
+    pendingPrint,
+    runtimeChecked,
+    isPersisted,
+    snapshot,
+    doc.meta.title,
+    doc.sections.length,
+    numbering.questionCount,
+    clearAutoSaveTimer,
+    handleSave,
+  ]);
 
   // Ctrl+S / Cmd+S shortcut
   useEffect(() => {
@@ -503,7 +575,6 @@ export function Workspace() {
       } catch (err) {
         if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
           setPendingAction(null);
-          setExportRequest(null);
           setConflictCurrent(err.current);
           setShowConflictDiff(false);
         } else {
@@ -540,18 +611,20 @@ export function Workspace() {
   }
 
   async function handleExport(format: ExportFormat, skipInvalid = false, target = doc) {
-    if (target === doc && (!isPersisted || isDirty)) {
-      setExportRequest(format);
-      return;
+    let resolvedTarget = target;
+    if (resolvedTarget === doc && (!isPersisted || isDirty)) {
+      const saved = await handleSave({ silent: true });
+      if (!saved) return;
+      resolvedTarget = saved;
     }
     setExporting(format);
     setStatusError(null);
     try {
-      const { blob, filename, warnings } = await exportPaper(target.meta.id, {
-        revision: target.meta.revision,
-        version_digest: target.meta.version_digest,
+      const { blob, filename, warnings } = await exportPaper(resolvedTarget.meta.id, {
+        revision: resolvedTarget.meta.revision,
+        version_digest: resolvedTarget.meta.version_digest,
         audience,
-        print_profile: target.meta.print_profile,
+        print_profile: resolvedTarget.meta.print_profile,
         format,
         skip_invalid: skipInvalid,
         compact: compactLayout,
@@ -838,6 +911,98 @@ export function Workspace() {
     }
   };
 
+  const handleDesktopPrint = async () => {
+    if (printing || saving) return;
+    setPrinting(true);
+    setStatusError(null);
+    let tempUrl: string | null = null;
+    try {
+      let target = doc;
+      if (!isPersisted || isDirty) {
+        const saved = await handleSave({ silent: true });
+        if (!saved) return;
+        target = saved;
+      }
+      const targetProfileKey = `${target.meta.print_profile.preset}:${target.meta.print_profile.show_binding_line}`;
+      const canReuse = Boolean(
+        pdfUrl &&
+        !isDirty &&
+        isPersisted &&
+        target === doc &&
+        pdfCompact === compactLayout &&
+        pdfAudience === audience &&
+        pdfProfileKey === targetProfileKey
+      );
+      let printUrl = pdfUrl;
+      if (!canReuse || !printUrl) {
+        const blob = await previewPaperPdf(target.meta.id, {
+          revision: target.meta.revision,
+          version_digest: target.meta.version_digest,
+          audience,
+          print_profile: target.meta.print_profile,
+          compact: compactLayout,
+        });
+        tempUrl = URL.createObjectURL(blob);
+        printUrl = tempUrl;
+      }
+
+      printCleanupRef.current?.();
+      const iframe = document.createElement("iframe");
+      iframe.setAttribute("aria-hidden", "true");
+      iframe.style.position = "fixed";
+      iframe.style.right = "0";
+      iframe.style.bottom = "0";
+      iframe.style.width = "0";
+      iframe.style.height = "0";
+      iframe.style.border = "0";
+      let cleaned = false;
+      const urlToRevoke = tempUrl;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        window.clearTimeout(fallbackTimer);
+        iframe.remove();
+        if (urlToRevoke) {
+          URL.revokeObjectURL(urlToRevoke);
+        }
+        if (printCleanupRef.current === cleanup) {
+          printCleanupRef.current = null;
+        }
+      };
+      const fallbackTimer = window.setTimeout(cleanup, 60_000);
+      printCleanupRef.current = cleanup;
+      iframe.onload = () => {
+        try {
+          const win = iframe.contentWindow;
+          if (!win) {
+            cleanup();
+            setStatusError("无法打开打印对话框，请先下载 PDF 后打印");
+            return;
+          }
+          win.addEventListener("afterprint", cleanup, { once: true });
+          win.focus();
+          win.print();
+        } catch {
+          cleanup();
+          setStatusError("无法打开打印对话框，请先下载 PDF 后打印");
+        }
+      };
+      iframe.onerror = () => {
+        cleanup();
+        setStatusError("打印预览加载失败，请稍后重试或下载 PDF 后打印");
+      };
+      iframe.src = printUrl;
+      document.body.appendChild(iframe);
+      // Ownership of tempUrl moves to cleanup() once iframe is appended.
+      tempUrl = null;
+    } catch (err) {
+      if (tempUrl) URL.revokeObjectURL(tempUrl);
+      setStatusError(err instanceof Error ? err.message : "打印准备失败，请稍后重试或下载 PDF 后打印");
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   const handleOfflinePrintPdf = useCallback(() => {
 
 
@@ -906,10 +1071,13 @@ export function Workspace() {
 
   return (
     <RuntimeModeContext.Provider value={runtimeMode}>
-    <div className="app-shell" ref={el => { if (el) el.inert = saving; }}>
+    <div className="app-shell" ref={el => { if (el) el.inert = saving && !silentSaving; }}>
       {/* 顶栏 */}
       <header className="topbar">
         {editing?<button className="homeBack" onClick={()=>runWithDirtyGuard(()=>{
+          clearAutoSaveTimer();
+          failedAutoSaveSnapshotRef.current = null;
+          setAutoSaved(false);
           setScreen("home");setMobilePane("edit");setPreviewMode("content");void refreshPaperList()
           const empty=createEmptyDraft("math")
           setHistory(createHistory({doc:empty,issues:[]}))
@@ -928,8 +1096,16 @@ export function Workspace() {
         />
 
         <button className="saveStatus" aria-live="polite" disabled={saving}
-          title="保存试卷（Ctrl+S）" onClick={() => void handleSave()}>
-          {saving ? "保存中…" : isDirty || !isPersisted ? "保存" : "已保存"}
+          title="点击立即保存（Ctrl+S）" onClick={() => void handleSave()}>
+          {saving
+            ? "保存中..."
+            : isDirty
+              ? "待保存"
+              : !isPersisted
+                ? "保存"
+                : runtimeMode === "offline"
+                  ? autoSaved ? "已自动保存在本机" : "已保存在本机"
+                  : autoSaved ? "已自动保存" : "已保存"}
         </button>
         <button className="stamp" disabled={!totalQuestions&&!previewOpen} onClick={()=>{
           setMobilePane(previewOpen?"edit":"preview")
@@ -1310,10 +1486,11 @@ export function Workspace() {
             pdfError={pdfError}
           />
           <ExportBar audience={audience} preset={doc.meta.print_profile.preset}
-            disabled={saving} exporting={exporting}
+            disabled={saving} exporting={exporting} printing={printing}
             offlineMode={runtimeMode === "offline"}
             compact={compactLayout}
             onCompactChange={runtimeMode === "offline" ? undefined : setCompactLayout}
+            onPrint={runtimeMode === "offline" ? undefined : () => beforePrint(() => void handleDesktopPrint())}
             onExport={fmt => beforePrint(()=>{
               if(runtimeMode==="offline")return fmt==="word"?void handleOfflineMobileDocx():handleOfflinePrintPdf()
               void handleExport(fmt)
@@ -1334,22 +1511,6 @@ export function Workspace() {
           <button className="btn btn-primary" autoFocus onClick={()=>{setPendingPrint(null);jump("unparsed-0")}}>返回修正</button>
         </div>
       </div></div>}
-      {exportRequest && (
-        <div className="modal-backdrop"><div className="modal">
-          <div className="modal-header">保存后导出</div>
-          <div className="modal-body">当前试卷尚未保存，保存后将下载{audienceNames[audience]} {exportRequest==="word"?"Word":"PDF"}。</div>
-          <div className="modal-footer">
-            <button className="btn" disabled={saving} onClick={() => setExportRequest(null)}>取消</button>
-            <button className="btn btn-primary" disabled={saving} onClick={async () => {
-              const saved = await handleSave();
-              if (saved) {
-                setExportRequest(null);
-                await handleExport(exportRequest, false, saved);
-              }
-            }}>保存并导出</button>
-          </div>
-        </div></div>
-      )}
 
       {/* 未保存确认弹窗 */}
       {pendingAction && (

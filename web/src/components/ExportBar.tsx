@@ -6,6 +6,7 @@ interface ExportBarProps {
   preset: PrintPreset;
   disabled: boolean;
   exporting: ExportFormat | null;
+  printing?: boolean;
   offlineMode?: boolean;
   compact?: boolean;
   onCompactChange?: (next: boolean) => void;
@@ -18,6 +19,7 @@ export function ExportBar({
   preset,
   disabled,
   exporting,
+  printing = false,
   offlineMode = false,
   compact = false,
   onCompactChange,
@@ -36,7 +38,7 @@ export function ExportBar({
         <button
           type="button"
           className="btn"
-          disabled={disabled || exporting !== null}
+          disabled={disabled || exporting !== null || printing}
           title={offlineTitle}
           onClick={() => onExport("word")}
         >
@@ -49,7 +51,7 @@ export function ExportBar({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={disabled || exporting !== null}
+          disabled={disabled || exporting !== null || printing}
           title={offlineTitle}
           onClick={() => onExport("pdf")}
         >
@@ -59,7 +61,16 @@ export function ExportBar({
               ? `打印 / 存 PDF（离线简排）`
               : `下载${audienceLabel} PDF`}
         </button>
-        {onPrint && <button type="button" className="btn" disabled={disabled || exporting !== null} onClick={onPrint}>打印</button>}
+        {!offlineMode && onPrint && (
+          <button
+            type="button"
+            className="btn"
+            disabled={disabled || exporting !== null || printing}
+            onClick={onPrint}
+          >
+            {printing ? "正在准备打印..." : "打印"}
+          </button>
+        )}
         {onCompactChange && (
           <label
             className="muted"
@@ -69,7 +80,7 @@ export function ExportBar({
             <input
               type="checkbox"
               checked={compact}
-              disabled={disabled || exporting !== null}
+              disabled={disabled || exporting !== null || printing}
               onChange={(e) => onCompactChange(e.target.checked)}
             />
             <span>紧凑省纸</span>

@@ -8,7 +8,7 @@ import {useConnection} from "./Connection"
 import {RegionSpecDialog,type RegionSpecItem} from "./RegionSpecDialog"
 import {RegionPicker} from "./RegionPicker"
 import { teachingModes, teachingBrief, externalPrompt, directPrompt, inferSubjectFromText, mergeFollowupRequirement, promptRequirement, supplementContext, regionSpecContextLine } from "../../../packages/paper-core/src/prompt"
-import { importHint, removeBlockIssue } from "../../../packages/paper-core/src/importHints"
+import { describeReviewIssues, importHint, removeBlockIssue } from "../../../packages/paper-core/src/importHints"
 import { computeNumbering } from "../../../packages/paper-core/src/numbering"
 import { PromptReview, type PromptDraft } from "./PromptReview"
 
@@ -81,11 +81,15 @@ export function Start(p:Props){
     setReviewing(true)
   }
   const [pending,setPending]=useState<ParseResponse>()
+  const [reviewHighlightId,setReviewHighlightId]=useState<string|null>(null)
   const [appendSeparate,setAppendSeparate]=useState(false)
   const [usageNote,setUsageNote]=useState("")
   const lock=useRef(false)
   const area=useRef<HTMLTextAreaElement>(null)
   const originalQuestion=useRef<HTMLTextAreaElement>(null)
+  const reviewSourceRef=useRef<HTMLDetailsElement>(null)
+  const rawInputRef=useRef<HTMLTextAreaElement>(null)
+  const reviewSheetRef=useRef<HTMLElement>(null)
   const stationeryRef=useRef<HTMLElement>(null)
   const replyInputRef=useRef<HTMLInputElement>(null)
   const [region,setRegion]=useState(()=>remembered("region"))
@@ -168,7 +172,7 @@ export function Start(p:Props){
   useEffect(()=>remember("raw",raw),[raw])
   function working(msg:string){lock.current=!!msg; setBusy(msg);p.working(!!msg)}
   async function organize(value:string,subj=kind,truncated=false,warning="",minutes?:number,tokenNote=""){
-    setRaw(value);remember("raw",value);setPaste(true);setError("");setPending(undefined);setUsageNote(tokenNote)
+    setRaw(value);remember("raw",value);setPaste(true);setError("");setPending(undefined);setReviewHighlightId(null);setUsageNote(tokenNote)
     working("正在整理试题…")
     try{
       const opts={subject_id:subj,entry:"paste" as const,...p.profile}
@@ -268,6 +272,26 @@ export function Start(p:Props){
   }
   const disclosure="将发送要求、所选条件和参考材料"+(p.paper&&!p.variant?"、原卷摘要（含材料和题干节选）":"")+"给已连接的 AI。"
   const total=pending?computeNumbering(pending.draft).totalScore:0
+  const reviewIssues=pending?describeReviewIssues(pending.draft,pending.checks.issues):[]
+  function focusReviewSource(){
+    if(reviewSourceRef.current)reviewSourceRef.current.open=true
+    window.requestAnimationFrame(()=>{
+      reviewSourceRef.current?.scrollIntoView({behavior:"smooth",block:"nearest"})
+      rawInputRef.current?.focus({preventScroll:true})
+    })
+  }
+  function locateReviewTarget(targetId:string){
+    setReviewHighlightId(targetId)
+    window.requestAnimationFrame(()=>{
+      const container=reviewSheetRef.current
+      if(!container)return
+      const escaped=typeof CSS!=="undefined"&&typeof CSS.escape==="function"
+        ? CSS.escape(targetId)
+        : targetId.replace(/["\\]/g,"\\$&")
+      const node=container.querySelector(`[data-entity-id="${escaped}"]`)
+      node?.scrollIntoView({behavior:"smooth",block:"center"})
+    })
+  }
   function adopt(index:number){
     if(!pending)return
     const hint=importHint(pending.draft,index)
@@ -276,6 +300,7 @@ export function Start(p:Props){
     const issues=removeBlockIssue(pending.checks.issues,index,pending.draft,draft)
     setPending({...pending,draft,summary:{...pending.summary,unparsed_count:draft.unparsed_blocks.length},
       checks:{...pending.checks,issues,warning_count:issues.filter(i=>i.level==="warning").length}})
+    setReviewHighlightId(null)
   }
   const focus=<div className="focusFields">
     <div className="fieldBox"><span className="fieldTitle">地区</span><RegionPicker value={region} onChange={setRegion} placeholder="选择或输入省市"/></div>
@@ -388,10 +413,10 @@ export function Start(p:Props){
         {panel}
       </div>:<>
         {pending&&!p.current&&<button onClick={()=>{setGenerated(false);setPaste(false);setPending(undefined);setUsageNote("");setError("")}}>‹ 返回</button>}
-        <details className="importSource" open={!pending}>
+        <details ref={reviewSourceRef} className="importSource" open={!pending}>
           <summary>查看或修改试题原文</summary>
           <div className="pad">
-            <textarea onFocus={e=>e.target.select()} aria-label="试题原文" value={raw} placeholder="在此粘贴完整试题…" onChange={e=>{setRaw(e.target.value);setPending(undefined);setError("")}}
+            <textarea ref={rawInputRef} onFocus={e=>e.target.select()} aria-label="试题原文" value={raw} placeholder="在此粘贴完整试题…" onChange={e=>{setRaw(e.target.value);setPending(undefined);setReviewHighlightId(null);setError("")}}
               onPaste={e=>{const value=e.clipboardData.getData("text");if(!value||lock.current)return
                 const t=e.currentTarget
                 if(t.value&&t.selectionEnd-t.selectionStart!==t.value.length)return
@@ -409,9 +434,16 @@ export function Start(p:Props){
               const hint=importHint(pending.draft,i)
               return <div className="importLine" key={b.span.start}>
                 <span>{humanizeProtocolLine(b.raw)}</span>
-                {hint&&<button onClick={()=>adopt(i)}>{hint.label}</button>}
+                {hint&&<button type="button" onClick={()=>adopt(i)}>{hint.label}</button>}
               </div>
             })}
+            {reviewIssues.map(item=><div className={`importLine reviewIssueRow ${item.level==="error"?"is-error":""}`} key={item.key}>
+              <span>{item.message}</span>
+              {item.targetId&&<button type="button" onClick={()=>locateReviewTarget(item.targetId!)}>定位查看</button>}
+            </div>)}
+            {(error||pending.draft.unparsed_blocks.length>0)&&<div className="reviewSourceLinkRow">
+              <button type="button" onClick={focusReviewSource}>查看或修改原文</button>
+            </div>}
           </div>
           <div className="reviewHead">
             <strong>共 {pending.summary.question_count} 题 · {total} 分</strong>
@@ -430,8 +462,8 @@ export function Start(p:Props){
             <button className={p.current?"":"stamp"} onClick={()=>p.done(pending,"new",usageNote)}>{p.current?"新建独立试卷":"进入编辑"}</button>
           </div>
           {p.current&&<div className="replacePaper"><button onClick={()=>{if(confirm("替换整卷会移除当前所有题目，确认替换？"))p.done(pending,"replace",usageNote)}}>替换整卷</button></div>}
-          <section className="reviewSheet" aria-label="试卷核对">
-            <PaperSheet doc={pending.draft} audience="teacher" />
+          <section ref={reviewSheetRef} className="reviewSheet" aria-label="试卷核对">
+            <PaperSheet doc={pending.draft} audience="teacher" highlightedId={reviewHighlightId} />
           </section>
         </div>}
         <div className="shortcuts"><button onClick={()=>{if(!raw||confirm("用数学示例替换输入框中的原文？"))void organize(SAMPLE_MATH,"math")}}>数学示例</button>

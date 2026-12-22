@@ -219,7 +219,11 @@ export function Preview({
   );
 }
 
-export function PaperSheet({doc, audience}: Pick<PreviewProps, "doc" | "audience">) {
+export function PaperSheet({
+  doc,
+  audience,
+  highlightedId,
+}: Pick<PreviewProps, "doc" | "audience"> & { highlightedId?: string | null }) {
   const isTeacher = audience === "teacher" || audience === "teacher_quick";
   const isFullTeacher = audience === "teacher";
   const isTwoCol = doc.meta.print_profile.preset === "b4_2";
@@ -262,7 +266,11 @@ export function PaperSheet({doc, audience}: Pick<PreviewProps, "doc" | "audience
       ) : (
         <div className={`paper-body ${isTwoCol ? "two-columns" : ""}`}>
           {doc.sections.map((sec, sIdx) => (
-            <div key={sec.id} className="preview-section">
+            <div
+              key={sec.id}
+              data-entity-id={sec.id}
+              className={`preview-section${highlightedId === sec.id ? " is-highlighted" : ""}`}
+            >
               <div className="preview-section-title">
                 {sections[sIdx].displayHeading}
                 {typeof sec.score_each === "number" && sec.score_each > 0
@@ -276,7 +284,11 @@ export function PaperSheet({doc, audience}: Pick<PreviewProps, "doc" | "audience
               )}
 
               {sec.groups.map((grp) => (
-                <div key={grp.id} className="preview-group">
+                <div
+                  key={grp.id}
+                  data-entity-id={grp.id}
+                  className={`preview-group${highlightedId === grp.id ? " is-highlighted" : ""}`}
+                >
                   {grp.passage_body && (
                     <div className="preview-passage">
                       <MathText text={resolvePassageBlanks(grp.passage_body, sec.section_type, qCounter + 1, grp.questions.length)} />
@@ -331,7 +343,11 @@ export function PaperSheet({doc, audience}: Pick<PreviewProps, "doc" | "audience
                         ? q.answer_lines
                         : defaultAnswerLines;
                     return (
-                      <div key={q.id} className="preview-question">
+                      <div
+                        key={q.id}
+                        data-entity-id={q.id}
+                        className={`preview-question${highlightedId === q.id ? " is-highlighted" : ""}`}
+                      >
                         <div className="preview-stem">
                           <strong>{qCounter}. </strong>
                           {typeof pts === "number" && pts > 0 && (
