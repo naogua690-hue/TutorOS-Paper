@@ -103,6 +103,11 @@ def _basic_dup_section_key(norm_title: str, sec_type: str, has_passage: bool) ->
 _BARE_NUMBERED_LINE_RE = re.compile(
     r"^\s*\d+\s*[.．、]\s*(?:[（(\[]\s*\d+\s*[)）\]]\s*(?:_{2,}|＿{2,})?|_{2,}\s*\d*\s*_{0,}|＿{2,}\s*\d*\s*＿{0,}|\[\[\s*\d+\s*\]\])?\s*$"
 )
+_INLINE_BLANK_TOKEN_RE = re.compile(
+    r"(?:[（(](\d+)[)）]\s*[＿_]{2,}|[＿_]{2,}(\d+)[＿_]{2,}|\[\[(\d+)\]\])"
+)
+_PINYIN_SAME_STEM_RE = re.compile(r"读音.{0,6}(?:完全)?(?:相同|一致|一样)")
+_BRACKET_PINYIN_RE = re.compile(r"[（(]\s*([a-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]+)\s*[)）]", re.I)
 _DICTATION_HINT_RE = re.compile(r"默写|补写|名句|诗句|上句|下句|古诗文|填句|填入.{0,4}句")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _EQ_HINT_RE = re.compile(r"[=＝→⟶⇌]|->|\\rightarrow|\\xrightarrow|\\rightleftharpoons")
@@ -553,8 +558,23 @@ def check_paper(
         for grp in sec.get("groups", []):
             grp_id = grp["id"]
             passage = grp.get("passage_body") or ""
+            grp_questions = grp.get("questions", [])
             if passage.strip():
                 all_passages.append((grp_id, sec_id, sec_title, _norm_leak_text(passage)))
+                if sec_type in ("cloze", "grammar") and grp_questions:
+                    blank_nums = {
+                        int(m.group(1) or m.group(2) or m.group(3))
+                        for m in _INLINE_BLANK_TOKEN_RE.finditer(passage)
+                    }
+                    if len(blank_nums) < len(grp_questions):
+                        add_issue(
+                            "warning",
+                            "missing_inline_blanks",
+                            grp_id,
+                            "passage_body",
+                            f"大题“{sec_title}”短文仅检测到 {len(blank_nums)} 个内联空位，少于小题数（{len(grp_questions)}），可能存在未挖空泄答，请补齐 (1)____…({len(grp_questions)})____。",
+                            group_id=grp_id,
+                        )
             for err_msg in check_math_syntax(passage):
                 add_issue("error", "broken_math", grp_id, "passage_body", f"共享材料公式异常：{err_msg}", group_id=grp_id)
 
@@ -607,6 +627,21 @@ def check_paper(
                         for ans in answers:
                             if ans.strip() not in valid_keys:
                                 add_issue("error", "invalid_answer_key", qid, "answers", f"第 {q_no} 题答案“{ans}”不在选项 {sorted(valid_keys)} 中", q_no, grp_id)
+                    if len(options) >= 2 and _PINYIN_SAME_STEM_RE.search(stem):
+                        opt_pinyin_lists = [
+                            [p.lower() for p in _BRACKET_PINYIN_RE.findall(str(o.get("text") or ""))]
+                            for o in options
+                        ]
+                        if all(len(ps) >= 2 and len(set(ps)) == 1 for ps in opt_pinyin_lists):
+                            add_issue(
+                                "warning",
+                                "pinyin_all_same_options",
+                                qid,
+                                "options",
+                                f"第 {q_no} 题询问读音相同，但全部 {len(options)} 个选项所标括号拼音各自完全相同，疑似干扰项拼音误标导致多解/全对，请核对。",
+                                q_no,
+                                grp_id,
+                            )
                 elif q.get("qtype") == "choice" and sec_type != "true_false":
                     add_issue("error", "missing_options", qid, "options", f"第 {q_no} 题为选择题但缺少选项", q_no, grp_id)
 
