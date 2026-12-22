@@ -39,6 +39,7 @@ export function PromptReview({draft,change,paste,back}:{
   }
   const ready=!!full.trim()
   return <>
+    <div className="reviewAlerts" role="status">{manual&&"已选中全文，请按 Ctrl+C 或长按复制。"}</div>
     <strong>{draft.summary || getSubjectLabel(draft.subject)}</strong>
     <label className="briefEdit">出题要求
       <textarea className="source" placeholder="补充想练的内容或题量" value={requirement.value}
@@ -48,9 +49,8 @@ export function PromptReview({draft,change,paste,back}:{
       <button disabled={!ready} className={copied===full?"":"stamp"} onClick={copy}>{ready&&copied===full?"已复制完整提示词":"复制完整提示词"}</button>
       <button className={ready&&copied===full?"stamp":""} onClick={paste}>粘贴 AI 回答</button>
     </div>
-    {manual&&<p role="status">已选中全文，请按 Ctrl+C 或长按复制。</p>}
     <details ref={details} className="fullPrompt">
-      <summary>完整提示词与格式规则 · 可编辑</summary>
+      <summary>查看或修改完整提示词</summary>
       <textarea ref={output} aria-label="完整提示词" className="source" value={full} onChange={e=>edit(e.target.value)}/>
     </details>
     <button onClick={back}>返回修改</button>

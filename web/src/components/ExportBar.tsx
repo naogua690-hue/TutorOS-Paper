@@ -9,6 +9,7 @@ interface ExportBarProps {
   offlineMode?: boolean;
   compact?: boolean;
   onCompactChange?: (next: boolean) => void;
+  onPrint?: () => void;
   onExport: (format: ExportFormat) => void;
 }
 
@@ -20,6 +21,7 @@ export function ExportBar({
   offlineMode = false,
   compact = false,
   onCompactChange,
+  onPrint,
   onExport,
 }: ExportBarProps) {
   const audienceLabel = audienceNames[audience];
@@ -57,6 +59,7 @@ export function ExportBar({
               ? `打印 / 存 PDF（离线简排）`
               : `下载${audienceLabel} PDF`}
         </button>
+        {onPrint && <button type="button" className="btn" disabled={disabled || exporting !== null} onClick={onPrint}>打印</button>}
         {onCompactChange && (
           <label
             className="muted"

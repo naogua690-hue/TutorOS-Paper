@@ -828,7 +828,7 @@ export function Workspace() {
       );
       if (missingAssetIds.length > 0) {
         setToastMsg(
-          `已本地离线生成简排 Word (.docx)，注意：${missingAssetIds.length} 张图片未缓存，未能嵌入（完整印刷排版请用桌面端）`
+          `已本地离线生成简排 Word (.docx)，注意：${missingAssetIds.length} 张图片尚未下载，未能嵌入（完整印刷排版请用桌面端）`
         );
       } else {
         setToastMsg("已本地离线生成简排 Word (.docx)（完整印刷排版请用桌面端）");
@@ -916,9 +916,29 @@ export function Workspace() {
           setClean(empty);setIsPersisted(false)
           setPdfUrl(prev=>{revokePdfUrl(prev);return null})
         })}>‹ 首页</button>:<span className="wordmark"><img width="35" height="35" src="/paper-96.png" alt="" /> TutorOS Paper</span>}
+        {editing&&<>
+        <input
+          className="title-input"
+          aria-label="卷名"
+          value={doc.meta.title}
+          placeholder="输入试卷名称"
+          onChange={(e) =>
+            handleDocChange(updateMeta(doc, { title: e.target.value }))
+          }
+        />
+
+        <button className="saveStatus" aria-live="polite" disabled={saving}
+          title="保存试卷（Ctrl+S）" onClick={() => void handleSave()}>
+          {saving ? "保存中…" : isDirty || !isPersisted ? "保存" : "已保存"}
+        </button>
+        <button className="stamp" disabled={!totalQuestions&&!previewOpen} onClick={()=>{
+          setMobilePane(previewOpen?"edit":"preview")
+          setPreviewMode(previewOpen||runtimeMode==="offline"?"content":"print")
+        }}>{previewOpen?"返回编辑":"预览与导出"}</button>
+        </>}
         <div className="fileAnchor" ref={menuContainerRef}>
-          <button disabled={working} onClick={()=>{setFiles(!files);setShowDraftMenu(false);setShowRevisionMenu(false)}}>文件 ▾</button>
-          <button disabled={working} onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>我的试卷</button>
+          <button disabled={working} onClick={()=>{setFiles(!files);setShowDraftMenu(false);setShowRevisionMenu(false)}}>{editing?"更多":"文件"} ▾</button>
+          {!editing&&<button disabled={working} onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>我的试卷</button>}
           {showDraftMenu && (
             <div className="popover-menu popover-menu-wide">
               <div className="draft-filter-bar">
@@ -1013,7 +1033,8 @@ export function Workspace() {
           )}
 
           {files&&<div className="fileMenu">
-          {editing&&<button className="btn compactPapers" onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>我的试卷</button>}
+          {editing&&<button className="btn" onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>我的试卷</button>}
+          {editing&&<button className="btn" onClick={()=>{setFiles(false);setShowRegionDialog(true)}}>存为地区模板</button>}
           {isPersisted && (
             <div style={{ position: "relative" }}>
               <button type="button" className="btn btn-sm" onClick={handleToggleRevisionMenu}>
@@ -1099,66 +1120,63 @@ export function Workspace() {
           <button
             type="button"
             className="btn btn-sm"
-            title="多端同步 · 可选（自建 Cloudflare 同步）"
+            title="在自己的设备间同步试卷"
             onClick={() => {setFiles(false);setShowSyncDialog(true)}}
           >
             多端同步{syncConfig?.revoked ? " !" : ""}
           </button>
+          {editing&&<div className="mobileExports" onClick={()=>setFiles(false)}>
+            <button type="button" className="btn btn-sm"
+              onClick={() => beforePrint(handleOfflineMobileDocx)}
+            >
+              离线{audienceNames[audience]} Word
+            </button>
+            {runtimeMode === "desktop" && <small>离线版在本机简排，正式打印请用预览中的下载。</small>}
+            {runtimeMode === "offline" && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={()=>beforePrint(handleOfflinePrintPdf)}
+                >
+                  打印/PDF
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => beforePrint(()=>{
+                    const snapshot = projectDocumentForAudience(doc as any, audience);
+                    void import("../mobilePdf")
+                      .then(({ exportTypstSourceFile }) =>
+                        exportTypstSourceFile(snapshot, `${doc.meta.title || "paper"}-${audience}.typ`)
+                      )
+                      .then((res) => {
+                        if (res.isZip && res.missingAssetIds.length > 0) {
+                          setToastMsg(
+                            `已导出排版文件包（含 ${res.assetCount} 张图片文件，另有 ${res.missingAssetIds.length} 张尚未下载）`
+                          );
+                        } else if (res.isZip) {
+                          setToastMsg(`已导出排版文件包（含 ${res.assetCount} 张图片文件）`);
+                        } else if (res.missingAssetIds.length > 0) {
+                          setToastMsg(
+                            `已导出排版文件（${res.missingAssetIds.length} 张图片尚未下载，未打包图片）`
+                          );
+                        } else {
+                          setToastMsg("已导出排版文件");
+                        }
+                      })
+                      .catch((err) => {
+                        setStatusError(err instanceof Error ? err.message : "导出排版文件失败");
+                      });
+                  })}
+                >
+                  导出排版文件
+                </button>
+              </>
+            )}
+          </div>}
           </div>}
         </div>
-        {editing&&<>
-        <select
-          className="select"
-          aria-label="学科"
-          value={doc.meta.subject_id}
-          onChange={(e) =>
-            handleDocChange(updateMeta(doc, { subject_id: e.target.value }))
-          }
-        >
-          {!hasKnownSubject && (
-            <option value={doc.meta.subject_id}>{doc.meta.subject_id}</option>
-          )}
-          {SUBJECT_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-
-        <input
-          className="title-input"
-          aria-label="卷名"
-          value={doc.meta.title}
-          placeholder="输入试卷名称"
-          onChange={(e) =>
-            handleDocChange(updateMeta(doc, { title: e.target.value }))
-          }
-        />
-
-        <div className="topbar-group history-tools">
-          <button className="btn btn-sm" title="撤销 Ctrl+Z" disabled={!canUndo(history)} onClick={() => setHistory(prev => undoHistory(prev))}>↶ 撤销</button>
-          <button className="btn btn-sm" title="重做 Ctrl+Y / Ctrl+Shift+Z" disabled={!canRedo(history)} onClick={() => setHistory(prev => redoHistory(prev))}>↷ 重做</button>
-        </div>
-        <div className="topbar-group save-tools">
-          <span className={`badge ${isDirty || !isPersisted ? "badge-dirty" : "badge-saved"}`}>
-            {isDirty || !isPersisted ? "未保存" : `已保存`}
-          </span>
-
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={saving}
-            title="快捷键 Ctrl+S"
-            onClick={() => void handleSave()}
-          >
-            {saving ? "保存中..." : "保存"}
-          </button>
-        </div>
-        <button className="stamp" disabled={!totalQuestions&&!previewOpen} onClick={()=>{
-          setMobilePane(previewOpen?"edit":"preview")
-          setPreviewMode(previewOpen||runtimeMode==="offline"?"content":"print")
-        }}>{previewOpen?"返回编辑":"预览与导出"}</button>
-        </>}
       </header>
 
       {deleted && deleted.doc === snapshot && <div role="status" className="deleteNotice">
@@ -1198,57 +1216,6 @@ export function Workspace() {
         }}/>:<>
       <div className="mobile-tabs">
         <button type="button" className="btn btn-sm" onClick={()=>setMobilePane(mobilePane==="outline"?"edit":"outline")}>{mobilePane==="outline"?"回到试卷":"大纲"}</button>
-        <button type="button" className="btn btn-sm"
-          onClick={() => beforePrint(handleOfflineMobileDocx)}
-        >
-          离线{audienceNames[audience]} Word
-        </button>
-        {runtimeMode === "desktop" && <small>离线版在本机简排，正式打印请用预览中的下载。</small>}
-        {runtimeMode === "offline" && (
-          <>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={()=>beforePrint(handleOfflinePrintPdf)}
-            >
-              打印/PDF
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => beforePrint(()=>{
-                const snapshot = projectDocumentForAudience(doc as any, audience);
-                void import("../mobilePdf")
-                  .then(({ exportTypstSourceFile }) =>
-                    exportTypstSourceFile(snapshot, `${doc.meta.title || "paper"}-${audience}.typ`)
-                  )
-                  .then((res) => {
-                    if (res.isZip && res.missingAssetIds.length > 0) {
-                      setToastMsg(
-                        `已导出排版文件包（含 ${res.assetCount} 张图片文件，另有 ${res.missingAssetIds.length} 张未缓存缺图）`
-                      );
-                    } else if (res.isZip) {
-                      setToastMsg(`已导出排版文件包（含 ${res.assetCount} 张图片文件）`);
-                    } else if (res.missingAssetIds.length > 0) {
-                      setToastMsg(
-                        `已导出排版文件（${res.missingAssetIds.length} 张图片未缓存，未打包图片）`
-                      );
-                    } else {
-                      setToastMsg("已导出排版文件");
-                    }
-                  })
-                  .catch((err) => {
-                    setStatusError(err instanceof Error ? err.message : "导出排版文件 失败");
-                  });
-              })}
-            >
-              导出排版文件
-            </button>
-            <span className="badge badge-muted" title="当前处于纯本地离线模式">
-              本地离线
-            </span>
-          </>
-        )}
       </div>
 
       <main className={`workspace-main ${outlineOpen ? "" : "hide-outline"} ${previewOpen ? "proof" : "compose"}`}>
@@ -1278,11 +1245,33 @@ export function Workspace() {
           className={`pane pane-left ${mobilePane !== "edit" ? "pane-hidden-mobile" : ""}`}
         >
           <div className="editTools">
+            <select
+              className="select"
+              aria-label="学科"
+              value={doc.meta.subject_id}
+              onChange={(e) =>
+                handleDocChange(updateMeta(doc, { subject_id: e.target.value }))
+              }
+            >
+              {!hasKnownSubject && (
+                <option value={doc.meta.subject_id}>{doc.meta.subject_id}</option>
+              )}
+              {SUBJECT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <div className="topbar-group history-tools">
+              <button className="btn btn-sm" title="撤销 Ctrl+Z" disabled={!canUndo(history)} onClick={() => setHistory(prev => undoHistory(prev))}>↶ 撤销</button>
+              <button className="btn btn-sm" title="重做 Ctrl+Y / Ctrl+Shift+Z" disabled={!canRedo(history)} onClick={() => setHistory(prev => redoHistory(prev))}>↷ 重做</button>
+            </div>
+
             <strong className="editTotal">{totalQuestions} 题 · {numbering.totalScore} 分</strong>
             <button onClick={()=>{setVariant("");setScreen("add")}}>＋ AI 补题</button>
             <button onClick={()=>setScreen("paste")}>粘贴试题</button>
             <button onClick={appendSection}>添加大题</button>
-            <button onClick={()=>setShowRegionDialog(true)}>存为地区模板</button>
             <button aria-pressed={showKeys} onClick={()=>setShowKeys(!showKeys)}>{showKeys?"隐藏答案":"显示答案"}</button>
           </div>
           <div className="pane-scroll document-scroll"><div className="document-flow">

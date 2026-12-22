@@ -95,14 +95,6 @@ export function Preview({
   pdfLoading,
   pdfError,
 }: PreviewProps) {
-  const isTeacher = audience === "teacher" || audience === "teacher_quick";
-  const isFullTeacher = audience === "teacher";
-  const isTwoCol = doc.meta.print_profile.preset === "b4_2";
-  const { questionCount: count, totalScore, sections } = computeNumbering(doc);
-  let qCounter = 0;
-
-  const audienceBadgeText = audienceNames[audience];
-
   return (
     <>
       <div className="preview-toolbar">
@@ -191,186 +183,7 @@ export function Preview({
 
       <div className="pane-scroll preview-canvas">
         {mode === "content" ? (
-          <div
-            className={`paper-sheet ${doc.meta.print_profile.show_binding_line ? "binding-line" : ""} ${isTwoCol ? "b4-two-col" : ""}`}
-          >
-            {doc.meta.print_profile.show_binding_line && (
-              <div className="binding-strip" aria-hidden="true">
-                装 订 线 内 请 勿 答 题
-              </div>
-            )}
-
-            <div className="paper-header">
-              <h1 className="paper-title">{doc.meta.title || "未命名试卷"}</h1>
-              <div className="paper-meta-line">
-                <span>学科：{getSubjectLabel(doc.meta.subject_id)}</span>
-                {doc.meta.grade && <span>年级：{doc.meta.grade}</span>}
-                {doc.meta.minutes && <span>时长：{doc.meta.minutes} 分钟</span>}
-                {totalScore > 0 && <span>满分：{totalScore} 分</span>}
-                <span>共 {count} 题</span>
-                <span className={`edition-tag ${isTeacher ? "teacher" : "student"}`}>
-                  {audienceBadgeText}
-                </span>
-              </div>
-            </div>
-
-            {doc.sections.length === 0 ? (
-              <div className="empty-paper-hint">
-                <div className="empty-paper-title">试卷画布已就绪</div>
-                <p className="muted">
-                  导入或添加题目后，可在这里核对排版。
-                </p>
-              </div>
-            ) : (
-              <div className={`paper-body ${isTwoCol ? "two-columns" : ""}`}>
-                {doc.sections.map((sec, sIdx) => (
-                  <div key={sec.id} className="preview-section">
-                    <div className="preview-section-title">
-                      {sections[sIdx].displayHeading}
-                      {typeof sec.score_each === "number" && sec.score_each > 0
-                        ? `（每小题 ${sec.score_each} 分）`
-                        : ""}
-                    </div>
-                    {sec.student_direction && (
-                      <div className="preview-direction">
-                        <MathText text={sec.student_direction} />
-                      </div>
-                    )}
-
-                    {sec.groups.map((grp) => (
-                      <div key={grp.id} className="preview-group">
-                        {grp.passage_body && (
-                          <div className="preview-passage">
-                            <MathText text={resolvePassageBlanks(grp.passage_body, sec.section_type, qCounter + 1, grp.questions.length)} />
-                          </div>
-                        )}
-                        {grp.word_bank && grp.word_bank.length > 0 && (
-                          <div className="preview-word-bank">
-                            <strong>词库：</strong>
-                            {grp.word_bank.map((w, wi) => (
-                              <span key={wi} className="word-chip">
-                                {w}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {grp.task_options && grp.task_options.length > 0 && (
-                          <div className="preview-task-options">
-                            <strong>任务选项：</strong>
-                            <div style={{ marginTop: 4 }}>
-                              {grp.task_options.map((t, ti) => (
-                                <div key={ti}>
-                                  <MathText text={t} />
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                        {renderMedia(grp.media)}
-
-                        {grp.questions.map((q) => {
-                          qCounter += 1;
-                          if (
-                            !isTeacher &&
-                            grp.passage_body &&
-                            ["translation", "grammar", "word_bank"].includes(sec.section_type) &&
-                            isPassageInlineBlankOnly(q)
-                          ) {
-                            return null;
-                          }
-                          const isTf = isTrueFalseQuestion(q, sec.section_type);
-                          const displayStem = !isTeacher && isTf ? normalizeTrueFalseStem(q.stem) : q.stem;
-                          const displayOptions = isTf && isBinaryTfOptions(q.options) ? [] : q.options;
-                          const pts = resolveQuestionScore(q, sec);
-                          const defaultAnswerLines =
-                            sec.section_type === "solution"
-                              ? 4
-                              : sec.section_type === "writing"
-                                ? 8
-                                : 0;
-                          const resolvedAnswerLines =
-                            typeof q.answer_lines === "number"
-                              ? q.answer_lines
-                              : defaultAnswerLines;
-                          return (
-                            <div key={q.id} className="preview-question">
-                              <div className="preview-stem">
-                                <strong>{qCounter}. </strong>
-                                {typeof pts === "number" && pts > 0 && (
-                                  <span className="muted">({pts}分) </span>
-                                )}
-                                <MathText text={displayStem} />
-                              </div>
-
-                              {renderMedia(q.media)}
-
-                              {displayOptions.length > 0 && (
-                                <div className="preview-options">
-                                  {displayOptions.map((opt) => (
-                                    <div key={opt.key}>
-                                      <strong>{opt.key}. </strong>
-                                      <MathText text={opt.text} />
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-
-                              {q.subparts.length > 0 && (
-                                <div className="preview-subparts">
-                                  {q.subparts.map((sp, spIdx) => (
-                                    <div key={sp.id} style={{ marginBottom: 4 }}>
-                                      <span>({spIdx + 1}) </span>
-                                      {typeof sp.points_value === "number" && sp.points_value > 0 && (
-                                        <span className="muted">({sp.points_value}分) </span>
-                                      )}
-                                      <MathText text={sp.stem} />
-                                      {renderMedia(sp.media)}
-                                      {isTeacher && sp.answers.length > 0 && (
-                                        <div className="preview-subpart-answer">
-                                          答案：<MathText text={sp.answers.join("；")} />
-                                        </div>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-
-                              {!isTeacher && resolvedAnswerLines > 0 && (
-                                <div className="answer-lines-box" style={{ marginTop: 6 }}>
-                                  {Array.from({ length: resolvedAnswerLines }).map((_, lIdx) => (
-                                    <div key={lIdx} className="answer-line" />
-                                  ))}
-                                </div>
-                              )}
-
-                              {isTeacher && (
-                                <div className="teacher-box">
-                                  <div>
-                                    <strong>答案：</strong>
-                                    {q.answers.length > 0 ? (
-                                      <MathText text={q.answers.join("；")} />
-                                    ) : (
-                                      <span style={{ color: "var(--danger)" }}>缺答案</span>
-                                    )}
-                                  </div>
-                                  {isFullTeacher && q.explanation && (
-                                    <div style={{ marginTop: 3 }}>
-                                      <strong>解析：</strong>
-                                      <MathText text={q.explanation} />
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <PaperSheet doc={doc} audience={audience} />
         ) : (
           <div style={{ height: "100%", display: "flex", flexDirection: "column", gap: 10 }}>
             {isDirty && (
@@ -403,5 +216,198 @@ export function Preview({
         )}
       </div>
     </>
+  );
+}
+
+export function PaperSheet({doc, audience}: Pick<PreviewProps, "doc" | "audience">) {
+  const isTeacher = audience === "teacher" || audience === "teacher_quick";
+  const isFullTeacher = audience === "teacher";
+  const isTwoCol = doc.meta.print_profile.preset === "b4_2";
+  const { questionCount: count, totalScore, sections } = computeNumbering(doc);
+  let qCounter = 0;
+
+  const audienceBadgeText = audienceNames[audience];
+
+  return (
+    <div
+      className={`paper-sheet ${doc.meta.print_profile.show_binding_line ? "binding-line" : ""} ${isTwoCol ? "b4-two-col" : ""}`}
+    >
+      {doc.meta.print_profile.show_binding_line && (
+        <div className="binding-strip" aria-hidden="true">
+          装 订 线 内 请 勿 答 题
+        </div>
+      )}
+
+      <div className="paper-header">
+        <h1 className="paper-title">{doc.meta.title || "未命名试卷"}</h1>
+        <div className="paper-meta-line">
+          <span>学科：{getSubjectLabel(doc.meta.subject_id)}</span>
+          {doc.meta.grade && <span>年级：{doc.meta.grade}</span>}
+          {doc.meta.minutes && <span>时长：{doc.meta.minutes} 分钟</span>}
+          {totalScore > 0 && <span>满分：{totalScore} 分</span>}
+          <span>共 {count} 题</span>
+          <span className={`edition-tag ${isTeacher ? "teacher" : "student"}`}>
+            {audienceBadgeText}
+          </span>
+        </div>
+      </div>
+
+      {doc.sections.length === 0 ? (
+        <div className="empty-paper-hint">
+          <div className="empty-paper-title">试卷画布已就绪</div>
+          <p className="muted">
+            导入或添加题目后，可在这里核对排版。
+          </p>
+        </div>
+      ) : (
+        <div className={`paper-body ${isTwoCol ? "two-columns" : ""}`}>
+          {doc.sections.map((sec, sIdx) => (
+            <div key={sec.id} className="preview-section">
+              <div className="preview-section-title">
+                {sections[sIdx].displayHeading}
+                {typeof sec.score_each === "number" && sec.score_each > 0
+                  ? `（每小题 ${sec.score_each} 分）`
+                  : ""}
+              </div>
+              {sec.student_direction && (
+                <div className="preview-direction">
+                  <MathText text={sec.student_direction} />
+                </div>
+              )}
+
+              {sec.groups.map((grp) => (
+                <div key={grp.id} className="preview-group">
+                  {grp.passage_body && (
+                    <div className="preview-passage">
+                      <MathText text={resolvePassageBlanks(grp.passage_body, sec.section_type, qCounter + 1, grp.questions.length)} />
+                    </div>
+                  )}
+                  {grp.word_bank && grp.word_bank.length > 0 && (
+                    <div className="preview-word-bank">
+                      <strong>词库：</strong>
+                      {grp.word_bank.map((w, wi) => (
+                        <span key={wi} className="word-chip">
+                          {w}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {grp.task_options && grp.task_options.length > 0 && (
+                    <div className="preview-task-options">
+                      <strong>任务选项：</strong>
+                      <div style={{ marginTop: 4 }}>
+                        {grp.task_options.map((t, ti) => (
+                          <div key={ti}>
+                            <MathText text={t} />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {renderMedia(grp.media)}
+
+                  {grp.questions.map((q) => {
+                    qCounter += 1;
+                    if (
+                      !isTeacher &&
+                      grp.passage_body &&
+                      ["translation", "grammar", "word_bank"].includes(sec.section_type) &&
+                      isPassageInlineBlankOnly(q)
+                    ) {
+                      return null;
+                    }
+                    const isTf = isTrueFalseQuestion(q, sec.section_type);
+                    const displayStem = !isTeacher && isTf ? normalizeTrueFalseStem(q.stem) : q.stem;
+                    const displayOptions = isTf && isBinaryTfOptions(q.options) ? [] : q.options;
+                    const pts = resolveQuestionScore(q, sec);
+                    const defaultAnswerLines =
+                      sec.section_type === "solution"
+                        ? 4
+                        : sec.section_type === "writing"
+                          ? 8
+                          : 0;
+                    const resolvedAnswerLines =
+                      typeof q.answer_lines === "number"
+                        ? q.answer_lines
+                        : defaultAnswerLines;
+                    return (
+                      <div key={q.id} className="preview-question">
+                        <div className="preview-stem">
+                          <strong>{qCounter}. </strong>
+                          {typeof pts === "number" && pts > 0 && (
+                            <span className="muted">({pts}分) </span>
+                          )}
+                          <MathText text={displayStem} />
+                        </div>
+
+                        {renderMedia(q.media)}
+
+                        {displayOptions.length > 0 && (
+                          <div className="preview-options">
+                            {displayOptions.map((opt) => (
+                              <div key={opt.key}>
+                                <strong>{opt.key}. </strong>
+                                <MathText text={opt.text} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {q.subparts.length > 0 && (
+                          <div className="preview-subparts">
+                            {q.subparts.map((sp, spIdx) => (
+                              <div key={sp.id} style={{ marginBottom: 4 }}>
+                                <span>({spIdx + 1}) </span>
+                                {typeof sp.points_value === "number" && sp.points_value > 0 && (
+                                  <span className="muted">({sp.points_value}分) </span>
+                                )}
+                                <MathText text={sp.stem} />
+                                {renderMedia(sp.media)}
+                                {isTeacher && sp.answers.length > 0 && (
+                                  <div className="preview-subpart-answer">
+                                    答案：<MathText text={sp.answers.join("；")} />
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {!isTeacher && resolvedAnswerLines > 0 && (
+                          <div className="answer-lines-box" style={{ marginTop: 6 }}>
+                            {Array.from({ length: resolvedAnswerLines }).map((_, lIdx) => (
+                              <div key={lIdx} className="answer-line" />
+                            ))}
+                          </div>
+                        )}
+
+                        {isTeacher && (
+                          <div className="teacher-box">
+                            <div>
+                              <strong>答案：</strong>
+                              {q.answers.length > 0 ? (
+                                <MathText text={q.answers.join("；")} />
+                              ) : (
+                                <span style={{ color: "var(--danger)" }}>缺答案</span>
+                              )}
+                            </div>
+                            {isFullTeacher && q.explanation && (
+                              <div style={{ marginTop: 3 }}>
+                                <strong>解析：</strong>
+                                <MathText text={q.explanation} />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

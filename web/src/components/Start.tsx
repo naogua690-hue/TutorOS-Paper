@@ -1,3 +1,4 @@
+import { PaperSheet } from "./Preview"
 import { useEffect, useRef, useState } from "react"
 import type { PaperDocument, PaperListItem, PrintProfile, ParseResponse } from "../../../contracts/types"
 import { parseDraft } from "./PasteImport"
@@ -52,7 +53,7 @@ export function Start(p:Props){
   const [raw,setRaw]=useState(()=>remembered("raw"))
   const [scene,setScene]=useState<keyof typeof scenes|undefined>(p.variant?"错题变式":undefined)
   const [ref,setRef]=useState(p.variant)
-  const [chipsOpen,setChipsOpen]=useState(true)
+  const [chipsOpen,setChipsOpen]=useState(false)
   const [gradeStage,setGradeStage]=useState<"primary"|"junior"|"senior">("junior")
   const [choices,setChoices]=useState(["","",""])
   const [subject,setSubject]=useState(p.initial==="home"?"":p.subject)
@@ -265,7 +266,7 @@ export function Start(p:Props){
     setFollowup(nextFollowup)
     void generate(directPrompt(nextBrief),nextKind)
   }
-  const disclosure="将发送要求、所选条件和参考材料"+(p.paper&&!p.variant?"、原卷摘要（含材料和题干节选）":"")+"给已连接的模型。"
+  const disclosure="将发送要求、所选条件和参考材料"+(p.paper&&!p.variant?"、原卷摘要（含材料和题干节选）":"")+"给已连接的 AI。"
   const total=pending?computeNumbering(pending.draft).totalScore:0
   function adopt(index:number){
     if(!pending)return
@@ -288,8 +289,8 @@ export function Start(p:Props){
   return <main ref={stationeryRef} className="stationery">
     <div className="desk">
       {p.current&&<button className="inkLink" disabled={!!busy} onClick={p.back}>‹ 返回试卷</button>}
-      <h1>{paste?(generated?"核对本次出题":assistant?"粘贴 AI 生成的试题":"粘贴已有试题"):assistant?"出题要求已写好":p.current?"还想补充什么题？":"今天想出点什么题？"}</h1>
-      <p className="intro">{paste?(generated?"已保留 AI 原稿，可以修改后重新整理，也可以先放入试卷。":"粘贴带题号的试题原文，自动识别并排成试卷。无需调用 AI。"):assistant?"把提示词复制给常用的 AI，拿到试题后回来导入。":"说说给谁练、练什么、练多久。也可以放入原题截图。"}</p>
+      <h1>{pending?"核对试题":paste?(generated?"核对本次出题":assistant?"粘贴 AI 生成的试题":"粘贴已有试题"):assistant?"出题要求已写好":p.current?"还想补充什么题？":"今天想出点什么题？"}</h1>
+      <p className="intro">{pending?"请核对题目、分值和答案。":paste?(generated?"已保留 AI 原稿，可以修改后重新整理，也可以先放入试卷。":"粘贴带题号的试题原文，自动识别并排成试卷。无需调用 AI。"):assistant?"把提示词复制给常用的 AI，拿到试题后回来导入。":"写下年级、想练的内容和时长，有现成试题也可以直接粘贴。"}</p>
       {p.resume&&<button disabled={!!busy} className="resume" onClick={p.resume}>恢复刷新前的未保存试卷 →</button>}
       <fieldset disabled={!!busy}>
       {question&&!paste&&<form className="clarify" onSubmit={e=>{e.preventDefault();submitReply()}}>
@@ -300,7 +301,6 @@ export function Start(p:Props){
       </form>}
       {!paste&&!assistant?<>
       <div className="startLinks">
-        <button onClick={()=>{setPaste(true);setError("")}}>粘贴已有试题</button>
         {drafts.map((d,i)=><button key={i} title={d.summary} onClick={()=>openDraft(i)}>{i?"恢复旧稿 "+i:"继续编辑提示词"}</button>)}
       </div>
       {pages.picker}
@@ -323,10 +323,12 @@ export function Start(p:Props){
           placeholder={scene?scenes[scene]:"比如，初二英语，现在完成时和一般过去时总是分不清，来份 15 分钟的小练习。"} />
         {(error||busy||conflict)&&<div className="entryFeedback" role="status">{busy||error||"文字和快捷选项不一致，请修改要求或取消冲突的年级、时长。"}</div>}
         <div className="entryPaths">
-          <div><button className={model ? "stamp" : ""} disabled={review||!model} onClick={()=>start(true)}>直接出题</button>
-            <small>{model?"使用已连接的 AI（按用量计费）":"连接 AI 后可用"}</small></div>
-          <div><button className={model ? "" : "stamp"} disabled={review} onClick={()=>start(false)}>生成提示词（免费）</button>
-            <small>本机整理，可复制给常用 AI</small></div>
+          <div><button className={model ? "" : "stamp"} disabled={review} onClick={()=>start(false)}>免费生成提示词</button>
+            <small>复制给常用的 AI</small></div>
+          <div><button className={model ? "stamp" : ""} disabled={review||!model} onClick={()=>start(true)}>直接 AI 出题</button>
+            <small>{model?"按用量计费":"连接 AI 后可用"}</small></div>
+          <div><button onClick={()=>{setPaste(true);setError("")}}>粘贴已有试题</button>
+            <small>自动整理成卷</small></div>
         </div>
         <div className="padChipsWrap">
           <div className="padChipsHead">
@@ -385,49 +387,59 @@ export function Start(p:Props){
           <p className="fine">{disclosure}</p></>}
         {panel}
       </div>:<>
-        <div className="pad">
-          <textarea onFocus={e=>e.target.select()} aria-label="试题原文" value={raw} placeholder="在此粘贴完整试题…" onChange={e=>{setRaw(e.target.value);setPending(undefined);setError("")}}
-            onPaste={e=>{const value=e.clipboardData.getData("text");if(!value||lock.current)return
-              const t=e.currentTarget
-              if(t.value&&t.selectionEnd-t.selectionStart!==t.value.length)return
-              e.preventDefault();void organize(value)}}/>
-          <div className="tools"><button onClick={()=>{setGenerated(false);setPaste(false);setPending(undefined);setUsageNote("");setError("")}}>‹ 返回</button>{select}
-          <button onClick={()=>{setRaw("");setPending(undefined);setUsageNote("");setError("")}}>清空</button>
-          <button className="stamp" disabled={!raw.trim()} onClick={()=>organize(raw)}>整理试题</button></div>
-        </div>
+        {pending&&!p.current&&<button onClick={()=>{setGenerated(false);setPaste(false);setPending(undefined);setUsageNote("");setError("")}}>‹ 返回</button>}
+        <details className="importSource" open={!pending}>
+          <summary>查看或修改试题原文</summary>
+          <div className="pad">
+            <textarea onFocus={e=>e.target.select()} aria-label="试题原文" value={raw} placeholder="在此粘贴完整试题…" onChange={e=>{setRaw(e.target.value);setPending(undefined);setError("")}}
+              onPaste={e=>{const value=e.clipboardData.getData("text");if(!value||lock.current)return
+                const t=e.currentTarget
+                if(t.value&&t.selectionEnd-t.selectionStart!==t.value.length)return
+                e.preventDefault();void organize(value)}}/>
+            <div className="tools">{!pending&&<button onClick={()=>{setGenerated(false);setPaste(false);setPending(undefined);setUsageNote("");setError("")}}>‹ 返回</button>}{select}
+            <button onClick={()=>{setRaw("");setPending(undefined);setUsageNote("");setError("")}}>清空</button>
+            <button className="stamp" disabled={!raw.trim()} onClick={()=>organize(raw)}>整理试题</button></div>
+          </div>
+        </details>
         {pending&&<div className="guide reviewCard">
+          <div className="reviewAlerts" role="status">
+            {error&&<p>{error}</p>}
+            {pending.draft.unparsed_blocks.length>0&&<p>这些内容还没放进试卷，不会打印。请确认卷名和分值，或修改原文后重新整理。</p>}
+            {pending.draft.unparsed_blocks.map((b,i)=>{
+              const hint=importHint(pending.draft,i)
+              return <div className="importLine" key={b.span.start}>
+                <span>{humanizeProtocolLine(b.raw)}</span>
+                {hint&&<button onClick={()=>adopt(i)}>{hint.label}</button>}
+              </div>
+            })}
+          </div>
           <div className="reviewHead">
-            <strong>{pending.draft.meta.title} · 共 {pending.summary.question_count} 题 {total} 分</strong>
+            <strong>共 {pending.summary.question_count} 题 · {total} 分</strong>
             {usageNote&&<small className="tokenNote">{usageNote}</small>}
           </div>
-          {pending.draft.unparsed_blocks.length>0&&<p>以下原文尚未归位，不会打印。请确认卷名和分值，或修改原文后重新整理。</p>}
-          {pending.draft.unparsed_blocks.map((b,i)=>{
-            const hint=importHint(pending.draft,i)
-            return <div className="importLine" key={b.span.start}>
-              <span>{humanizeProtocolLine(b.raw)}</span>
-              {hint&&<button onClick={()=>adopt(i)}>{hint.label}</button>}
-            </div>
-          })}
           <div className="reviewActions">
             {p.current&&<>
               <button className="stamp" onClick={()=>p.done(pending,"append",usageNote,!appendSeparate)}>
-                {appendSeparate?"作为独立新大题追加":"追加并归位合并"}
+                {appendSeparate?"作为独立新大题追加":"追加到同类大题"}
               </button>
               <label style={{display:"inline-flex",alignItems:"center",gap:"0.35rem",fontSize:"0.85em",cursor:"pointer"}}>
                 <input type="checkbox" checked={appendSeparate} onChange={e=>setAppendSeparate(e.target.checked)}/>
                 作为独立新大题追加
               </label>
             </>}
-            <button onClick={()=>p.done(pending,"new",usageNote)}>新建独立试卷</button>
+            <button className={p.current?"":"stamp"} onClick={()=>p.done(pending,"new",usageNote)}>{p.current?"新建独立试卷":"进入编辑"}</button>
           </div>
           {p.current&&<div className="replacePaper"><button onClick={()=>{if(confirm("替换整卷会移除当前所有题目，确认替换？"))p.done(pending,"replace",usageNote)}}>替换整卷</button></div>}
+          <section className="reviewSheet" aria-label="试卷核对">
+            <PaperSheet doc={pending.draft} audience="teacher" />
+          </section>
         </div>}
         <div className="shortcuts"><button onClick={()=>{if(!raw||confirm("用数学示例替换输入框中的原文？"))void organize(SAMPLE_MATH,"math")}}>数学示例</button>
         <button onClick={()=>{if(!raw||confirm("用英语示例替换输入框中的原文？"))void organize(SAMPLE_ENGLISH,"english")}}>英语示例</button>
         <details><summary>格式说明与示例</summary><textarea className="source" readOnly aria-label="格式示例" onFocus={e=>e.target.select()} value={"标题：英语小测\n大题：动词填空 | 填空题 | 2\n1. I ____ (go) home yesterday.\n答案：went\n解析：用一般过去时。"}/></details></div>
       </>}
       </fieldset>
-      {(paste||assistant)&&<div role="status">{busy||error}</div>}
+      {!pending&&(paste||assistant)&&<div role="status">{busy||error}</div>}
       {!p.current&&!paste&&!assistant&&p.recent.length>0&&<section className="recent"><h2>最近编辑</h2>
         {p.recent.slice(0,3).map(r=><button disabled={!!busy} key={r.id} onClick={()=>p.open(r.id)}><span>{r.title}</span><small>{getSubjectLabel(r.subject_id)} · {formatDraftTime(r.updated_at)}</small></button>)}</section>}
     </div>

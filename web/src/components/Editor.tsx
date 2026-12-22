@@ -336,7 +336,7 @@ export function Editor({
     qIdx: number
   ) {
     if (offlineMode) {
-      setDiagramError("离线模式暂不支持声明式绘图，请使用「上传题图」。");
+      setDiagramError("离线模式暂不支持绘制题图，请使用「上传题图」。");
       return;
     }
     setDiagramError(null);
@@ -344,7 +344,7 @@ export function Editor({
       const spec = JSON.parse(diagramSpecText);
       const res = await renderDiagram({
         spec,
-        alt: "声明式题图",
+        alt: "题图",
         stem: q.stem,
         answers: q.answers,
         sanitize: true,
@@ -355,7 +355,7 @@ export function Editor({
       }));
       setDiagramTargetQid(null);
     } catch (err) {
-      setDiagramError(err instanceof Error ? err.message : "绘图失败");
+      setDiagramError(err instanceof SyntaxError ? "绘图内容有误，请重新选择示例并检查填写的数字。" : err instanceof Error ? err.message : "绘图失败");
     }
   }
 
@@ -582,12 +582,19 @@ export function Editor({
 
               return (
                 <div key={grp.id} id={`entity-${grp.id}`} className={`group-block ${highlightedId === grp.id ? "highlighted" : ""}`}>
-                  {edit.hasMaterial(grp) && sec.groups.length > 1 && <>
+                  {sec.groups.length > 1 && <>
                     {([-1, 1] as const).map(delta =>
                       <button key={delta} className="btn btn-sm" disabled={!sec.groups[gIdx + delta]}
                         onClick={() => { onChange(edit.moveGroup(doc, sec.id, grp.id, delta)); onHighlight(grp.id); }}>
                         {delta < 0 ? "整组上移" : "整组下移"}
                       </button>)}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost-danger"
+                      onClick={() => {if(confirm("删除这组材料及关联小题？"))onChange(edit.deleteGroup(doc, sec.id, grp.id))}}
+                    >
+                      删题组
+                    </button>
                   </>}
                   {(edit.hasMaterial(grp) || showExtras || material === grp.id || /reading|cloze/.test(sec.section_type) || !grp.questions.length) &&
                   <button className="material-toggle" aria-expanded={material === grp.id}
@@ -662,15 +669,6 @@ export function Editor({
                       >
                         + 材料表
                       </button>
-                      {sec.groups.length > 1 && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost-danger"
-                          onClick={() => {if(confirm("删除这组材料及关联小题？"))onChange(edit.deleteGroup(doc, sec.id, grp.id))}}
-                        >
-                          删题组
-                        </button>
-                      )}
                     </div>
                   </div>
 
@@ -741,6 +739,36 @@ export function Editor({
                       onHighlight(q.id);
                     };
                     const mark = highlightedId === q.id ? "highlighted" : "";
+                    const variantButton = onVariant && <button className="btn btn-sm" onClick={()=>onVariant([
+                      grp.passage_body,grp.word_bank?.join(" "),q.stem,
+                      ...q.options.map(o=>o.key+". "+o.text),
+                      ...q.subparts.map(part=>part.stem)
+                    ].filter(Boolean).join("\n"))}>出类似题</button>;
+                    const questionActions = <>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!edit.adjacentQuestion(sec, gIdx, qIdx, -1)}
+                        onClick={() => move(-1)}
+                      >
+                        上移
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!edit.adjacentQuestion(sec, gIdx, qIdx, 1)}
+                        onClick={() => move(1)}
+                      >
+                        下移
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost-danger"
+                        onClick={() => onDelete(edit.deleteQuestion(doc, sec.id, grp.id, q.id), displayNum)}
+                      >
+                        删除
+                      </button>
+                    </>;
                     if (active !== q.id) {
                       const open = () => {
                         setActive(q.id);
@@ -749,27 +777,34 @@ export function Editor({
                       const isTf = isTrueFalseQuestion(q, sec.section_type);
                       const readStem = isTf ? normalizeTrueFalseStem(q.stem) : (q.stem || "点击编辑题干");
                       const readOptions = isTf && isBinaryTfOptions(q.options) ? [] : q.options;
-                      return <div key={q.id} id={`entity-${q.id}`} role="button" tabIndex={0}
-                        aria-label={`编辑第 ${displayNum} 题`} className={`question-read ${mark}`}
-                        onClick={open} onKeyDown={e => {
-                          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
-                        }}>
-                        <strong>{displayNum}.</strong>
-                        <div>
-                          <MathText text={readStem} />
-                          {renderMedia(q.media)}
-                          <div className="read-options">
-                            {readOptions.map(o => <div key={o.key}>{o.key}. <MathText text={o.text} /></div>)}
+                      return <div key={q.id} id={`entity-${q.id}`} className="readCard">
+                        <div role="button" tabIndex={0}
+                          aria-label={`编辑第 ${displayNum} 题`} className={`question-read ${mark}`}
+                          onClick={open} onKeyDown={e => {
+                            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+                          }}>
+                          <strong>{displayNum}.</strong>
+                          <div>
+                            <MathText text={readStem} />
+                            {renderMedia(q.media)}
+                            <div className="read-options">
+                              {readOptions.map(o => <div key={o.key}>{o.key}. <MathText text={o.text} /></div>)}
+                            </div>
+                            {q.subparts.map((part, n) => <div key={part.id}>（{n + 1}）<MathText text={part.stem} />
+                              {part.points_value != null && `（${part.points_value} 分）`}{renderMedia(part.media)}</div>)}
                           </div>
-                          {q.subparts.map((part, n) => <div key={part.id}>（{n + 1}）<MathText text={part.stem} />
-                            {part.points_value != null && `（${part.points_value} 分）`}{renderMedia(part.media)}</div>)}
+                          <span className="muted">{resolveQuestionScore(q, sec)} 分</span>
+                          {showKeys&&<div className="teacherKey">
+                            <strong>答案　</strong><MathText text={q.answers.join("；")||"待补充"}/>
+                            {q.subparts.map((part,i)=><div key={part.id}>（{i+1}）<MathText text={part.answers.join("；")}/></div>)}
+                            {q.explanation&&<div><MathText text={q.explanation}/></div>}
+                          </div>}
                         </div>
-                        <span className="muted">{resolveQuestionScore(q, sec)} 分</span>
-                        {showKeys&&<div className="teacherKey">
-                          <strong>答案　</strong><MathText text={q.answers.join("；")||"待补充"}/>
-                          {q.subparts.map((part,i)=><div key={part.id}>（{i+1}）<MathText text={part.answers.join("；")}/></div>)}
-                          {q.explanation&&<div><MathText text={q.explanation}/></div>}
-                        </div>}
+                        <div className="questionActions" role="group" aria-label={"第 " + displayNum + " 题操作"}>
+                          <button className="btn btn-sm" onClick={open}>编辑</button>
+                          {questionActions}
+                          {variantButton}
+                        </div>
                       </div>;
                     }
                     return (
@@ -786,11 +821,7 @@ export function Editor({
                           <span className="q-num-pill">第 {displayNum} 题</span>
                           <div className="topbar-group">
                           <button className="btn btn-sm btn-subtle" onClick={() => setActive(null)}>收起</button>
-                          {onVariant&&<button className="btn btn-sm" onClick={()=>onVariant([
-                            grp.passage_body,grp.word_bank?.join(" "),q.stem,
-                            ...q.options.map(o=>o.key+". "+o.text),
-                            ...q.subparts.map(part=>part.stem)
-                          ].filter(Boolean).join("\n"))}>出类似题</button>}
+                          {variantButton}
                           <span className="muted">分值</span>
                             <input
                               className="input"
@@ -807,29 +838,7 @@ export function Editor({
                                 }));
                               }}
                             />
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={!edit.adjacentQuestion(sec, gIdx, qIdx, -1)}
-                              onClick={() => move(-1)}
-                            >
-                              上移
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={!edit.adjacentQuestion(sec, gIdx, qIdx, 1)}
-                              onClick={() => move(1)}
-                            >
-                              下移
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost-danger"
-                              onClick={() => onDelete(edit.deleteQuestion(doc, sec.id, grp.id, q.id), displayNum)}
-                            >
-                              删除
-                            </button>
+                            {questionActions}
                             <button className="btn btn-sm" onClick={() => {
                               const next = edit.addQuestion(doc, sec.id, grp.id, undefined, qIdx);
                               const id = next.sections[sIdx].groups[gIdx].questions[qIdx + 1].id;
@@ -1048,7 +1057,7 @@ export function Editor({
                           }
                         />
 
-                        {/* 题图上传 / 声明式绘图 / 表格 */}
+                        {/* 题图上传 / 绘制题图 / 表格 */}
                         <div className="field-row" style={{ marginTop: 8, marginBottom: 0 }}>
                           <label className="btn btn-sm" style={{ cursor: "pointer" }}>
                             {uploadingId === q.id ? "上传中..." : "上传题图"}
@@ -1079,15 +1088,15 @@ export function Editor({
                             disabled={offlineMode}
                             title={
                               offlineMode
-                                ? "离线模式暂不支持声明式绘图，请使用「上传题图」"
-                                : "根据 JSON 参数生成几何/函数图"
+                                ? "离线模式暂不支持绘制题图，请使用「上传题图」"
+                                : "选择示例，绘制几何图或函数图"
                             }
                             onClick={() => {
                               if (offlineMode) return;
                               setDiagramTargetQid(diagramTargetQid === q.id ? null : q.id);
                             }}
                           >
-                            {offlineMode ? "声明式绘图（需联网）" : "声明式绘图"}
+                            {offlineMode ? "绘制题图（需联网）" : "绘制题图"}
                           </button>
                           <button
                             type="button"
@@ -1140,12 +1149,16 @@ export function Editor({
                                 </button>
                               ))}
                             </div>
-                            <textarea
-                              className="textarea mono-textarea"
-                              rows={4}
-                              value={diagramSpecText}
-                              onChange={(e) => setDiagramSpecText(e.target.value)}
-                            />
+                            <details>
+                              <summary>调整图形细节</summary>
+                              <textarea
+                                aria-label="图形细节"
+                                className="textarea mono-textarea"
+                                rows={4}
+                                value={diagramSpecText}
+                                onChange={(e) => setDiagramSpecText(e.target.value)}
+                              />
+                            </details>
                             {diagramError && (
                               <div className="issue-item error" style={{ marginTop: 4 }}>
                                 {diagramError}

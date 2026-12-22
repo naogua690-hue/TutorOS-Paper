@@ -135,7 +135,7 @@ export function SyncDialog({
   }
 
   const stateMeta: Record<UiSyncState, { label: string; className: string }> = {
-    unconfigured: { label: "纯单机未配置", className: "badge-muted" },
+    unconfigured: { label: "仅保存在本机", className: "badge-muted" },
     connected: { label: "已连接", className: "badge-saved" },
     syncing: { label: "同步中...", className: "badge-info" },
     conflict_kept_both: { label: "已保留两份修改", className: "badge-dirty" },
@@ -151,7 +151,7 @@ export function SyncDialog({
       const client = getDefaultSyncClient();
       const res = await client.checkHealth(serverUrl);
       setHealthText(`连通正常（${res.service}）`);
-      setFeedback({ kind: "ok", text: "同步服务器连通正常" });
+      setFeedback({ kind: "ok", text: "已连接同步服务" });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "连接失败";
       setHealthText(null);
@@ -329,7 +329,7 @@ export function SyncDialog({
           <div>
             <div className="sync-modal-title">多端同步 · 需自备同步服务</div>
             <div className="muted">
-              默认纯单机离线运行，零后台请求；仅在你主动配置并配对后才同步数据。
+              试卷默认保存在本机。设置同步并配对后，才会在设备间同步。
             </div>
           </div>
           <button type="button" className="btn btn-sm" onClick={onClose} aria-label="关闭同步弹窗">
@@ -385,16 +385,16 @@ export function SyncDialog({
           {/* 服务器与配对 */}
           <section className="sync-section">
             <div className="sync-section-title">
-              {configured ? "同步服务器" : "配置并配对自建同步服务器"}
+              {configured ? "同步服务" : "设置自己的同步服务并配对"}
             </div>
             <div className="sync-field">
-              <label className="muted" htmlFor="sync-server-url">服务器地址</label>
+              <label className="muted" htmlFor="sync-server-url">同步地址</label>
               <div className="sync-inline-row">
                 <input
                   id="sync-server-url"
                   type="url"
                   className="input"
-                  placeholder="https://your-sync.workers.dev 或 http://127.0.0.1:8787"
+                  placeholder="粘贴自己的同步服务地址"
                   value={configured ? config!.serverUrl : serverUrl}
                   disabled={configured || busy !== null}
                   onChange={(e) => setServerUrl(e.target.value)}
@@ -429,7 +429,7 @@ export function SyncDialog({
                 <div className="sync-pair-actions">
                   <div className="sync-pair-box">
                     <div className="sync-subtitle">设置第一台设备</div>
-                    <p className="muted">向空服务器注册本机并生成一次性配对码。</p>
+                    <p className="muted">首次使用时，在这台设备上生成一次性配对码。</p>
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
@@ -567,7 +567,7 @@ export function SyncDialog({
             <div className="sync-disconnect-group">
               {confirmDisconnect ? (
                 <>
-                  <span className="muted">仅清除本地同步配置，不删试卷</span>
+                  <span className="muted">仅清除本机同步设置，不删试卷</span>
                   <button
                     type="button"
                     className="btn btn-sm btn-danger"

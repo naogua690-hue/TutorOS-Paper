@@ -96,7 +96,7 @@ export function AssetImage({ assetId, alt, className, style }: AssetImageProps) 
   if (missing || (!src && runtimeMode === "offline" && fallbackTried)) {
     return (
       <div className={`asset-missing ${className ?? ""}`} style={style} role="img" aria-label={alt}>
-        图片未缓存：{alt || assetId.slice(0, 8)}
+        {alt || "题图"}尚未下载
       </div>
     );
   }

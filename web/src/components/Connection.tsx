@@ -58,7 +58,7 @@ const FALLBACK_PRESETS: AiProviderPreset[] = [
   },
   {
     id: "Custom",
-    name: "自定义兼容接口",
+    name: "其他 AI 服务",
     base_url: "",
     models: [],
   },
@@ -107,7 +107,7 @@ export function useConnection(offline: boolean) {
       activeModel
         ? `${x.source || "本机"} · ${activeModel} · 直接出题按用量计费`
         : x.reason === "configuration"
-          ? "本机配置读取失败，可重新设置。"
+          ? "本机设置读取失败，可重新设置。"
           : "免费整理提示词，连接后可在这里直接出题。"
     )
   }, [])
@@ -118,14 +118,14 @@ export function useConnection(offline: boolean) {
       const r = await fetch("/api/ai/status", { cache: "no-store" })
       if (!r.ok) {
         setModel("")
-        setMessage(r.status === 404 ? "本机服务版本较旧，请重启 Paper 服务。" : "暂时无法读取 AI 设置。")
+        setMessage(r.status === 404 ? "请更新并重新打开 Paper。" : "暂时无法读取 AI 设置。")
         return
       }
       const x = (await r.json()) as AiStatusData
       applyStatus(x)
     } catch {
       setModel("")
-      setMessage("本机服务不可用，仍可整理提示词或粘贴试题。")
+      setMessage("暂时无法连接 AI，仍可免费生成提示词或粘贴试题。")
     }
   }, [offline, applyStatus])
 
@@ -219,7 +219,7 @@ export function useConnection(offline: boolean) {
       if (!r.ok) throw Error(data.detail || "未能恢复。")
       setApiKey("")
       applyStatus(data as AiStatusData)
-      setNotice("已清除本机保存的密钥。")
+      setNotice("已清除本机保存的访问码。")
     } catch (e) {
       setError(e instanceof Error ? e.message : "未能恢复。")
     } finally {
@@ -234,7 +234,7 @@ export function useConnection(offline: boolean) {
     try {
       const r = await fetch("/api/ai/setup", { method: "POST", headers: { "X-Paper-Action": "setup" } })
       const result = await r.json()
-      if (!r.ok) throw Error(r.status === 404 ? "请重启新版 Paper 服务。" : result.detail)
+      if (!r.ok) throw Error(r.status === 404 ? "请重新打开新版 Paper。" : result.detail)
       await check()
       if (result.saved) setOpen(false)
     } catch (e) {
@@ -253,7 +253,7 @@ export function useConnection(offline: boolean) {
       <dialog
         ref={dialogRef}
         className="methodDesk connectDialog"
-        aria-label="AI 接口与模型设置"
+        aria-label="连接 AI"
         onClose={() => setOpen(false)}
         onClick={e => { if (isBackdropClick(e)) setOpen(false) }}
       >
@@ -270,11 +270,11 @@ export function useConnection(offline: boolean) {
           </button>
         </header>
         <p className="connectHint">
-          支持切换服务商与自定义兼容接口。密钥仅保存在你的本机（Windows 下自动加密，不上传任何服务器）。保存不扣费，直接出题按用量计费。
+          选择服务商，或填写其他 AI 服务的地址。访问码仅保存在你的本机（Windows 下自动加密，不上传任何服务器）。保存不扣费，直接出题按用量计费。
         </p>
         <div className="connectFields">
           <label>
-            服务商预设
+            选择服务商
             <select value={provider} onChange={(e) => selectProvider(e.target.value)} disabled={saving || offline}>
               {presets.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
@@ -306,7 +306,7 @@ export function useConnection(offline: boolean) {
             </datalist>
           </label>
           <div className="connectKeyField">
-            <label htmlFor="paper-ai-key">服务密钥</label>
+            <label htmlFor="paper-ai-key">服务商提供的访问码</label>
             <input
               id="paper-ai-key"
               type="password"
@@ -314,7 +314,7 @@ export function useConnection(offline: boolean) {
               autoComplete="off"
               aria-describedby={model && (source || maskedKey) ? "paper-ai-key-meta" : undefined}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder={model ? "留空沿用当前密钥" : "粘贴你的服务密钥"}
+              placeholder={model ? "留空沿用当前访问码" : "粘贴服务商提供的访问码"}
               disabled={saving || offline}
             />
             {model && (source || maskedKey) && (
@@ -333,7 +333,7 @@ export function useConnection(offline: boolean) {
           </button>
           {hasOwnKey && (
             <button type="button" disabled={saving || offline} onClick={() => void resetToTutoros()}>
-              清除已保存密钥
+              清除已保存访问码
             </button>
           )}
           <button type="button" onClick={() => void check()}>重新检测</button>
