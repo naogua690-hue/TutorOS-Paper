@@ -109,7 +109,8 @@ def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "usage_known": usage_valid,
-                "truncated": reply.finish_reason == "length"}
+                "truncated": reply.finish_reason == "length",
+                "used_reasoning": bool(use_reasoning)}
     except HTTPException:
         raise
     except Exception:

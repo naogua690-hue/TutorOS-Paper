@@ -1209,7 +1209,8 @@ export function Workspace() {
           )}
 
           {files&&<div className="fileMenu">
-          {editing&&<button className="btn" onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>我的试卷</button>}
+          {editing&&<button className="btn" onClick={()=>{setFiles(false);void handleToggleDraftMenu()}}>切换试卷</button>}
+          {editing&&<button type="button" className="btn editToolsMobileOnly" onClick={()=>{setFiles(false);appendSection()}}>添加大题</button>}
           {editing&&<button className="btn" onClick={()=>{setFiles(false);setShowRegionDialog(true)}}>存为地区模板</button>}
           {isPersisted && (
             <div style={{ position: "relative" }}>
@@ -1447,7 +1448,7 @@ export function Workspace() {
             <strong className="editTotal">{totalQuestions} 题 · {numbering.totalScore} 分</strong>
             <button onClick={()=>{setVariant("");setScreen("add")}}>＋ AI 补题</button>
             <button onClick={()=>setScreen("paste")}>粘贴试题</button>
-            <button onClick={appendSection}>添加大题</button>
+            <button className="editToolsDesktopOnly" onClick={appendSection}>添加大题</button>
             <button aria-pressed={showKeys} onClick={()=>setShowKeys(!showKeys)}>{showKeys?"隐藏答案":"显示答案"}</button>
           </div>
           <div className="pane-scroll document-scroll"><div className="document-flow">

@@ -253,11 +253,15 @@ def test_reasoning_routing_for_stem_vs_humanities(tmp_path, monkeypatch):
     c = TestClient(create_app(tmp_path))
     headers = {"Origin": "http://testserver", "X-Paper-Action": "generate"}
 
-    c.post("/api/ai/generate", headers=headers, json={"prompt": "学科：英语\n练时态", "subject_id": "english"})
+    res_en = c.post("/api/ai/generate", headers=headers, json={"prompt": "学科：英语\n练时态", "subject_id": "english"})
+    assert res_en.status_code == 200
+    assert res_en.json()["used_reasoning"] is False
     assert fake.chat.call_args.kwargs["reasoning"] is False
     assert fake.chat.call_args.kwargs["max_tokens"] == 8192
 
-    c.post("/api/ai/generate", headers=headers, json={"prompt": "学科：数学\n练方程", "subject_id": "math"})
+    res_math = c.post("/api/ai/generate", headers=headers, json={"prompt": "学科：数学\n练方程", "subject_id": "math"})
+    assert res_math.status_code == 200
+    assert res_math.json()["used_reasoning"] is True
     assert fake.chat.call_args.kwargs["reasoning"] is True
     assert fake.chat.call_args.kwargs["max_tokens"] == 16384
 
