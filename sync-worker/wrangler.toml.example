@@ -1,0 +1,20 @@
+# TutorOS Paper Sync Worker - Wrangler Configuration Example
+# Copy to wrangler.toml only when you explicitly intend to configure your own
+# Cloudflare account. NEVER commit real Account IDs, Database IDs, or secrets.
+
+name = "tutoros-paper-sync-example"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[vars]
+CORS_ALLOW_ORIGIN = "*"
+PAIRING_TTL_MS = "300000"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tutoros-paper-sync-db-example"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "tutoros-paper-assets-example"

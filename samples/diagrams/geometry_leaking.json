@@ -1,0 +1,11 @@
+{
+  "kind": "triangle",
+  "vertices": ["A", "B", "C"],
+  "altitude": {"from": "A", "to": "BC", "foot": "D"},
+  "right_angles": ["ADB"],
+  "equal_segments": [["AB", "AC"]],
+  "angle_labels": [
+    {"angle": "ADB", "text": "90°"}
+  ],
+  "edge_labels": []
+}

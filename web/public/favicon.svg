@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="TutorOS Paper">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#243B6B"/>
+      <stop offset="55%" stop-color="#162648"/>
+      <stop offset="100%" stop-color="#0D2F44"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="35%" cy="30%" r="45%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EDF2F7"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background rounded square -->
+  <rect x="36" y="36" width="952" height="952" rx="220" fill="url(#bg)"/>
+  <rect x="36" y="36" width="952" height="952" rx="220" fill="url(#glow)"/>
+  <rect x="42" y="42" width="940" height="940" rx="214" fill="none" stroke="#7DD3FC" stroke-opacity="0.2" stroke-width="10"/>
+
+  <!-- Sheet shadow -->
+  <path d="M238 228 L601 188 L766 353 L766 842 A42 42 0 0 1 724 884 L280 884 A42 42 0 0 1 238 842 Z" fill="#040A18" fill-opacity="0.35"/>
+
+  <!-- Folded paper sheet -->
+  <path d="M270 162 L591 162 L756 327 L756 816 A42 42 0 0 1 714 858 L270 858 A42 42 0 0 1 228 816 L228 204 A42 42 0 0 1 270 162 Z" fill="url(#paper)"/>
+
+  <!-- Corner fold shadow & flap -->
+  <polygon points="591,327 756,327 756,355 601,355" fill="#CBD5E1" fill-opacity="0.75"/>
+  <polygon points="591,162 756,327 591,327" fill="#BAD6E6"/>
+  <polyline points="591,162 591,327 756,327" fill="none" stroke="#94B3CC" stroke-opacity="0.75" stroke-width="6"/>
+
+  <!-- Header bar & ruled lines -->
+  <rect x="294" y="254" width="283" height="40" rx="20" fill="#14808C"/>
+  <rect x="294" y="382" width="396" height="32" rx="16" fill="#1E3A5F" fill-opacity="0.88"/>
+  <rect x="294" y="480" width="376" height="32" rx="16" fill="#475569" fill-opacity="0.72"/>
+  <rect x="294" y="578" width="290" height="32" rx="16" fill="#475569" fill-opacity="0.6"/>
+  <rect x="294" y="676" width="220" height="32" rx="16" fill="#64748B" fill-opacity="0.52"/>
+  <rect x="294" y="764" width="124" height="32" rx="16" fill="#14808C" fill-opacity="0.65"/>
+
+  <!-- Fountain pen shadow -->
+  <polygon points="556,758 600,622 828,394 900,466 672,694" fill="#081226" fill-opacity="0.38"/>
+
+  <!-- Fountain pen barrel -->
+  <polygon points="592,578 792,378 822,408 622,608" fill="#1CA4B2"/>
+  <polygon points="622,608 822,408 864,450 664,650" fill="#0D6272"/>
+
+  <!-- End cap & gold bands -->
+  <polygon points="778,392 816,354 888,426 850,464" fill="#2B4D82"/>
+  <polygon points="762,408 784,386 856,458 834,480" fill="#F5BC48"/>
+  <polygon points="584,586 600,570 672,642 656,658" fill="#F5BC48"/>
+
+  <!-- Fountain pen nib -->
+  <polygon points="528,728 584,586 620,622" fill="#FEF3C7"/>
+  <polygon points="528,728 620,622 656,658" fill="#EAB308"/>
+  <line x1="528" y1="728" x2="598" y2="658" stroke="#162648" stroke-width="10"/>
+  <circle cx="598" cy="658" r="15" fill="#162648"/>
+</svg>

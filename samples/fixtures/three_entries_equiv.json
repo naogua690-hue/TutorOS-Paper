@@ -1,0 +1,191 @@
+{
+  "paste": {
+    "schema_version": "1.0",
+    "meta": {
+      "id": "paper_p1",
+      "title": "三入口语义等价测试卷",
+      "subject_id": "english",
+      "print_profile": {
+        "preset": "a4_1",
+        "show_binding_line": false
+      },
+      "revision": 1,
+      "version_digest": "4484963149b05baa89448c7683191ec5945fb8a78e9cad76026c481afaec5730",
+      "updated_at": "2026-12-18T10:00:00Z"
+    },
+    "sources": [
+      {
+        "id": "p1_src",
+        "entry": "paste",
+        "raw_source": "[paste] 1. What is 2+2? A. 3 B. 4"
+      }
+    ],
+    "sections": [
+      {
+        "id": "p1_sec_1",
+        "title": "单项选择",
+        "section_type": "single_choice",
+        "score_each": 2,
+        "student_direction": "选择最佳答案。",
+        "groups": [
+          {
+            "id": "p1_grp_1",
+            "passage_body": "",
+            "media": [],
+            "questions": [
+              {
+                "id": "p1_q_1",
+                "qtype": "single_choice",
+                "stem": "What is 2 + 2?",
+                "options": [
+                  {
+                    "key": "A",
+                    "text": "3"
+                  },
+                  {
+                    "key": "B",
+                    "text": "4"
+                  }
+                ],
+                "answers": [
+                  "B"
+                ],
+                "explanation": "2 + 2 = 4.",
+                "subparts": [],
+                "rubric": [],
+                "media": []
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "unparsed_blocks": []
+  },
+  "clipboard": {
+    "schema_version": "1.0",
+    "meta": {
+      "id": "paper_p2",
+      "title": "三入口语义等价测试卷",
+      "subject_id": "english",
+      "print_profile": {
+        "preset": "a4_1",
+        "show_binding_line": false
+      },
+      "revision": 2,
+      "version_digest": "810505afc5f8a99b386b9f0c0bf779400a60c25227545c0938f54497b8fb5fa8",
+      "updated_at": "2026-12-18T11:00:00Z"
+    },
+    "sources": [
+      {
+        "id": "p2_src",
+        "entry": "clipboard",
+        "raw_source": "[clipboard] 1. What is 2+2? A. 3 B. 4"
+      }
+    ],
+    "sections": [
+      {
+        "id": "p2_sec_1",
+        "title": "单项选择",
+        "section_type": "single_choice",
+        "score_each": 2,
+        "student_direction": "选择最佳答案。",
+        "groups": [
+          {
+            "id": "p2_grp_1",
+            "passage_body": "",
+            "media": [],
+            "questions": [
+              {
+                "id": "p2_q_1",
+                "qtype": "single_choice",
+                "stem": "What is 2 + 2?",
+                "options": [
+                  {
+                    "key": "A",
+                    "text": "3"
+                  },
+                  {
+                    "key": "B",
+                    "text": "4"
+                  }
+                ],
+                "answers": [
+                  "B"
+                ],
+                "explanation": "2 + 2 = 4.",
+                "subparts": [],
+                "rubric": [],
+                "media": []
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "unparsed_blocks": []
+  },
+  "api": {
+    "schema_version": "1.0",
+    "meta": {
+      "id": "paper_p3",
+      "title": "三入口语义等价测试卷",
+      "subject_id": "english",
+      "print_profile": {
+        "preset": "a4_1",
+        "show_binding_line": false
+      },
+      "revision": 3,
+      "version_digest": "d317576520519b8f20c894d049e0f3bdc314c359d449c73ed117debce1790706",
+      "updated_at": "2026-12-18T12:00:00Z"
+    },
+    "sources": [
+      {
+        "id": "p3_src",
+        "entry": "api",
+        "raw_source": "[api] 1. What is 2+2? A. 3 B. 4"
+      }
+    ],
+    "sections": [
+      {
+        "id": "p3_sec_1",
+        "title": "单项选择",
+        "section_type": "single_choice",
+        "score_each": 2,
+        "student_direction": "选择最佳答案。",
+        "groups": [
+          {
+            "id": "p3_grp_1",
+            "passage_body": "",
+            "media": [],
+            "questions": [
+              {
+                "id": "p3_q_1",
+                "qtype": "single_choice",
+                "stem": "What is 2 + 2?",
+                "options": [
+                  {
+                    "key": "A",
+                    "text": "3"
+                  },
+                  {
+                    "key": "B",
+                    "text": "4"
+                  }
+                ],
+                "answers": [
+                  "B"
+                ],
+                "explanation": "2 + 2 = 4.",
+                "subparts": [],
+                "rubric": [],
+                "media": []
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "unparsed_blocks": []
+  }
+}

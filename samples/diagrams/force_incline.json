@@ -1,0 +1,11 @@
+{
+  "kind": "force_diagram",
+  "scene": "incline",
+  "angle": 30,
+  "title": "斜面木块受力示意图",
+  "forces": [
+    {"label": "G", "angle": -90, "length": 180},
+    {"label": "N", "angle": 60, "length": 156},
+    {"label": "f", "angle": 150, "length": 90}
+  ]
+}

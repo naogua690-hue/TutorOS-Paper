@@ -1,0 +1,64 @@
+标题：高一英语期中综合能力检测
+大题：阅读理解 | reading | 2
+说明：阅读下面短文，从每题所给的 A、B、C、D 四个选项中选出最佳选项。
+材料：
+The city library launched a quiet rooftop garden last autumn. Volunteers planted native herbs, set up solar reading lamps, and placed wooden benches along the east wall. Every Saturday morning, students from nearby high schools gather there to exchange second-hand books and practice spoken English.
+
+Unlike traditional indoor reading rooms, the rooftop space allows visitors to talk softly while enjoying fresh air. According to the head librarian, Ms. Lin, the number of teenage visitors has doubled since the garden opened, and many students now stay for more than two hours after finishing their homework.
+材料结束
+1. Why did the city library build the rooftop garden?
+A. To sell native herbs to visitors.
+B. To offer a fresh-air space for reading and book exchange.
+C. To replace all indoor reading rooms.
+D. To host noisy evening concerts.
+答案：B
+解析：短文第一段和第二段说明屋顶花园供学生交换二手书、练习口语并在清新空气中阅读。
+2. Based on the passage, which of the following statements best describes the impact of the rooftop garden on local high school students, considering both the activities they participate in every Saturday morning and the change in their visiting habits reported by Ms. Lin since last autumn, especially regarding how long they remain at the library after completing their daily school assignments?
+A. Fewer teenagers visit the library because the benches are uncomfortable.
+B. Students only stay for a few minutes to borrow books and leave immediately.
+C. The number of teenage visitors has doubled and many stay over two hours after homework.
+D. Most students prefer indoor rooms because solar lamps are too dim.
+答案：C
+解析：第二段明确指出青少年访客数量翻倍，且许多学生在完成作业后停留超过两小时。
+组结束
+
+大题：完形填空 | cloze | 1.5
+说明：阅读下面短文，从每题所给的 A、B、C、D 四个选项中选出可以填入空白处的最佳选项。
+材料：
+When Leo first joined the school robotics club, he was afraid of making mistakes. His teammates encouraged him to (1)____ different designs and test each wheel carefully. After three weeks of patient practice, Leo finally (2)____ a small robot that could follow a black line smoothly.
+材料结束
+3. 第 (1) 空应填入：
+A. try
+B. hide
+C. forget
+D. refuse
+答案：A
+解析：队友鼓励他尝试不同的设计，try 符合语境。
+4. 第 (2) 空应填入：
+A. broke
+B. built
+C. lost
+D. sold
+答案：B
+解析：经过三周练习，他终于造出了一个能沿黑线平稳行驶的小机器人，built 符合语境。
+组结束
+
+大题：选词填空 | word_bank | 1.5
+说明：阅读短文，从方框中选择恰当的词并用其正确形式填空。
+材料：
+备选词：careful | share | bright
+Good notes help students review faster before exams. First, write down key ideas (5)____ during class. Second, (6)____ your summary with a study partner to check if anything important is missing.
+材料结束
+5. 第 (5) 空应填入：
+答案：carefully
+解析：修饰动词短语 write down，应用副词 carefully。
+6. 第 (6) 空应填入：
+答案：share
+解析：祈使句开头用动词原形 share。
+组结束
+
+大题：书面表达 | writing | 15
+说明：根据所给提示完成一篇不少于 80 词的英语短文。
+7. 假定你是李华，你校英文报正在征集关于“校园绿色角落”的短文。请你介绍一个你最喜欢的校园角落，说明它的特点以及它给你带来的收获。
+答案：One possible version: My favorite green corner on campus is the small bamboo yard behind the science building. It is quiet and cool, with several stone tables under the shade. Whenever I feel tired after class, I like to read or chat with friends there. The green plants refresh my mind and help me stay focused for the rest of the day.
+解析：内容完整，包含地点、特点与个人收获，语言流畅即可。

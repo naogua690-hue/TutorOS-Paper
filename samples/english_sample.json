@@ -1,0 +1,260 @@
+{
+  "schema_version": "1.0",
+  "meta": {
+    "id": "paper_eng_sample_01",
+    "title": "高一英语期中综合能力检测",
+    "subject_id": "english",
+    "grade": "高一",
+    "minutes": 60,
+    "print_profile": {
+      "preset": "a4_1",
+      "show_binding_line": false
+    },
+    "revision": 1,
+    "version_digest": "5f570442dcafbe6563c8b15c9f97ec12386fdd14474765d5a811350b53b76d83",
+    "updated_at": "2026-12-18T15:00:00Z"
+  },
+  "sources": [
+    {
+      "id": "src_eng_1",
+      "entry": "paste",
+      "raw_source": "标题：高一英语期中综合能力检测\n大题：阅读理解 | reading | 2\n说明：阅读下面短文，从每题所给的 A、B、C、D 四个选项中选出最佳选项。\n材料：\nThe city library launched a quiet rooftop garden last autumn. Volunteers planted native herbs, set up solar reading lamps, and placed wooden benches along the east wall. Every Saturday morning, students from nearby high schools gather there to exchange second-hand books and practice spoken English.\n\nUnlike traditional indoor reading rooms, the rooftop space allows visitors to talk softly while enjoying fresh air. According to the head librarian, Ms. Lin, the number of teenage visitors has doubled since the garden opened, and many students now stay for more than two hours after finishing their homework.\n材料结束\n1. Why did the city library build the rooftop garden?\nA. To sell native herbs to visitors.\nB. To offer a fresh-air space for reading and book exchange.\nC. To replace all indoor reading rooms.\nD. To host noisy evening concerts.\n答案：B\n解析：短文第一段和第二段说明屋顶花园供学生交换二手书、练习口语并在清新空气中阅读。\n2. Based on the passage, which of the following statements best describes the impact of the rooftop garden on local high school students, considering both the activities they participate in every Saturday morning and the change in their visiting habits reported by Ms. Lin since last autumn, especially regarding how long they remain at the library after completing their daily school assignments?\nA. Fewer teenagers visit the library because the benches are uncomfortable.\nB. Students only stay for a few minutes to borrow books and leave immediately.\nC. The number of teenage visitors has doubled and many stay over two hours after homework.\nD. Most students prefer indoor rooms because solar lamps are too dim.\n答案：C\n解析：第二段明确指出青少年访客数量翻倍，且许多学生在完成作业后停留超过两小时。\n组结束\n\n大题：完形填空 | cloze | 1.5\n说明：阅读下面短文，从每题所给的 A、B、C、D 四个选项中选出可以填入空白处的最佳选项。\n材料：\nWhen Leo first joined the school robotics club, he was afraid of making mistakes. His teammates encouraged him to (1)____ different designs and test each wheel carefully. After three weeks of patient practice, Leo finally (2)____ a small robot that could follow a black line smoothly.\n材料结束\n3. 第 (1) 空应填入：\nA. try\nB. hide\nC. forget\nD. refuse\n答案：A\n解析：队友鼓励他尝试不同的设计，try 符合语境。\n4. 第 (2) 空应填入：\nA. broke\nB. built\nC. lost\nD. sold\n答案：B\n解析：经过三周练习，他终于造出了一个能沿黑线平稳行驶的小机器人，built 符合语境。\n组结束\n\n大题：选词填空 | word_bank | 1.5\n说明：阅读短文，从方框中选择恰当的词并用其正确形式填空。\n材料：\n备选词：careful | share | bright\nGood notes help students review faster before exams. First, write down key ideas (5)____ during class. Second, (6)____ your summary with a study partner to check if anything important is missing.\n材料结束\n5. 第 (5) 空应填入：\n答案：carefully\n解析：修饰动词短语 write down，应用副词 carefully。\n6. 第 (6) 空应填入：\n答案：share\n解析：祈使句开头用动词原形 share。\n组结束\n\n大题：书面表达 | writing | 15\n说明：根据所给提示完成一篇不少于 80 词的英语短文。\n7. 假定你是李华，你校英文报正在征集关于“校园绿色角落”的短文。请你介绍一个你最喜欢的校园角落，说明它的特点以及它给你带来的收获。\n答案：One possible version: My favorite green corner on campus is the small bamboo yard behind the science building. It is quiet and cool, with several stone tables under the shade. Whenever I feel tired after class, I like to read or chat with friends there. The green plants refresh my mind and help me stay focused for the rest of the day.\n解析：内容完整，包含地点、特点与个人收获，语言流畅即可。\n"
+    }
+  ],
+  "sections": [
+    {
+      "id": "sec_eng_reading",
+      "title": "阅读理解",
+      "section_type": "reading",
+      "score_each": 2,
+      "student_direction": "阅读下面短文，从每题所给的 A、B、C、D 四个选项中选出最佳选项。",
+      "groups": [
+        {
+          "id": "grp_eng_reading_1",
+          "passage_body": "The city library launched a quiet rooftop garden last autumn. Volunteers planted native herbs, set up solar reading lamps, and placed wooden benches along the east wall. Every Saturday morning, students from nearby high schools gather there to exchange second-hand books and practice spoken English.\n\nUnlike traditional indoor reading rooms, the rooftop space allows visitors to talk softly while enjoying fresh air. According to the head librarian, Ms. Lin, the number of teenage visitors has doubled since the garden opened, and many students now stay for more than two hours after finishing their homework.",
+          "media": [],
+          "questions": [
+            {
+              "id": "q_eng_1",
+              "qtype": "single_choice",
+              "stem": "Why did the city library build the rooftop garden?",
+              "options": [
+                {
+                  "key": "A",
+                  "text": "To sell native herbs to visitors."
+                },
+                {
+                  "key": "B",
+                  "text": "To offer a fresh-air space for reading and book exchange."
+                },
+                {
+                  "key": "C",
+                  "text": "To replace all indoor reading rooms."
+                },
+                {
+                  "key": "D",
+                  "text": "To host noisy evening concerts."
+                }
+              ],
+              "answers": [
+                "B"
+              ],
+              "explanation": "短文第一段和第二段说明屋顶花园供学生交换二手书、练习口语并在清新空气中阅读。",
+              "subparts": [],
+              "rubric": [],
+              "media": []
+            },
+            {
+              "id": "q_eng_2",
+              "qtype": "single_choice",
+              "stem": "Based on the passage, which of the following statements best describes the impact of the rooftop garden on local high school students, considering both the activities they participate in every Saturday morning and the change in their visiting habits reported by Ms. Lin since last autumn, especially regarding how long they remain at the library after completing their daily school assignments?",
+              "options": [
+                {
+                  "key": "A",
+                  "text": "Fewer teenagers visit the library because the benches are uncomfortable."
+                },
+                {
+                  "key": "B",
+                  "text": "Students only stay for a few minutes to borrow books and leave immediately."
+                },
+                {
+                  "key": "C",
+                  "text": "The number of teenage visitors has doubled and many stay over two hours after homework."
+                },
+                {
+                  "key": "D",
+                  "text": "Most students prefer indoor rooms because solar lamps are too dim."
+                }
+              ],
+              "answers": [
+                "C"
+              ],
+              "explanation": "第二段明确指出青少年访客数量翻倍，且许多学生在完成作业后停留超过两小时。",
+              "subparts": [],
+              "rubric": [],
+              "media": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sec_eng_cloze",
+      "title": "完形填空",
+      "section_type": "cloze",
+      "score_each": 1.5,
+      "student_direction": "阅读下面短文，从每题所给的 A、B、C、D 四个选项中选出可以填入空白处的最佳选项。",
+      "groups": [
+        {
+          "id": "grp_eng_cloze_1",
+          "passage_body": "When Leo first joined the school robotics club, he was afraid of making mistakes. His teammates encouraged him to (1)____ different designs and test each wheel carefully. After three weeks of patient practice, Leo finally (2)____ a small robot that could follow a black line smoothly.",
+          "media": [],
+          "questions": [
+            {
+              "id": "q_eng_3",
+              "qtype": "single_choice",
+              "stem": "第 (1) 空应填入：",
+              "options": [
+                {
+                  "key": "A",
+                  "text": "try"
+                },
+                {
+                  "key": "B",
+                  "text": "hide"
+                },
+                {
+                  "key": "C",
+                  "text": "forget"
+                },
+                {
+                  "key": "D",
+                  "text": "refuse"
+                }
+              ],
+              "answers": [
+                "A"
+              ],
+              "explanation": "队友鼓励他尝试不同的设计，try 符合语境。",
+              "subparts": [],
+              "rubric": [],
+              "media": []
+            },
+            {
+              "id": "q_eng_4",
+              "qtype": "single_choice",
+              "stem": "第 (2) 空应填入：",
+              "options": [
+                {
+                  "key": "A",
+                  "text": "broke"
+                },
+                {
+                  "key": "B",
+                  "text": "built"
+                },
+                {
+                  "key": "C",
+                  "text": "lost"
+                },
+                {
+                  "key": "D",
+                  "text": "sold"
+                }
+              ],
+              "answers": [
+                "B"
+              ],
+              "explanation": "经过三周练习，他终于造出了一个能沿黑线平稳行驶的小机器人，built 符合语境。",
+              "subparts": [],
+              "rubric": [],
+              "media": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sec_eng_word_bank",
+      "title": "选词填空",
+      "section_type": "word_bank",
+      "score_each": 1.5,
+      "student_direction": "阅读短文，从方框中选择恰当的词并用其正确形式填空。",
+      "groups": [
+        {
+          "id": "grp_eng_wb_1",
+          "passage_body": "Good notes help students review faster before exams. First, write down key ideas (5)____ during class. Second, (6)____ your summary with a study partner to check if anything important is missing.",
+          "word_bank": [
+            "careful",
+            "share",
+            "bright"
+          ],
+          "media": [],
+          "questions": [
+            {
+              "id": "q_eng_5",
+              "qtype": "fill_blank",
+              "stem": "第 (5) 空应填入：",
+              "options": [],
+              "answers": [
+                "carefully"
+              ],
+              "explanation": "修饰动词短语 write down，应用副词 carefully。",
+              "subparts": [],
+              "rubric": [],
+              "media": []
+            },
+            {
+              "id": "q_eng_6",
+              "qtype": "fill_blank",
+              "stem": "第 (6) 空应填入：",
+              "options": [],
+              "answers": [
+                "share"
+              ],
+              "explanation": "祈使句开头用动词原形 share。",
+              "subparts": [],
+              "rubric": [],
+              "media": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sec_eng_writing",
+      "title": "书面表达",
+      "section_type": "writing",
+      "score_each": 15,
+      "student_direction": "根据所给提示完成一篇不少于 80 词的英语短文。",
+      "groups": [
+        {
+          "id": "grp_eng_writing_1",
+          "passage_body": "",
+          "media": [],
+          "questions": [
+            {
+              "id": "q_eng_7",
+              "qtype": "essay",
+              "stem": "假定你是李华，你校英文报正在征集关于“校园绿色角落”的短文。请你介绍一个你最喜欢的校园角落，说明它的特点以及它给你带来的收获。",
+              "options": [],
+              "answers": [
+                "One possible version: My favorite green corner on campus is the small bamboo yard behind the science building. It is quiet and cool, with several stone tables under the shade. Whenever I feel tired after class, I like to read or chat with friends there. The green plants refresh my mind and help me stay focused for the rest of the day."
+              ],
+              "explanation": "内容完整，包含地点、特点与个人收获，语言流畅即可。",
+              "subparts": [],
+              "rubric": [
+                "切合题意，包含地点、特点与个人收获 (6分)",
+                "语言准确，语法与拼写无误 (6分)",
+                "结构清晰，词数达标 (3分)"
+              ],
+              "media": [],
+              "answer_lines": 10
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unparsed_blocks": []
+}
