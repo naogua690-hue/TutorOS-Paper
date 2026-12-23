@@ -417,7 +417,9 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
                 columns, data = blk
                 table(doc, columns, data, [min(4.2, 17 / max(1, len(columns)))] * len(columns), centered=True)
                 continue
-            for line in [s.strip() for s in blk.splitlines() if s.strip()]:
+            lines_in_blk = [s.strip() for s in blk.splitlines() if s.strip()]
+            next_is_table = b_idx + 1 < len(blocks) and not isinstance(blocks[b_idx + 1], str)
+            for l_idx, line in enumerate(lines_in_blk):
                 p = doc.add_paragraph(style="TOSPassage")
                 if kind == "reading":
                     p.paragraph_format.first_line_indent = Pt(2 * profile["body_pt"])
@@ -425,7 +427,8 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
                 wrap = OxmlElement("w:wordWrap")
                 wrap.set(qn("w:val"), "1")
                 p._p.get_or_add_pPr().append(wrap)
-                if keep_with_questions and b_idx == len(blocks) - 1:
+                is_caption = len(line) <= 80 and bool(re.match(r"^(?:图|表)\s*[0-9一二三四五六七八九十]+(?:[\s\u3000:：.、]|$)", line))
+                if (keep_with_questions and b_idx == len(blocks) - 1) or is_caption or (next_is_table and l_idx == len(lines_in_blk) - 1):
                     p.paragraph_format.keep_with_next = True
         return
     lines = [s.strip() for s in body.splitlines() if s.strip()]
@@ -459,7 +462,8 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
         wrap = OxmlElement("w:wordWrap")
         wrap.set(qn("w:val"), "1")
         p._p.get_or_add_pPr().append(wrap)
-        if role == "Article" or (role == "Poem" and pos < len(lines) - 1):
+        is_caption = len(line) <= 80 and bool(re.match(r"^(?:图|表)\s*[0-9一二三四五六七八九十]+(?:[\s\u3000:：.、]|$)", line))
+        if role == "Article" or is_caption or (role == "Poem" and pos < len(lines) - 1):
             p.paragraph_format.keep_with_next = True
         elif keep_with_questions or (kind == "reading" and pos == len(lines) - 1 and len(body) <= 1200):
             p.paragraph_format.keep_with_next = True

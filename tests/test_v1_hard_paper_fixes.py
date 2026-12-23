@@ -813,3 +813,83 @@ def test_rubric_and_material_math_aware_pipe_split():
     # structured._parse_rubric_items also preserves $|y_P|=4$
     items = structured._parse_rubric_items("由面积得 $|y_P|=4$（2分）| 联立求得坐标（3分）")
     assert items == ["由面积得 $|y_P|=4$（2分）", "联立求得坐标（3分）"]
+
+
+# ---------------------------------------------------------------------------
+# 7. Muse V1.0 final 3 layout/diagram fixes
+# ---------------------------------------------------------------------------
+
+
+def test_typst_answer_line_gap_and_figure_caption_keep_together():
+    from tutoros_typst.ast import schema as s
+    from tutoros_typst.compiler.ast_compiler import ASTToTypstCompiler
+
+    ast = s.UniversalRenderAST(
+        document_id="test_doc",
+        header=s.DocumentHeader(title="测试卷", subject="地理", integrated_header=True),
+        sections=[
+            s.SectionBlock(
+                number="一",
+                title="综合题",
+                children=[
+                    s.ParagraphBlock(
+                        print_role="Passage",
+                        inlines=[s.TextRun(text="图1　某流域年径流量变化（模拟数据）")],
+                    ),
+                    s.ParagraphBlock(
+                        print_role="Stem",
+                        align="center",
+                        inlines=[s.InlineImage(asset_path="img0.png", alt_text="柱状图", max_width_mm=80, max_height_mm=50)],
+                    ),
+                    s.ParagraphBlock(print_role="Line", keep_next=True, inlines=[]),
+                    s.ParagraphBlock(print_role="Line", keep_next=False, inlines=[]),
+                    s.ParagraphBlock(print_role="Stem", keep_next=True, inlines=[s.TextRun(text="9. 综合三则材料回答问题。")]),
+                    s.ParagraphBlock(print_role="Line", keep_next=False, inlines=[]),
+                ],
+            )
+        ],
+    )
+    compiled = ASTToTypstCompiler().compile(ast, s.RenderProfile(mode="student_exam", paper="a4", columns=1)).typst_code
+    # Figure caption + image wrapped together in a single unbreakable block
+    assert '#block(width: 100%, breakable: false)[#block(' in compiled
+    assert '图1　某流域年径流量变化（模拟数据）' in compiled
+    # Trailing answer-line block adds below gap before next question stem
+    assert 'above: 0pt, below: 8pt, breakable: false' in compiled
+
+
+def test_given_right_triangle_enforces_orthogonal_geometry_and_mark():
+    from backend.diagrams import sanitize_diagram_contract
+
+    stem_given = "在 Rt△ABC 中，∠C=90°，AC=6，BC=8，点 D 是边 AB 上一动点。"
+    bad_acute = {"kind": "triangle", "points": [[0, 0], [8, 0], [3, 5]], "labels": ["A", "B", "C"]}
+    fixed = sanitize_diagram_contract(bad_acute, stem=stem_given)
+    assert fixed["right_angle"] == "C"
+    assert fixed["points"] == [[6.0, 0.0], [0.0, 8.0], [0.0, 0.0]]
+
+    # Proof-only right angle must NOT be leaked or auto-marked
+    stem_proof = "在 △ABC 中，点 D 在 AB 上，求证：∠ACB=90°。"
+    proof_spec = {"kind": "triangle", "points": [[0, 0], [8, 0], [3, 5]], "labels": ["A", "B", "C"]}
+    cleaned = sanitize_diagram_contract(proof_spec, stem=stem_proof)
+    assert "right_angle" not in cleaned
+    assert cleaned["points"] == [[0, 0], [8, 0], [3, 5]]
+
+
+def test_parabola_coordinate_ask_hides_student_figure_or_ticks():
+    from backend.diagrams import build_split_diagram_specs, sanitize_diagram_contract, stem_asks_intercepts_without_figure
+
+    stem_no_fig = (
+        "已知抛物线 $y=x^2-2x-3$ 与 x 轴交于 A、B 两点（A 在 B 左侧），与 y 轴交于点 C。\n"
+        "(1) 求 A、B、C 三点的坐标及抛物线的顶点 D 的坐标；"
+    )
+    spec = {"kind": "function", "expressions": ["x**2 - 2*x - 3"], "x_range": [-3, 5], "y_range": [-5, 5]}
+    assert stem_asks_intercepts_without_figure(stem_no_fig) is True
+    stu, tea, _ = build_split_diagram_specs(spec, stem=stem_no_fig)
+    assert stu is None
+    assert tea is not None and tea["hide_ticks"] is False
+
+    # Even if stem says "如图", asking for coordinates must still hide ticks/grid/intercepts on student diagram
+    stem_with_fig = "如图，抛物线 $y=x^2-2x-3$ 与 x 轴交于 A、B 两点，求 A、B、C 三点的坐标。"
+    san = sanitize_diagram_contract(spec, stem=stem_with_fig)
+    assert san["hide_ticks"] is True
+    assert san["grid"] is False
+    assert san["mark_intercepts"] is False

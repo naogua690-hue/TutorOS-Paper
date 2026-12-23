@@ -389,9 +389,36 @@ class _Writer:
                        and nodes[stop+1].print_role in ("Line", "Space")):
                     stop += 1
                 area = "\n".join(self.block(p) for p in nodes[index:stop+1])
-                parts.append("#block(width: 100%, spacing: 0pt, breakable: false)[" + area + "]")
+                next_is_area = (
+                    stop + 1 < len(nodes)
+                    and isinstance(nodes[stop + 1], s.ParagraphBlock)
+                    and nodes[stop + 1].print_role in ("Working", "Line", "Space")
+                )
+                if next_is_area:
+                    parts.append("#block(width: 100%, spacing: 0pt, breakable: false)[" + area + "]")
+                else:
+                    area_below = "4pt" if self.profile.compact else "8pt"
+                    parts.append(f"#block(width: 100%, above: 0pt, below: {area_below}, breakable: false)[" + area + "]")
                 skip = stop + 1
                 continue
+            if isinstance(node, s.ParagraphBlock) and index + 1 < len(nodes):
+                plain_cap = self._plain_inline_text(node.inlines).strip()
+                nxt = nodes[index + 1]
+                nxt_is_image_para = (
+                    isinstance(nxt, s.ParagraphBlock)
+                    and any(isinstance(x, s.InlineImage) for x in nxt.inlines)
+                    and not self._plain_inline_text(nxt.inlines).strip()
+                )
+                if plain_cap and len(plain_cap) <= 80 and (nxt_is_image_para or isinstance(nxt, s.MediaBlock)):
+                    cap_block = self.block(node)
+                    img_block = self.block(nxt)
+                    parts.append("#block(width: 100%, breakable: false)[" + cap_block + "\n" + img_block + "]")
+                    skip = index + 2
+                    continue
+                if plain_cap and len(plain_cap) <= 80 and isinstance(nxt, s.TableBlock) and re.match(r"^(?:图|表)\s*[0-9一二三四五六七八九十]+", plain_cap):
+                    node_sticky = self.block(node).replace("sticky: false", "sticky: true", 1)
+                    parts.append(node_sticky)
+                    continue
             value = self.block(node)
             if isinstance(node,s.StimulusBox) and index+1<len(nodes) and isinstance(nodes[index+1],s.QuestionBlock):
                 value = "#block(sticky: true)[" + value + "]"

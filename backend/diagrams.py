@@ -11,7 +11,9 @@ STUDENT_ONLY_IMG_PREFIX = "【学生题图】"
 TEACHER_ONLY_IMG_PREFIX = "【教师解析图】"
 
 _PROOF_SPLIT_RE = re.compile(r"(?:求证|证明|试说明|判断|探究)[^。！？\n]*")
-_INTERCEPT_ASK_RE = re.compile(r"(?:与\s*(?:x|y|坐标)\s*轴.*交点|求.*交点坐标|求.*截距|坐标轴交点)")
+_INTERCEPT_ASK_RE = re.compile(
+    r"(?:与\s*(?:x|y|坐标)\s*轴.*交[于点]|求.*(?:交点|顶点|三点|两点|各点|[A-H](?:[、,，和及][A-H])+).*坐标|求.*截距|坐标轴交点)"
+)
 _REFERS_TO_FIGURE_RE = re.compile(r"如图|下图|图所示|根据图像|由图|图中")
 _COORD_LABEL_RE = re.compile(r"^\s*\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*\)\s*$")
 
@@ -259,17 +261,86 @@ def validate_diagram_contract(spec, alt: str = "", *, stem: str = "", answers=No
                         raise ValueError(f"题图角度标注 {raw_val} 泄露了待求答案。")
 
 
+def _enforce_given_right_triangle(cleaned: dict, plain_stem: str, forbidden_right_verts: set[str]) -> None:
+    """When a triangle stem gives a right angle (not to be proved), ensure orthogonal geometry and a right-angle mark."""
+    import math
+
+    if str(cleaned.get("kind") or "").strip().lower() != "triangle":
+        return
+    # Strip proof/inquiry clauses so we only inspect given conditions.
+    premise = _PROOF_SPLIT_RE.sub("", plain_stem)
+    right_v = None
+    m_single = re.search(r"(?:\\angle|∠)\s*([A-Z])\s*=\s*90(?!\d)", premise)
+    if m_single:
+        right_v = m_single.group(1)
+    else:
+        m_triple = re.search(r"(?:\\angle|∠)\s*([A-Z]{3})\s*=\s*90(?!\d)", premise)
+        if m_triple:
+            right_v = m_triple.group(1)[1]
+        else:
+            m_zh = re.search(r"直角在\s*([A-Z])(?![a-z0-9])", premise)
+            if m_zh:
+                right_v = m_zh.group(1)
+    if not right_v or right_v in forbidden_right_verts:
+        return
+
+    construct = cleaned.get("construct") if isinstance(cleaned.get("construct"), dict) else None
+    labels = [str(x).strip() for x in (cleaned.get("labels") or (construct.get("labels") if construct else None) or ["A", "B", "C"])]
+    if len(labels) != 3 or right_v not in labels:
+        return
+
+    other_vs = [v for v in labels if v != right_v]
+    pts = cleaned.get("points")
+    if isinstance(pts, list) and len(pts) == 3 and not cleaned.get("auxiliary_points"):
+        try:
+            coords = {lbl: (float(p[0]), float(p[1])) for lbl, p in zip(labels, pts)}
+            vx, vy = coords[right_v]
+            u = (coords[other_vs[0]][0] - vx, coords[other_vs[0]][1] - vy)
+            w = (coords[other_vs[1]][0] - vx, coords[other_vs[1]][1] - vy)
+            lu = math.hypot(*u)
+            lw = math.hypot(*w)
+            if lu > 1e-6 and lw > 1e-6:
+                cos_val = max(-1.0, min(1.0, (u[0] * w[0] + u[1] * w[1]) / (lu * lw)))
+                ang_deg = math.degrees(math.acos(cos_val))
+                if abs(ang_deg - 90.0) > 2.0:
+                    # Recover explicit leg lengths from premise if present, else keep existing lengths.
+                    def _leg_len(v1: str, v2: str, fallback: float) -> float:
+                        m = re.search(rf"(?<![A-Za-z])(?:{v1}{v2}|{v2}{v1})\s*=\s*(\d+(?:\.\d+)?)(?![\d./^])", premise)
+                        if m:
+                            val = float(m.group(1))
+                            if 0 < val <= 1000:
+                                return val
+                        return fallback
+
+                    a = _leg_len(right_v, other_vs[0], lu)
+                    b = _leg_len(right_v, other_vs[1], lw)
+                    mapping = {right_v: [0.0, 0.0], other_vs[0]: [a, 0.0], other_vs[1]: [0.0, b]}
+                    cleaned["points"] = [mapping[lbl] for lbl in labels]
+        except (TypeError, ValueError, IndexError):
+            pass
+
+    existing_right = str(cleaned.get("right_angle") or "").strip()
+    existing_list = cleaned.get("right_angles") or []
+    already_marked = existing_right == right_v or any(
+        len(toks) == 3 and toks[1] == right_v
+        for ang in existing_list
+        for toks in [re.findall(r"[A-Z][0-9']?", str(ang))]
+    )
+    if not already_marked:
+        cleaned["right_angle"] = right_v
+
+
 def sanitize_diagram_contract(spec, *, stem: str = "", answers=None):
     """Return a cleaned copy of spec with pending-proof or answer-leaking marks stripped."""
     if not isinstance(spec, dict):
         return spec
     cleaned = dict(spec)
     plain_stem = str(stem or "").replace("$", "")
+    forbidden_right_verts: set[str] = set()
     proof_clauses = _PROOF_SPLIT_RE.findall(plain_stem)
     if proof_clauses:
         proof_tail = "；".join(proof_clauses)
         forbidden_right_keys = set()
-        forbidden_right_verts = set()
         for m in _ANGLE_90_RE.finditer(proof_tail):
             ang = m.group(1)
             forbidden_right_keys.add((ang[1], tuple(sorted((ang[0], ang[2])))))
@@ -378,7 +449,9 @@ def sanitize_diagram_contract(spec, *, stem: str = "", answers=None):
                         )
                     ]
     kind = str(cleaned.get("kind") or "").strip().lower()
-    if kind == "function" and stem_asks_intercepts_without_figure(stem):
+    if kind == "triangle" and plain_stem:
+        _enforce_given_right_triangle(cleaned, plain_stem, forbidden_right_verts)
+    if kind == "function" and (stem_asks_intercepts_without_figure(stem) or bool(_INTERCEPT_ASK_RE.search(plain_stem))):
         cleaned["hide_ticks"] = True
         cleaned["grid"] = False
         cleaned["mark_intercepts"] = False
