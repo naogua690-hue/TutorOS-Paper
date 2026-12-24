@@ -11,6 +11,7 @@ export * from "./resolveMethods.ts";
 export * from "./reconcile.ts";
 export * from "./repair.ts";
 export * from "./split.ts";
+export * from "./uiHelpers.ts";
 export * from "./adapters/external.ts";
 export * from "./adapters/api.ts";
 

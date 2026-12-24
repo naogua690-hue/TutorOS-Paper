@@ -3,13 +3,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  applySectionExclusions,
+  BLUEPRINT_SOURCE_LABELS,
   buildAuthoringBundle,
   buildRepairPrompt,
   compilePaperSpec,
+  fixUnnumberedWritingLocally,
+  formatBlueprintChipLabel,
   planBatches,
+  RECONCILE_STATUS_LABELS,
   recommendRepairScope,
   reconcileDocument,
 } from "../src/authoring/index.ts";
+import { mergeFollowupRequirement, promptRequirement } from "../src/prompt.ts";
 import { parsePasteTextOffline } from "../src/parser.ts";
 
 test("M1: Wenzhou Grade-8 English final with Zhongkao types compiles exact 100pt/61Q blueprint with zero protocol leakage", () => {
@@ -214,4 +220,105 @@ test("M1: shared dual-parser tolerance fixtures pass in TypeScript parser", () =
     assert.equal(parsed.summary.question_count, fx.expected_question_count, `fixture ${fx.id} count`);
     assert.equal(parsed.summary.unparsed_count, fx.expected_unparsed_count, `fixture ${fx.id} unparsed`);
   }
+});
+
+test("M2: applySectionExclusions updates totals, prompts, and transitions cleanly to free mode", () => {
+  const base = buildAuthoringBundle({
+    subjectId: "english",
+    grade: "八年级上",
+    region: "浙江温州",
+    edition: "外研版",
+    mode: "综合试卷",
+    requirement: "初二英语期末模拟，其他题型跟中考类型一致",
+  });
+  assert.equal(base.summary.totalQuestions, 61);
+  assert.equal(base.summary.totalPoints, 100);
+  assert.equal(BLUEPRINT_SOURCE_LABELS[base.spec.blueprintSource!.status], "已核实");
+  assert.equal(RECONCILE_STATUS_LABELS.incomplete_draft, "未完成草稿");
+
+  const writingSec = base.spec.sections.find((s) => s.type === "writing")!;
+  const noWriting = applySectionExclusions(base, [writingSec.id]);
+  assert.equal(noWriting.summary.totalQuestions, 60);
+  assert.equal(noWriting.summary.totalPoints, 80);
+  assert.equal(noWriting.spec.blueprintSource?.status, "teacher_explicit");
+  assert.match(noWriting.externalPrompt, /全卷共 60 小题，满分 80 分/);
+  assert.match(noWriting.apiPrompt, /目标总量：60 小题，80 分/);
+
+  const readingChip = formatBlueprintChipLabel(noWriting.summary.sections[0]);
+  assert.match(readingChip, /15题\/30分/);
+
+  const allExcluded = applySectionExclusions(
+    base,
+    base.spec.sections.map((s) => s.id),
+  );
+  assert.equal(allExcluded.spec.sections.length, 0);
+  assert.equal(allExcluded.summary.totalQuestions, null);
+});
+
+test("M2: promptRequirement and mergeFollowupRequirement handle v2 externalPrompt marker cleanly", () => {
+  const base = buildAuthoringBundle({
+    subjectId: "english",
+    grade: "八年级上",
+    region: "浙江温州",
+    mode: "综合试卷",
+    requirement: "初二英语期末模拟",
+  });
+  const req = promptRequirement(base.externalPrompt);
+  assert.equal(req.value, "初二英语期末模拟");
+  const updated = req.update("初二英语期末模拟，阅读D篇考科技");
+  assert.match(updated, /【本次教师原话（最高优先）】初二英语期末模拟，阅读D篇考科技/);
+  const merged = mergeFollowupRequirement(updated, "老师补充：难度适中", "english");
+  assert.match(merged, /老师补充：难度适中/);
+});
+
+test("M2: fixUnnumberedWritingLocally turns unnumbered writing into formal question idempotently", () => {
+  const { spec } = compilePaperSpec({
+    subjectId: "english",
+    grade: "八年级上",
+    requirement: "完形加作文",
+    explicitSections: [
+      { id: "s_cloze", type: "cloze", title: "完形填空", groups: [{ id: "g1", count: 15, points: 1, hasPassage: true }] },
+      { id: "s_writing", type: "writing", title: "书面表达", groups: [{ id: "g2", count: 1, points: 20 }] },
+    ],
+  });
+
+  const brokenText = [
+    "标题：八年级英语期末模拟卷",
+    "大题：完形填空 | 完形填空 | 1",
+    "说明：阅读短文。",
+    "材料：",
+    "Tom (1)____ to school, (2)____ his teacher, (3)____ books, (4)____ lunch and (5)____ home.",
+    "材料结束",
+    "1. (1)", "A. go", "B. goes", "答案：B", "解析：三单。",
+    "2. (2)", "A. meet", "B. meets", "答案：B", "解析：三单。",
+    "3. (3)", "A. read", "B. reads", "答案：B", "解析：三单。",
+    "4. (4)", "A. eat", "B. eats", "答案：B", "解析：三单。",
+    "5. (5)", "A. walk", "B. walks", "答案：B", "解析：三单。",
+    "组结束",
+    "大题：书面表达 | 书面表达 | 20",
+    "说明：请以 My Weekend 为题写一篇80词左右的英文短文。",
+    "评分：内容完整；语言流畅；语法正确",
+    "答案：Last weekend I visited my grandparents and helped them clean the garden.",
+    "解析：使用一般过去时。",
+    "试卷结束",
+  ].join("\n");
+
+  const parsed = parsePasteTextOffline(brokenText, { subject_id: "english" });
+  const beforeRec = reconcileDocument(parsed.draft, spec);
+  assert.equal(beforeRec.status, "incomplete_draft");
+  const writingIssue = beforeRec.issues.find((i) => i.kind === "format_fixable" && i.sectionId);
+  assert.ok(writingIssue?.sectionId);
+
+  const writingDocSec = parsed.draft.sections.find((s) => s.section_type === "writing")!;
+  const fixed1 = fixUnnumberedWritingLocally(parsed.draft, writingDocSec.id, 20);
+  assert.equal(fixed1.changed, true);
+
+  const afterRec = reconcileDocument(fixed1.doc, spec);
+  assert.equal(afterRec.issues.some((i) => i.kind === "format_fixable"), false);
+  assert.equal(afterRec.actualQuestions, 6);
+  assert.equal(afterRec.status, "incomplete_draft"); // cloze still has 5/15 shortage
+
+  // Idempotent on second run
+  const fixed2 = fixUnnumberedWritingLocally(fixed1.doc, writingDocSec.id, 20);
+  assert.equal(fixed2.changed, false);
 });

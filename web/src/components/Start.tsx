@@ -7,7 +7,22 @@ import { formatDraftTime, formatTokenUsage, gradeForStage, humanizeProtocolLine,
 import {useConnection} from "./Connection"
 import {RegionSpecDialog,type RegionSpecItem} from "./RegionSpecDialog"
 import {RegionPicker} from "./RegionPicker"
-import { teachingModes, teachingBrief, externalPrompt, directPrompt, inferSubjectFromText, mergeFollowupRequirement, promptRequirement, supplementContext, regionSpecContextLine } from "../../../packages/paper-core/src/prompt"
+import { teachingModes, inferSubjectFromText, mergeFollowupRequirement, promptRequirement, supplementContext, regionSpecContextLine } from "../../../packages/paper-core/src/prompt"
+import {
+  applySectionExclusions,
+  BLUEPRINT_SOURCE_LABELS,
+  buildAuthoringBundle,
+  buildRepairPrompt,
+  fixUnnumberedWritingLocally,
+  formatBlueprintChipLabel,
+  RECONCILE_STATUS_LABELS,
+  recommendRepairScope,
+  reconcileDocument,
+  summarizePaperSpec,
+  type AuthoringInput,
+  type PaperSpec,
+  type ReconcileIssue,
+} from "../../../packages/paper-core/src/authoring/index"
 import { describeReviewIssues, importHint, removeBlockIssue } from "../../../packages/paper-core/src/importHints"
 import { computeNumbering } from "../../../packages/paper-core/src/numbering"
 import { PromptReview, type PromptDraft } from "./PromptReview"
@@ -81,7 +96,20 @@ export function Start(p:Props){
     setReviewing(true)
   }
   const [pending,setPending]=useState<ParseResponse>()
+  const [pendingIsSample,setPendingIsSample]=useState(false)
   const [reviewHighlightId,setReviewHighlightId]=useState<string|null>(null)
+  const [ignoredIssueIds,setIgnoredIssueIds]=useState<string[]>([])
+  const [copiedIssueId,setCopiedIssueId]=useState("")
+  const [copyFeedback,setCopyFeedback]=useState("")
+  const [excludedSectionIds,setExcludedSectionIds]=useState<string[]>([])
+  const [savedAuthoringSpec,setSavedAuthoringSpec]=useState<PaperSpec|null>(()=>{
+    try{
+      const rawSpec=remembered("authoringSpec")
+      if(!rawSpec)return null
+      const parsed=JSON.parse(rawSpec)
+      return parsed&&typeof parsed==="object"&&Array.isArray(parsed.sections)?parsed as PaperSpec:null
+    }catch{return null}
+  })
   const [appendSeparate,setAppendSeparate]=useState(false)
   const [usageNote,setUsageNote]=useState("")
   const lock=useRef(false)
@@ -165,20 +193,59 @@ export function Start(p:Props){
   const subjectContext=kind!=="general"?"学科："+getSubjectLabel(kind):""
   const context=buildContext(kind)
   const source=[scene==="错题变式"?ref:"",pages.source].filter(Boolean).join("\n")
-  const brief=teachingBrief(mergedRequirement,context,source)
-  const prompt=externalPrompt(brief)
+  const referenceMaterial=[
+    source,
+    p.paper&&!p.variant?supplementContext(p.paper):"",
+  ].filter(Boolean).join("\n\n")
+  const authoringInput:AuthoringInput={
+    subjectId:kind,
+    ...(selectedGrade?{grade:selectedGrade}:{}),
+    ...(region.trim()?{region:region.trim()}:{}),
+    ...(edition.trim()?{edition:edition.trim()}:{}),
+    ...(scene?{mode:scene}:{}),
+    ...(scene==="综合试卷"?{examType:"综合试卷"}:{}),
+    requirement:mergedRequirement,
+    ...(referenceMaterial?{referenceMaterial}:{}),
+    ...(unit.trim()?{units:unit.split(/[,，、;；]/).map(s=>s.trim()).filter(Boolean)}:{}),
+  }
+  const baseBundle=buildAuthoringBundle(authoringInput)
+  const baseBlueprintKey=baseBundle.spec.blueprintSource?.id||""
+  const lastBlueprintKey=useRef(baseBlueprintKey)
+  useEffect(()=>{
+    if(lastBlueprintKey.current!==baseBlueprintKey){
+      lastBlueprintKey.current=baseBlueprintKey
+      setExcludedSectionIds([])
+    }
+  },[baseBlueprintKey])
+  const bundle=applySectionExclusions(baseBundle,excludedSectionIds)
+  const prompt=bundle.externalPrompt
+  const apiPrompt=bundle.apiPrompt
+  function persistAuthoringSpec(nextSpec:PaperSpec|null){
+    setSavedAuthoringSpec(nextSpec)
+    try{
+      if(nextSpec&&nextSpec.sections.length>0)sessionStorage.setItem("paper.authoringSpec",JSON.stringify(nextSpec))
+      else sessionStorage.removeItem("paper.authoringSpec")
+    }catch{/* keep in memory */}
+  }
+  function toggleSectionExclusion(secId:string){
+    setExcludedSectionIds(prev=>prev.includes(secId)?prev.filter(id=>id!==secId):[...prev,secId])
+  }
+  function restoreDefaultSections(){
+    setExcludedSectionIds([])
+  }
 
   useEffect(()=>{if(!p.variant)remember(wishKey,text)},[text,wishKey,p.variant])
   useEffect(()=>remember("raw",raw),[raw])
   function working(msg:string){lock.current=!!msg; setBusy(msg);p.working(!!msg)}
   async function organize(value:string,subj=kind,truncated=false,warning="",minutes?:number,tokenNote=""){
-    setRaw(value);remember("raw",value);setPaste(true);setError("");setPending(undefined);setReviewHighlightId(null);setUsageNote(tokenNote)
+    setRaw(value);remember("raw",value);setPaste(true);setError("");setPending(undefined);setReviewHighlightId(null);setIgnoredIssueIds([]);setCopiedIssueId("");setCopyFeedback("");setUsageNote(tokenNote)
     working("正在整理试题…")
     try{
       const opts={subject_id:subj,entry:"paste" as const,...p.profile}
       const result=await parseDraft(value,opts,p.offline)
       if(!result.summary.question_count)throw Error("还没找到题号。请保留原文，检查每道题是否以 1. 这样的编号开头。")
       const sample=value===SAMPLE_MATH||value===SAMPLE_ENGLISH
+      setPendingIsSample(sample)
       if(!sample){
         const grade=assistant ? assistant.grade : paste ? choices[0] : selectedGrade
         const time=assistant ? assistant.duration : paste ? choices[2] : duration
@@ -206,6 +273,7 @@ export function Start(p:Props){
         body:JSON.stringify({
           prompt:content,
           subject_id:subjectId,
+          authoring_v2:true,
           ...(isSupplement?{limits:{truncate_count:true},raw_requirement:text.trim()}:{}),
         })
       })
@@ -241,13 +309,14 @@ export function Start(p:Props){
     if(scene==="错题变式"&&!source.trim()){setError("请先粘贴原题，或放入原题截图。");originalQuestion.current?.focus();return}
     if(conflict){area.current?.focus();return}
     if(!allowed){setError("再写一个考点，例如一般过去时。");area.current?.focus();return}
+    persistAuthoringSpec(bundle.spec.sections.length>0?bundle.spec:null)
     if(!direct){showPrompt();return}
     const saved=drafts[0]
     if(saved && saved.full!==saved.original){
-      if(saved.original===prompt){openDraft(0);void generate(directPrompt(saved.full));return}
+      if(saved.original===prompt){openDraft(0);void generate(saved.full);return}
       if(!confirm("本次只发送当前要求，手改提示词仍保留在本机。继续出题？"))return
     }
-    void generate(directPrompt(brief))
+    void generate(apiPrompt)
   }
   function submitReply(){
     if(!reply.trim()||lock.current)return
@@ -260,19 +329,74 @@ export function Start(p:Props){
         : (inferSubjectFromText([baseReq,addition].filter(Boolean).join("\n"))||"general")
       const nextFull=mergeFollowupRequirement(assistant.full,addition,nextSubject)
       storeDrafts([{...assistant,full:nextFull,subject:nextSubject},...drafts.slice(1)])
-      void generate(directPrompt(nextFull),nextSubject)
+      void generate(nextFull,nextSubject)
       return
     }
     const nextFollowup=[followup,addition].filter(Boolean).join("\n")
     const nextRequirement=[text.trim(),nextFollowup].filter(Boolean).join("\n")
     const nextKind=subject||inferSubjectFromText(nextRequirement)||"general"
-    const nextBrief=teachingBrief(nextRequirement,buildContext(nextKind),source)
+    const nextBundle=applySectionExclusions(
+      buildAuthoringBundle({
+        ...authoringInput,
+        subjectId:nextKind,
+        requirement:nextRequirement,
+      }),
+      excludedSectionIds,
+    )
+    persistAuthoringSpec(nextBundle.spec.sections.length>0?nextBundle.spec:null)
     setFollowup(nextFollowup)
-    void generate(directPrompt(nextBrief),nextKind)
+    void generate(nextBundle.apiPrompt,nextKind)
   }
   const disclosure="将发送要求、所选条件和参考材料"+(p.paper&&!p.variant?"、原卷摘要（含材料和题干节选）":"")+"给已连接的 AI。"
   const total=pending?computeNumbering(pending.draft).totalScore:0
   const reviewIssues=pending?describeReviewIssues(pending.draft,pending.checks.issues):[]
+  const activeAuthoringSpec=bundle.spec.sections.length>0?bundle.spec:savedAuthoringSpec
+  const activeReviewSpec=pending&&!pendingIsSample&&activeAuthoringSpec&&activeAuthoringSpec.sections.length>0?activeAuthoringSpec:null
+  const reconcileResult=pending?reconcileDocument(pending.draft,activeReviewSpec):null
+  const visibleReconcileIssues=reconcileResult?reconcileResult.issues.filter(iss=>!ignoredIssueIds.includes(iss.id)):[]
+  function applyLocalWritingFix(issue:ReconcileIssue){
+    if(!pending||!issue.sectionId)return
+    const specSec=activeReviewSpec?.sections.find(s=>s.id===issue.sectionId)
+    const docSec=pending.draft.sections.find(s=>s.id===issue.sectionId)
+      || (specSec?pending.draft.sections.find(s=>s.section_type===specSec.type):undefined)
+      || (issue.sectionTitle?pending.draft.sections.find(s=>s.title.includes(issue.sectionTitle!)||issue.sectionTitle!.includes(s.title)):undefined)
+    if(!docSec)return
+    const {doc:nextDoc,changed}=fixUnnumberedWritingLocally(pending.draft,docSec.id,issue.expectedPoints)
+    if(!changed)return
+    const nextQuestionCount=nextDoc.sections.reduce((s,sec)=>s+sec.groups.reduce((gs,g)=>gs+g.questions.length,0),0)
+    setPending({
+      ...pending,
+      draft:nextDoc,
+      summary:{
+        ...pending.summary,
+        question_count:nextQuestionCount,
+        unparsed_count:(nextDoc.unparsed_blocks??[]).length,
+      },
+    })
+  }
+  async function copyRepairInstruction(issue:ReconcileIssue){
+    if(!activeReviewSpec||!issue.sectionId)return
+    const summary=summarizePaperSpec(activeReviewSpec)
+    const specSec=activeReviewSpec.sections.find(s=>s.id===issue.sectionId)
+    const scope=issue.recommendedScope||(specSec?recommendRepairScope(specSec.type).recommended:"section")
+    const instruction=buildRepairPrompt(activeReviewSpec,summary,{
+      id:`repair_${issue.id}`,
+      specId:activeReviewSpec.id,
+      specRevision:activeReviewSpec.revision,
+      scope,
+      targetSectionId:issue.sectionId,
+      ...(issue.groupId?{targetGroupId:issue.groupId}:{}),
+      reason:issue.message,
+      createdAt:new Date().toISOString(),
+    })
+    try{
+      await navigator.clipboard.writeText(instruction)
+      setCopiedIssueId(issue.id)
+      setCopyFeedback("已复制重做指令，直接发给豆包/Kimi/DeepSeek 等即可。")
+    }catch{
+      setCopyFeedback("当前环境不支持自动复制，请手动复制提示词。")
+    }
+  }
   function focusReviewSource(){
     if(reviewSourceRef.current)reviewSourceRef.current.open=true
     window.requestAnimationFrame(()=>{
@@ -346,12 +470,30 @@ export function Start(p:Props){
         </div>
         <textarea ref={area} aria-label="出题要求" value={text} onChange={e=>{setText(e.target.value);setError("")}}
           placeholder={scene?scenes[scene]:"比如，初二英语，现在完成时和一般过去时总是分不清，来份 15 分钟的小练习。"} />
+        {(bundle.spec.sections.length>0||(baseBundle.spec.sections.length>0&&excludedSectionIds.length>0))&&<div className="blueprintStrip" aria-label="参考卷面结构">
+          <div className="blueprintMeta">
+            {bundle.spec.blueprintSource&&<span className={`blueprintBadge is-${bundle.spec.blueprintSource.status}`}>{BLUEPRINT_SOURCE_LABELS[bundle.spec.blueprintSource.status]}</span>}
+            {bundle.spec.sections.length>0
+              ? <strong>{bundle.summary.totalQuestions??"?"} 题 · {bundle.summary.totalPoints??"?"} 分</strong>
+              : <span>已切换为自由模式</span>}
+            {excludedSectionIds.length>0&&<button type="button" className="blueprintRestore" onClick={restoreDefaultSections}>恢复默认结构</button>}
+          </div>
+          {bundle.spec.sections.length>0&&<div className="blueprintChips">
+            {bundle.summary.sections.map(sec=><button key={sec.sectionId} type="button" className="blueprintChip"
+              title={`点击去掉「${sec.title}」`} onClick={()=>toggleSectionExclusion(sec.sectionId)}>
+              <span>{formatBlueprintChipLabel(sec)}</span>
+              <span aria-hidden="true">×</span>
+            </button>)}
+          </div>}
+          {bundle.summary.targetTotalConflict&&<p className="blueprintConflict" role="alert">{bundle.summary.targetTotalConflict}</p>}
+          {bundle.spec.unresolvedNotes&&bundle.spec.unresolvedNotes.length>0&&<p className="blueprintNote">部分文字要求未转为硬核对条件，已原话传给 AI</p>}
+        </div>}
         {(error||busy||conflict)&&<div className="entryFeedback" role="status">{busy||error||"文字和快捷选项不一致，请修改要求或取消冲突的年级、时长。"}</div>}
         <div className="entryPaths">
-          <div><button className={model ? "" : "stamp"} disabled={review} onClick={()=>start(false)}>免费生成提示词</button>
-            <small>复制给常用的 AI</small></div>
-          <div><button className={model ? "stamp" : ""} disabled={review||!model} onClick={()=>start(true)}>直接 AI 出题</button>
-            <small>{model?"按用量计费":"连接 AI 后可用"}</small></div>
+          <div><button className={model ? "" : "stamp"} disabled={review} onClick={()=>start(false)}>生成外部 AI 提示词</button>
+            <small>复制给豆包/Kimi/DeepSeek 等，拿到纯文本贴回来自动排版</small></div>
+          <div><button className={model ? "stamp" : ""} disabled={review||!model} onClick={()=>start(true)}>AI 直接出题</button>
+            <small>{model?"使用已连接的 AI 接口":"连接 AI 后可用"}</small></div>
           <div><button onClick={()=>{setPaste(true);setError("")}}>粘贴已有试题</button>
             <small>自动整理成卷</small></div>
         </div>
@@ -408,7 +550,7 @@ export function Start(p:Props){
         onClose={()=>setSpecDialogOpen(false)} onChanged={()=>setSpecTick(t=>t+1)}/></>:assistant&&!paste?<div className="guide">
         <PromptReview draft={assistant} change={d=>storeDrafts([d,...drafts.slice(1)])}
           paste={()=>{setSubject(assistant.subject);setPaste(true)}} back={()=>{setReviewing(false);setError("")}}/>
-        {model&&<><button disabled={review||!assistant.full.trim()} onClick={()=>generate(directPrompt(assistant.full))}>直接出题 · 按量计费</button>
+        {model&&<><button disabled={review||!assistant.full.trim()} onClick={()=>generate(assistant.full===assistant.original?apiPrompt:assistant.full)}>AI 直接出题</button>
           <p className="fine">{disclosure}</p></>}
         {panel}
       </div>:<>
@@ -427,6 +569,34 @@ export function Start(p:Props){
           </div>
         </details>
         {pending&&<div className="guide reviewCard">
+          {reconcileResult&&<div className={`reconcileBar is-${reconcileResult.status}`} aria-label="卷面核对状态">
+            <div className="reconcileHead">
+              <span className={`reconcileBadge is-${reconcileResult.status}`}>{RECONCILE_STATUS_LABELS[reconcileResult.status]}</span>
+              {reconcileResult.expectedQuestions!==null&&<span className="reconcileCount">
+                预计 {reconcileResult.expectedQuestions} 题 / {reconcileResult.expectedPoints??"?"} 分 · 实际 {reconcileResult.actualQuestions} 题 / {reconcileResult.actualPoints} 分
+              </span>}
+            </div>
+            {copyFeedback&&<p className="reconcileFeedback" role="status">{copyFeedback}</p>}
+            {visibleReconcileIssues.length>0&&<div className="reconcileIssues">
+              {visibleReconcileIssues.map(issue=>{
+                const specSec=activeReviewSpec?.sections.find(s=>s.id===issue.sectionId)
+                const scopeAdvice=specSec?recommendRepairScope(specSec.type):undefined
+                const canRepair=Boolean(activeReviewSpec&&issue.sectionId&&(issue.kind==="structural_shortage"||issue.kind==="passage_blank_mismatch"))
+                return <div key={issue.id} className={`reconcileIssue is-${issue.kind}`}>
+                  <div className="reconcileIssueText">
+                    <p>{issue.message}</p>
+                    {canRepair&&scopeAdvice?.warning&&<small className="reconcileScopeWarn">{scopeAdvice.warning}</small>}
+                  </div>
+                  <div className="reconcileIssueActions">
+                    {issue.kind==="format_fixable"&&issue.canLocalFix&&issue.sectionId&&<button type="button" className="reconcileBtnPrimary" onClick={()=>applyLocalWritingFix(issue)}>一键本地整理</button>}
+                    {issue.kind==="score_mismatch"&&<button type="button" onClick={focusReviewSource}>查看或修改原文</button>}
+                    {canRepair&&<button type="button" className="reconcileBtnPrimary" onClick={()=>void copyRepairInstruction(issue)}>{copiedIssueId===issue.id?"已复制重做指令":"复制该模块重做指令"}</button>}
+                    <button type="button" onClick={()=>setIgnoredIssueIds(prev=>[...prev,issue.id])}>忽略并保留现有内容</button>
+                  </div>
+                </div>
+              })}
+            </div>}
+          </div>}
           <div className="reviewAlerts" role="status">
             {error&&<p>{error}</p>}
             {pending.draft.unparsed_blocks.length>0&&<p>这些内容还没放进试卷，不会打印。请确认卷名和分值，或修改原文后重新整理。</p>}

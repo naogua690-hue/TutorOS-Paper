@@ -392,7 +392,9 @@ export function inferSubjectFromText(text: string): string | undefined {
 export function mergeFollowupRequirement(full: string, addition: string, subjectId?: string): string {
   const cleanAdd = addition.trim();
   if (!cleanAdd) return full;
-  const marker = "【本次教师原话，最高优先】";
+  const legacyMarker = "【本次教师原话，最高优先】";
+  const v2Marker = "【本次教师原话（最高优先）】";
+  const marker = full.includes(v2Marker) ? v2Marker : legacyMarker;
   let updated: string;
   if (full.includes(marker)) {
     const req = promptRequirement(full);
@@ -457,7 +459,9 @@ export function supplementContext(doc: PaperDocument) {
 
 // Edit only the teacher's paragraph. Keep manual notes on either side byte-for-byte.
 export function promptRequirement(full: string) {
-  const marker = "【本次教师原话，最高优先】";
+  const legacyMarker = "【本次教师原话，最高优先】";
+  const v2Marker = "【本次教师原话（最高优先）】";
+  const marker = full.includes(v2Marker) ? v2Marker : legacyMarker;
   const start = full.indexOf(marker);
   const boundary = full.indexOf("\n\n【二、", start);
   const end = boundary < 0 ? full.length : boundary;

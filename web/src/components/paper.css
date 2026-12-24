@@ -513,3 +513,45 @@
   .mobileExports small {padding:0 10px;color:#645d4e;white-space:normal}
   .mobile-tabs button {border:none;background:none;color:var(--primary);font-size:14px}
 }
+
+/* V1.1 M2: Compact blueprint preview strip & four-state reconcile bar */
+.blueprintStrip {margin:10px 0 6px;padding:9px 11px;border:1px dashed #c8b68a;border-radius:7px;background:#fffbf0b8;text-align:left;display:grid;gap:6px}
+.blueprintMeta {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:#3d3524}
+.blueprintBadge {display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid transparent;white-space:nowrap}
+.blueprintBadge.is-verified {background:#e5efeb;color:#174f40;border-color:#b5cfc6}
+.blueprintBadge.is-custom {background:#eef2ff;color:#2744a3;border-color:#c7d2fe}
+.blueprintBadge.is-general {background:#f3f0e7;color:#5f5847;border-color:#d8d0bc}
+.blueprintBadge.is-teacher_explicit {background:#f8ecd0;color:#6e4b19;border-color:#dfc58a}
+.desk .blueprintRestore:not(.btn) {margin-left:auto;padding:1px 6px;font-size:12px;color:#175749;text-decoration:underline;text-underline-offset:3px}
+.blueprintChips {display:flex;flex-wrap:wrap;gap:5px}
+.desk .blueprintChip:not(.btn) {display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;border:1px solid #d2c197;background:#fffdf6;color:#3c3423;font-size:12px;line-height:1.45;white-space:nowrap;max-width:100%}
+.desk .blueprintChip:not(.btn):hover {background:#f9e7da;border-color:#d6a18c;color:#8a2c1d}
+.blueprintNote {margin:0;font-size:12px;color:#746444;line-height:1.45}
+.blueprintConflict {margin:0;font-size:12px;color:#9b2c1d;background:#fef3f2;border-left:3px solid #d92d20;padding:4px 8px;border-radius:3px;line-height:1.45}
+
+.reconcileBar {margin:0 0 14px;padding:10px 12px;border-radius:7px;border:1px solid #dfd3b0;background:#fbf8ef;text-align:left;display:grid;gap:8px}
+.reconcileBar.is-complete {border-color:#abefc6;background:#ecfdf3}
+.reconcileBar.is-incomplete_draft {border-color:#fedf89;background:#fffbeb}
+.reconcileBar.is-needs_review {border-color:#c7d2fe;background:#f5f7ff}
+.reconcileHead {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.reconcileBadge {display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.reconcileBadge.is-complete {background:#d1fadf;color:#067647}
+.reconcileBadge.is-incomplete_draft {background:#fef0c7;color:#93370d}
+.reconcileBadge.is-needs_review {background:#e0e7ff;color:#2744a3}
+.reconcileBadge.is-free_edit {background:#eceae2;color:#4f493d}
+.reconcileCount {font-size:12px;color:#5c5442;overflow-wrap:anywhere}
+.reconcileFeedback {margin:0;font-size:12px;color:#174f40;font-weight:600}
+.reconcileIssues {display:grid;gap:8px}
+.reconcileIssue {border-top:1px dashed #d8caa2;padding-top:8px;display:flex;flex-direction:column;gap:6px}
+.reconcileIssueText p {margin:0;font-size:13px;color:#3d3121;line-height:1.5;overflow-wrap:anywhere}
+.reconcileScopeWarn {display:block;margin-top:3px;font-size:12px;color:#7a4f16;line-height:1.45}
+.reconcileIssueActions {display:flex;flex-wrap:wrap;gap:6px}
+.desk .reconcileIssueActions button:not(.btn) {font-size:12px;padding:5px 10px;border:1px solid #d5c59c;background:#fffdf6;color:#433826;white-space:normal;border-radius:6px}
+.desk .reconcileIssueActions button.reconcileBtnPrimary:not(.btn) {background:#e5efeb;border-color:#9fc0b5;color:#14493c;font-weight:600}
+
+@media screen and (max-width:540px){
+  .blueprintStrip {padding:8px}
+  .desk .blueprintChip:not(.btn) {font-size:11.5px;padding:2px 7px}
+  .reconcileBar {padding:9px}
+  .desk .reconcileIssueActions button:not(.btn) {flex:1 1 auto;text-align:center}
+}
