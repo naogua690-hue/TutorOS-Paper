@@ -2,7 +2,13 @@ import { getSectionTypeLabel, getSubjectLabel } from "../../constants.ts";
 import type { MethodCard, PaperSpec, PaperSpecSummary } from "../types.ts";
 
 function cleanTypeLabel(type: string): string {
+  if (type === "writing") return "书面表达";
   return getSectionTypeLabel(type).replace(/\s*\([^)]+\)\s*$/, "");
+}
+
+function cardScopeTag(card: MethodCard): string {
+  if (card.sectionType === "*") return "[全卷通用]";
+  return `[${cleanTypeLabel(card.sectionType)}]`;
 }
 
 function formatGroupSpecLine(
@@ -58,15 +64,19 @@ function formatGroupSpecLine(
   return lines;
 }
 
-const EXTERNAL_PLAIN_PROTOCOL = [
-  "【四、纯文本输出格式（严禁输出 JSON、Markdown 表格或代码围栏）】",
-  "1. 直接输出纯文本试卷，不要开场白，不要解释你的出题思路，不要使用 ``` 代码围栏。",
-  "2. 首行写「标题：卷名」。每个大题另起一行写「大题：名称 | 中文题型名 | 每题分值」，下一行写「说明：作答要求」。",
-  "3. 全卷小题从 1. 连续编号（写作题也必须带题号）；每道题的题干、选项（逐行 A. B. C. D.）、答案：、解析：各起一行；写作或主观大题另起一行写「评分：要点1；要点2」。",
-  "4. 共享短文或语篇填空用单独的「材料：」「材料结束」包住原文，该篇小题全部结束后另起一行写「组结束」。多空答案用 | 分隔，数学公式用 $ 包围。",
-  "5. 全卷最后一题写完后，单独另起一行输出：试卷结束",
-  "6. 在「试卷结束」之后，另起一行只附这一句操作提示：提示：请复制「标题：」到「试卷结束」之间的全部纯文本，粘贴回 TutorOS Paper 即可自动排版生成可打印 Word/PDF 学生卷与教师卷。",
-].join("\n");
+function buildExternalPlainProtocol(subject: string): string {
+  const mathFormulaHint =
+    subject === "english" ? "" : "，数学公式用 $ 包围";
+  return [
+    "【四、纯文本输出格式（严禁输出 JSON、Markdown 表格或代码围栏）】",
+    "1. 直接输出纯文本试卷，不要开场白，不要解释你的出题思路，不要使用 ``` 代码围栏。",
+    "2. 首行写「标题：卷名」。每个大题另起一行写「大题：名称 | 中文题型名 | 每题分值」，下一行写「说明：作答要求」。",
+    "3. 全卷小题从 1. 连续编号（写作题也必须带题号）；每道题的题干、选项（逐行 A. B. C. D.）、答案：、解析：各起一行；写作或主观大题另起一行写「评分：要点1；要点2」。",
+    `4. 共享短文或语篇填空用单独的「材料：」「材料结束」包住原文，该篇小题全部结束后另起一行写「组结束」。多空答案用 | 分隔${mathFormulaHint}。`,
+    "5. 全卷最后一题写完后，单独另起一行输出：试卷结束",
+    "6. 在「试卷结束」之后，另起一行只附这一句操作提示：提示：请复制「标题：」到「试卷结束」之间的全部纯文本，粘贴回 TutorOS Paper 即可自动排版生成可打印 Word/PDF 学生卷与教师卷。",
+  ].join("\n");
+}
 
 /**
  * Render a clean, zero-leakage external AI prompt directly from PaperSpec + resolved MethodCards.
@@ -139,8 +149,13 @@ export function renderExternalPrompt(
   const hardRules: string[] = [];
   const methodInstructions: string[] = [];
   for (const card of methods) {
-    if (card.hardRules?.length) hardRules.push(...card.hardRules);
-    if (card.instructions?.length) methodInstructions.push(...card.instructions);
+    const tag = cardScopeTag(card);
+    if (card.hardRules?.length) {
+      hardRules.push(...card.hardRules.map((r) => `${tag} ${r}`));
+    }
+    if (card.instructions?.length) {
+      methodInstructions.push(...card.instructions.map((inst) => `${tag} ${inst}`));
+    }
   }
   if (hardRules.length || methodInstructions.length) {
     const methodLines: string[] = ["【三、本题卷命题硬红线与题型方法】"];
@@ -156,7 +171,7 @@ export function renderExternalPrompt(
   }
 
   // Section 4: Pure Plain-Text Output Protocol + Stop Anchor + Return Hint
-  parts.push(EXTERNAL_PLAIN_PROTOCOL);
+  parts.push(buildExternalPlainProtocol(spec.subject));
 
   return parts.join("\n\n");
 }

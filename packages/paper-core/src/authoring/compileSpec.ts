@@ -46,11 +46,38 @@ function buildScope(input: AuthoringInput): PaperSpecScope | undefined {
 
   const subject = (input.subjectId || "general").trim().toLowerCase();
   const gradeText = `${input.grade || ""} ${input.requirement || ""}`;
-  if (subject === "english" && /(?:初二|八年级|8年级)/.test(gradeText)) {
-    scope.forbiddenTopics = ["过去完成时（had + done）", "过去将来时（would + do）"];
-    scope.notes = ["知识点、词汇与语法严格控制在八年级已学范围内，不超纲引入初三核心语法。"];
+  if (subject === "english" && /(?:初二上|八年级上|8年级上)/.test(gradeText)) {
+    scope.forbiddenTopics = [
+      "现在完成时（have/has + done）",
+      "过去完成时（had + done）",
+      "过去将来时（would + do）",
+      "被动语态（be + done）",
+      "定语从句",
+      "虚拟语气",
+    ];
+    scope.notes = [
+      "知识点、词汇与语法严格控制在八年级上已学范围内，严禁超纲引入八年级下及九年级核心语法（如现在完成时、被动语态、定语从句）。",
+    ];
+  } else if (subject === "english" && /(?:初二|八年级|8年级)/.test(gradeText)) {
+    scope.forbiddenTopics = [
+      "过去完成时（had + done）",
+      "过去将来时（would + do）",
+      "被动语态（be + done）",
+      "定语从句",
+      "虚拟语气",
+    ];
+    scope.notes = [
+      "知识点、词汇与语法严格控制在八年级已学范围内，严禁超纲引入九年级核心语法（如被动语态、定语从句）。",
+    ];
   } else if (subject === "english" && /(?:初一|七年级|7年级)/.test(gradeText)) {
-    scope.forbiddenTopics = ["现在完成时", "过去完成时", "被动语态", "宾语从句", "定语从句"];
+    scope.forbiddenTopics = [
+      "现在完成时",
+      "过去完成时",
+      "过去将来时",
+      "被动语态",
+      "宾语从句",
+      "定语从句",
+    ];
     scope.notes = ["知识点、词汇与语法严格控制在七年级已学范围内。"];
   }
 

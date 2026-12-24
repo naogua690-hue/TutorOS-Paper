@@ -6,6 +6,7 @@ import {
   applySectionExclusions,
   BLUEPRINT_SOURCE_LABELS,
   buildAuthoringBundle,
+  buildBatchRepairPrompt,
   buildRepairPrompt,
   compilePaperSpec,
   fixUnnumberedWritingLocally,
@@ -43,19 +44,25 @@ test("M1: Wenzhou Grade-8 English final with Zhongkao types compiles exact 100pt
   const readingD = bundle.spec.sections[0].groups.find((g) => g.id === "g_reading_d");
   assert.ok(readingD?.requirements?.some((r) => r.includes("科技类")));
 
-  // 3. Grade-8 scope guardrail separated from Zhongkao structure
+  // 3. Grade-8 上 scope guardrail separated from Zhongkao structure (locks present perfect, passive, attributive clause)
+  assert.ok(bundle.spec.scope?.forbiddenTopics?.some((t) => t.includes("现在完成时")));
   assert.ok(bundle.spec.scope?.forbiddenTopics?.some((t) => t.includes("过去完成时")));
-  assert.ok(bundle.spec.scope?.forbiddenTopics?.some((t) => t.includes("过去将来时")));
+  assert.ok(bundle.spec.scope?.forbiddenTopics?.some((t) => t.includes("被动语态")));
+  assert.ok(bundle.spec.scope?.forbiddenTopics?.some((t) => t.includes("定语从句")));
+  assert.ok(bundle.spec.scope?.notes?.some((n) => n.includes("八年级上已学")));
 
-  // 4. External prompt: pure plain text, ZERO backend JSON or cross-subject leaks
-  assert.doesNotMatch(bundle.externalPrompt, /section\.points|JSON 英文引语|600字作文|轻绳|病句/);
+  // 4. External prompt: pure plain text, ZERO backend JSON/cross-subject/math-formula/voice leaks
+  assert.doesNotMatch(bundle.externalPrompt, /section\.points|JSON 英文引语|600字作文|轻绳|病句|动词时态与语态|数学公式用 \$/);
   assert.match(bundle.externalPrompt, /全卷共 61 小题，满分 100 分/);
+  assert.match(bundle.externalPrompt, /\[完形填空\]/);
   assert.match(bundle.externalPrompt, /试卷结束/);
   assert.match(bundle.externalPrompt, /粘贴回 TutorOS Paper/);
 
-  // 5. API prompt generated from same spec without plain-text return hint
+  // 5. API prompt generated from same spec: has JSON output contract + numbering ranges + ZERO plain-text markers
   assert.match(bundle.apiPrompt, /目标总量：61 小题，100 分/);
-  assert.doesNotMatch(bundle.apiPrompt, /粘贴回 TutorOS Paper/);
+  assert.match(bundle.apiPrompt, /第 1–15 题/);
+  assert.match(bundle.apiPrompt, /【四、JSON 输出契约/);
+  assert.doesNotMatch(bundle.apiPrompt, /用「材料：」「材料结束」|粘贴回 TutorOS Paper/);
 });
 
 test("M1: incomplete free-form request stays lightweight (no forced form) and reconciles as free_edit", () => {
@@ -182,7 +189,12 @@ test("M1: Reconciler catches shrunken cloze & unnumbered writing and never marks
     createdAt: "2026-12-25T00:00:00Z",
   });
   assert.match(repairPrompt, /题号范围：1—15/);
-  assert.match(repairPrompt, /试卷结束/);
+  assert.match(repairPrompt, /大题：完形填空 \| 完形填空 \| 1/);
+  assert.doesNotMatch(repairPrompt, /试卷结束|每题分值/);
+
+  const batchRepair = buildBatchRepairPrompt(spec, summary, ["s_cloze", "s_writing"]);
+  assert.match(batchRepair, /2 个缺失或题量不足的大题/);
+  assert.match(batchRepair, /试卷结束/);
 });
 
 test("M1: deterministic batch planner splits 61-question Zhejiang exam cleanly without splitting sections", () => {

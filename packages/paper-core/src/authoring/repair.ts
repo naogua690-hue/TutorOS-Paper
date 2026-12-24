@@ -47,9 +47,15 @@ export function buildRepairPrompt(
   const secSum = secIdx >= 0 ? summary.sections[secIdx] : undefined;
 
   const secTitle = secSum?.title || (specSec ? getSectionTypeLabel(specSec.type) : "目标大题");
-  const typeLabel = specSec
-    ? getSectionTypeLabel(specSec.type).replace(/\s*\([^)]+\)\s*$/, "")
-    : "综合";
+  const typeLabel =
+    specSec?.type === "writing"
+      ? "书面表达"
+      : specSec
+        ? getSectionTypeLabel(specSec.type).replace(/\s*\([^)]+\)\s*$/, "")
+        : "综合";
+  const defaultEachPoints =
+    specSec?.groups[0]?.points ??
+    (secSum?.points && secSum?.count ? Math.round((secSum.points / secSum.count) * 100) / 100 : 1);
 
   const lines: string[] = [];
   if (request.scope === "question") {
@@ -107,9 +113,39 @@ export function buildRepairPrompt(
   lines.push(
     "",
     "【纯文本输出格式】",
-    `直接输出纯文本，不要代码围栏或开场白。首行写「大题：${secTitle} | ${typeLabel} | 每题分值」，下一行写「说明：作答要求」。`,
-    "共享短文用「材料：」「材料结束」包裹，题后写「组结束」；每题含题号、题干、选项（如有）、答案：、解析：。最后另起一行写：试卷结束",
+    `直接输出纯文本，不要代码围栏或开场白。首行写「大题：${secTitle} | ${typeLabel} | ${defaultEachPoints}」，下一行写「说明：作答要求」。`,
+    "共享短文用「材料：」「材料结束」包裹，题后写「组结束」；每题含全卷连续题号、题干、选项（如有）、答案：、解析：。不要输出其他大题或多余总结。",
   );
 
   return lines.join("\n");
+}
+
+/**
+ * Build a combined repair prompt covering all missing/shortage sections at once (1-click batch redo).
+ */
+export function buildBatchRepairPrompt(
+  spec: PaperSpec,
+  summary: PaperSpecSummary,
+  sectionIds: string[],
+): string {
+  const uniqueIds = Array.from(new Set(sectionIds));
+  const blocks = uniqueIds.map((secId, idx) => {
+    const req: RepairRequest = {
+      id: `batch_rep_${idx + 1}`,
+      specId: spec.id,
+      specRevision: spec.revision,
+      scope: "section",
+      targetSectionId: secId,
+      reason: "补齐本卷缺失或题量不足的大题",
+      createdAt: new Date().toISOString(),
+    };
+    return buildRepairPrompt(spec, summary, req);
+  });
+  return [
+    `请一次性补全本卷以下 ${uniqueIds.length} 个缺失或题量不足的大题，严格按顺序与题号范围输出，不要重复输出已完好的其他大题。`,
+    "",
+    blocks.join("\n\n==========\n\n"),
+    "",
+    "全部补齐后，单独另起一行输出：试卷结束",
+  ].join("\n");
 }

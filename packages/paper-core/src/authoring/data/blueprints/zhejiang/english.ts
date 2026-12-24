@@ -68,7 +68,7 @@ export const ZHEJIANG_ENGLISH_BLUEPRINTS: RegionSpecV2[] = [
         id: "s_vocab_word_bank",
         type: "word_bank",
         title: "词汇运用（A. 选词填空）",
-        requirements: ["给出备选词库（可含1–2个多余干扰词或按需变形），用方框中所给词的适当形式填空"],
+        requirements: ["给出 10 个备选词（9 个填入短文，含 1 个多余干扰词），用方框中所给词的适当形式填空"],
         groups: [
           {
             id: "g_word_bank",

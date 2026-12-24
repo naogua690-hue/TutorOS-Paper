@@ -130,8 +130,10 @@ export function reconcileDocument(
           sectionTitle: secSum.title,
           expectedCount: secSum.count ?? 1,
           actualCount: 0,
+          expectedPoints: secSum.points ?? undefined,
+          actualPoints: 0,
           canLocalFix: true,
-          message: `检测到「${secSum.title}」缺少题号，可直接本地整理为正式小题，无需重新请求 AI。`,
+          message: `检测到「${secSum.title}」（${secSum.points ?? 20} 分）已存在但缺少题号，暂未计入已识别分值，可直接点「一键本地整理」补齐，无需重新请求 AI。`,
         });
         continue;
       }

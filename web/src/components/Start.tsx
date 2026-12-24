@@ -12,6 +12,7 @@ import {
   applySectionExclusions,
   BLUEPRINT_SOURCE_LABELS,
   buildAuthoringBundle,
+  buildBatchRepairPrompt,
   buildRepairPrompt,
   fixUnnumberedWritingLocally,
   formatBlueprintChipLabel,
@@ -397,6 +398,23 @@ export function Start(p:Props){
       setCopyFeedback("当前环境不支持自动复制，请手动复制提示词。")
     }
   }
+  const repairableSectionIds=Array.from(new Set(
+    visibleReconcileIssues
+      .filter(iss=>iss.sectionId&&(iss.kind==="structural_shortage"||iss.kind==="passage_blank_mismatch"))
+      .map(iss=>iss.sectionId!)
+  ))
+  async function copyAllMissingRepairs(){
+    if(!activeReviewSpec||repairableSectionIds.length===0)return
+    const summary=summarizePaperSpec(activeReviewSpec)
+    const instruction=buildBatchRepairPrompt(activeReviewSpec,summary,repairableSectionIds)
+    try{
+      await navigator.clipboard.writeText(instruction)
+      setCopiedIssueId("__all__")
+      setCopyFeedback(`已复制全部 ${repairableSectionIds.length} 个缺失模块的一键重做指令，直接发给豆包/Kimi/DeepSeek 等即可。`)
+    }catch{
+      setCopyFeedback("当前环境不支持自动复制，请手动复制提示词。")
+    }
+  }
   function focusReviewSource(){
     if(reviewSourceRef.current)reviewSourceRef.current.open=true
     window.requestAnimationFrame(()=>{
@@ -490,11 +508,11 @@ export function Start(p:Props){
         </div>}
         {(error||busy||conflict)&&<div className="entryFeedback" role="status">{busy||error||"文字和快捷选项不一致，请修改要求或取消冲突的年级、时长。"}</div>}
         <div className="entryPaths">
-          <div><button className={model ? "" : "stamp"} disabled={review} onClick={()=>start(false)}>生成外部 AI 提示词</button>
+          <div><button className={model ? "entrySecondaryBtn" : "stamp"} disabled={review} onClick={()=>start(false)}>生成外部 AI 提示词</button>
             <small>复制给豆包/Kimi/DeepSeek 等，拿到纯文本贴回来自动排版</small></div>
-          <div><button className={model ? "stamp" : ""} disabled={review||!model} onClick={()=>start(true)}>AI 直接出题</button>
+          <div><button className={model ? "stamp" : "entrySecondaryBtn"} disabled={review||!model} onClick={()=>start(true)}>AI 直接出题</button>
             <small>{model?"使用已连接的 AI 接口":"连接 AI 后可用"}</small></div>
-          <div><button onClick={()=>{setPaste(true);setError("")}}>粘贴已有试题</button>
+          <div><button className="entrySecondaryBtn" onClick={()=>{setPaste(true);setError("")}}>粘贴已有试题</button>
             <small>自动整理成卷</small></div>
         </div>
         <div className="padChipsWrap">
@@ -575,6 +593,15 @@ export function Start(p:Props){
               {reconcileResult.expectedQuestions!==null&&<span className="reconcileCount">
                 预计 {reconcileResult.expectedQuestions} 题 / {reconcileResult.expectedPoints??"?"} 分 · 实际 {reconcileResult.actualQuestions} 题 / {reconcileResult.actualPoints} 分
               </span>}
+            </div>
+            <div className="reconcileGlobalBar" role="group" aria-label="全局操作入口">
+              <button type="button" className="stamp reconcileExitBtn" onClick={()=>p.done(pending,p.current?"append":"new",usageNote,!appendSeparate)}>
+                {p.current?"忽略缺项，追加到当前试卷":"忽略缺项，直接进入编辑 / 导出"}
+              </button>
+              {repairableSectionIds.length>=2&&<button type="button" className="reconcileBtnPrimary" onClick={()=>void copyAllMissingRepairs()}>
+                {copiedIssueId==="__all__"?"已复制全部缺失重做指令":`一键复制全部 ${repairableSectionIds.length} 个缺失模块重做指令`}
+              </button>}
+              <button type="button" className="reconcileSecondaryBtn" onClick={focusReviewSource}>查看或修改原文</button>
             </div>
             {copyFeedback&&<p className="reconcileFeedback" role="status">{copyFeedback}</p>}
             {visibleReconcileIssues.length>0&&<div className="reconcileIssues">
