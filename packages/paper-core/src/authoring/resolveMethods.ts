@@ -4,6 +4,7 @@ import { GENERAL_METHOD_CARDS } from "./data/methods/general.ts";
 import { MATH_METHOD_CARDS } from "./data/methods/math.ts";
 import { SCIENCE_METHOD_CARDS } from "./data/methods/science.ts";
 import { SOCIAL_METHOD_CARDS } from "./data/methods/social.ts";
+import { normalizeAuthoringSubject } from "./resolveBlueprint.ts";
 import type { MethodCard, PaperSpec, TeachingGoal } from "./types.ts";
 
 export const ALL_METHOD_CARDS: MethodCard[] = [
@@ -53,8 +54,7 @@ function inferRequestedSectionTypes(spec: PaperSpec): Set<string> {
 export function resolveMethods(spec: PaperSpec): MethodCard[] {
   const goal = inferTeachingGoal(spec);
   const activeTypes = inferRequestedSectionTypes(spec);
-  const rawSubject = (spec.subject || "general").trim().toLowerCase();
-  const subject = rawSubject === "zj_social" ? "social" : rawSubject;
+  const subject = normalizeAuthoringSubject(spec.subject);
   const req = spec.requirement || "";
 
   const matched = ALL_METHOD_CARDS.filter((card) => {

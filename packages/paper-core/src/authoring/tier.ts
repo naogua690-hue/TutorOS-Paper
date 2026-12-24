@@ -1,4 +1,5 @@
 import type { PaperDocument } from "../types.ts";
+import { normalizeAuthoringSubject } from "./resolveBlueprint.ts";
 import type { PaperSpec, PaperSpecSummary, QualityAdvisory, TaskTierInfo } from "./types.ts";
 
 /**
@@ -10,8 +11,9 @@ export function computeTaskTier(spec: PaperSpec, summary: PaperSpecSummary): Tas
   const secCount = spec.sections.length;
   const hasPassage = spec.sections.some((s) => s.groups.some((g) => g.hasPassage));
   const hasForbidden = Boolean(spec.scope?.forbiddenTopics?.length);
+  const normalizedSubject = normalizeAuthoringSubject(spec.subject);
   const isStemHard =
-    (spec.subject === "math" || spec.subject === "science") &&
+    (normalizedSubject === "math" || normalizedSubject === "science") &&
     (/压轴|综合|模拟|期末|中考|实验探究/.test(`${spec.mode || ""} ${spec.requirement || ""}`) || totalQ >= 16);
 
   const isStrong =

@@ -132,6 +132,13 @@ function applyHighConfidenceAdjustments(
   return { sections: next, unresolvedNotes };
 }
 
+export function normalizeAuthoringSubject(subjectId?: string): string {
+  const s = norm(subjectId);
+  if (s === "zj_social") return "social";
+  if (s === "zj_science") return "science";
+  return s || "general";
+}
+
 export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
   // Precedence 1: Teacher explicitly locked sections in UI / API
   if (input.explicitSections && input.explicitSections.length > 0) {
@@ -172,7 +179,7 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
     }
   }
 
-  const subject = norm(input.subjectId) === "zj_social" ? "social" : norm(input.subjectId);
+  const subject = normalizeAuthoringSubject(input.subjectId);
   const region = (input.region || "").trim();
   const zhongkaoRequested = wantsZhongkaoStructure(input);
   const fullExamRequested = wantsFullExamStructure(input);
@@ -207,7 +214,11 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
         bp.sourceStatus === "verified" &&
         norm(bp.subjectId) === subject &&
         regionMatches(region, bp.region) &&
-        (zhongkaoRequested || !bp.examType || !input.examType || norm(bp.examType) === norm(input.examType)),
+        (zhongkaoRequested ||
+          !bp.examType ||
+          !input.examType ||
+          norm(input.examType) === "综合试卷" ||
+          norm(bp.examType) === norm(input.examType)),
     );
     if (verifiedMatch) {
       const adjusted = applyHighConfidenceAdjustments(

@@ -73,7 +73,7 @@ export function Start(p:Props){
   const [gradeStage,setGradeStage]=useState<"primary"|"junior"|"senior">("junior")
   const [choices,setChoices]=useState(["","",""])
   const [subject,setSubject]=useState(p.initial==="home"?"":p.subject)
-  const {model,panel}=useConnection(p.offline)
+  const {model,panel,openSettings}=useConnection(p.offline)
   const [busy,setBusy]=useState("")
   const [error,setError]=useState("")
   const draftKey="prompt."+(p.variant?"variant.":"")+(p.current?p.paper?.meta.id||"extra":"home")
@@ -296,14 +296,14 @@ export function Start(p:Props){
   const review=!pages.ready||!!question
   const selectedChipSummary=choices.filter(Boolean).join(" · ")
   const conflict=Boolean((typed.grade&&choices[0]&&typed.grade!==choices[0])||(typed.duration&&choices[2]&&typed.duration!==choices[2]))
-  function showPrompt(full=prompt,id=kind,summary=[getSubjectLabel(id),selectedGrade,choices[1],duration,unit,scene,text.match(/\d+\s*[道题]/)?.[0]].filter(Boolean).join(" · ")){
+  function showPrompt(full=prompt,id=kind,summary=[getSubjectLabel(id),selectedGrade,choices[1],duration,unit,scene,text.match(/\d+\s*[道题]/)?.[0]].filter(Boolean).join(" · "),taskTier=bundle.taskTier){
     const saved=drafts[0]
     if(saved && saved.original===full && saved.subject===id){openDraft(0);return}
     if(saved && saved.full!==saved.original && !confirm("将保留手改稿，可从首页恢复。现在生成新稿？")){
       openDraft(0);return
     }
     setError("")
-    storeDrafts([{full,original:full,subject:id,summary,grade:selectedGrade,duration},...drafts.filter(d=>d.full!==d.original).slice(0,4)])
+    storeDrafts([{full,original:full,subject:id,summary,grade:selectedGrade,duration,...(taskTier?{taskTier}:{})},...drafts.filter(d=>d.full!==d.original).slice(0,4)])
     setReviewing(true)
   }
   function start(direct:boolean){
@@ -567,6 +567,8 @@ export function Start(p:Props){
       <RegionSpecDialog open={specDialogOpen} offline={p.offline} defaultRegion={region} defaultSubjectId={kind} defaultGrade={selectedGrade}
         onClose={()=>setSpecDialogOpen(false)} onChanged={()=>setSpecTick(t=>t+1)}/></>:assistant&&!paste?<div className="guide">
         <PromptReview draft={assistant} change={d=>storeDrafts([d,...drafts.slice(1)])}
+          taskTier={assistant.taskTier??bundle.taskTier}
+          onOpenSettings={p.offline?undefined:openSettings}
           paste={()=>{setSubject(assistant.subject);setPaste(true)}} back={()=>{setReviewing(false);setError("")}}/>
         {model&&<><button disabled={review||!assistant.full.trim()} onClick={()=>generate(assistant.full===assistant.original?apiPrompt:assistant.full)}>AI 直接出题</button>
           <p className="fine">{disclosure}</p></>}
@@ -603,6 +605,12 @@ export function Start(p:Props){
               </button>}
               <button type="button" className="reconcileSecondaryBtn" onClick={focusReviewSource}>查看或修改原文</button>
             </div>
+            {reconcileResult.attributionHint&&<p className="reconcileAttribution" role="note">{reconcileResult.attributionHint}</p>}
+            {reconcileResult.advisories&&reconcileResult.advisories.length>0&&<ul className="reconcileAdvisories" aria-label="质量提示">
+              {reconcileResult.advisories.map(adv=><li key={adv.id} className={`reconcileAdvisory is-${adv.level}`}>
+                <span>{adv.message}</span>
+              </li>)}
+            </ul>}
             {copyFeedback&&<p className="reconcileFeedback" role="status">{copyFeedback}</p>}
             {visibleReconcileIssues.length>0&&<div className="reconcileIssues">
               {visibleReconcileIssues.map(issue=>{

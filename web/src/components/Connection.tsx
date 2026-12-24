@@ -244,6 +244,12 @@ export function useConnection(offline: boolean) {
     }
   }
 
+  const openSettings = useCallback(() => {
+    setError("")
+    setNotice("")
+    setOpen(true)
+  }, [])
+
   const panel = (
     <div className="connection">
       {message}{" "}
@@ -343,5 +349,5 @@ export function useConnection(offline: boolean) {
       </dialog>
     </div>
   )
-  return { model, source, panel }
+  return { model, source, panel, openSettings }
 }

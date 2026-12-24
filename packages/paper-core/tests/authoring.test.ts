@@ -372,26 +372,39 @@ test("M3: parser recovers external AI omitted 材料结束, collapsed answers, �
   assert.ok(parsed.warnings.some((w) => w.code === "passage_auto_closed"));
 });
 
-test("M3: Zhejiang blueprints, method cards, and taskTier work across math, science, chinese, and social", () => {
+test("M3: Zhejiang blueprints, method cards, and taskTier work across all 5 subjects including aliases", () => {
   const cases = [
+    { subjectId: "english", expectedPts: 100, expectedQ: 61, expectedRule: "阅读理解" },
     { subjectId: "math", expectedPts: 120, expectedQ: 24, expectedRule: "LaTeX" },
+    { subjectId: "zj_science", expectedPts: 160, expectedQ: 32, expectedRule: "控制变量法" },
     { subjectId: "science", expectedPts: 160, expectedQ: 32, expectedRule: "控制变量法" },
     { subjectId: "chinese", expectedPts: 120, expectedQ: 20, expectedRule: "多音字" },
     { subjectId: "zj_social", expectedPts: 100, expectedQ: 30, expectedRule: "正确政治方向" },
+    { subjectId: "social", expectedPts: 100, expectedQ: 30, expectedRule: "正确政治方向" },
   ];
   for (const c of cases) {
+    // Mirror Start.tsx authoringInput when teacher selects 综合试卷 + 浙江温州 with empty requirement
     const bundle = buildAuthoringBundle({
       subjectId: c.subjectId,
       grade: "八年级上",
       region: "浙江温州",
       mode: "综合试卷",
-      requirement: "出一份期末综合模拟卷",
+      examType: "综合试卷",
+      requirement: "",
     });
     assert.equal(bundle.summary.totalPoints, c.expectedPts, `${c.subjectId} totalPoints`);
     assert.equal(bundle.summary.totalQuestions, c.expectedQ, `${c.subjectId} totalQuestions`);
-    assert.equal(bundle.taskTier.tier, "strong_reasoning");
+    assert.equal(bundle.taskTier.tier, "strong_reasoning", `${c.subjectId} taskTier`);
     assert.ok(bundle.externalPrompt.includes(c.expectedRule), `${c.subjectId} method rule`);
   }
+
+  const hardScienceQuiz = buildAuthoringBundle({
+    subjectId: "zj_science",
+    grade: "八年级上",
+    mode: "专项训练",
+    requirement: "出3道实验探究题",
+  });
+  assert.equal(hardScienceQuiz.taskTier.tier, "strong_reasoning");
 
   const lightBundle = buildAuthoringBundle({
     subjectId: "math",
