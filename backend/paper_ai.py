@@ -5,7 +5,7 @@ from threading import Lock
 
 from fastapi import HTTPException
 from backend.local_ai import LLMError
-from backend.structured import SYSTEM, detect_requested_count, extract_teacher_requirement, unpack
+from backend.structured import SYSTEM, SYSTEM_BASE_V2, detect_requested_count, extract_teacher_requirement, unpack
 
 _busy = Lock()
 _render_lock = Lock()
@@ -82,9 +82,9 @@ def status():
     return current_config_info()
 
 
-def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw_requirement=None, save_asset=None):
+def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw_requirement=None, save_asset=None, authoring_v2=False):
     from backend.design import design_system, instructions, parse_reply
-    system = SYSTEM
+    system = SYSTEM_BASE_V2 if (task == "generate" and authoring_v2) else SYSTEM
     if task == "plan":
         system = design_system(mode)
     elif task == "author":

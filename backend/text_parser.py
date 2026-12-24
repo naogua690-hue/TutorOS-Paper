@@ -76,6 +76,7 @@ _PASSAGE_START_RE = re.compile(r"^材料\s*[:：]\s*(.*)$")
 _PASSAGE_END_RE = re.compile(r"^材料结束\s*$")
 _PASSAGE_INLINE_END_RE = re.compile(r"^(.*?)(?<!“)\s*材料结束\s*$")
 _GROUP_END_RE = re.compile(r"^组结束\s*$")
+_PAPER_END_RE = re.compile(r"^试卷结束\s*$")
 _QUESTION_RE = re.compile(r"^(\d+)\s*[.．、]\s*(.*)$")
 _OPTION_RE = re.compile(r"^([A-H])\s*[.．、]\s*(.*)$")
 _POINTS_RE = re.compile(r"^分值\s*[:：]\s*(.*)$")
@@ -360,6 +361,11 @@ def parse_paste_text(
             active_target = None
             i += 1
             continue
+
+        if _PAPER_END_RE.match(stripped):
+            finalize_question()
+            current_shared_group = None
+            break
 
         # 1. Title
         m = _TITLE_RE.match(stripped)

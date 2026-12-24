@@ -242,18 +242,29 @@ class RegionSpecStore:
         subject_id = str(payload.get("subject_id") or "").strip()
         grade = str(payload.get("grade") or "").strip()
         spec_text = _clean_text(payload.get("spec_text"))
+        blueprint = payload.get("blueprint") if isinstance(payload.get("blueprint"), dict) else None
         if not region:
             raise ValueError("请填写地区名称。")
         if not subject_id:
             raise ValueError("请选择学科。")
-        if not spec_text:
-            raise ValueError("请填写 5～8 行规格说明。")
+        if not spec_text and not blueprint:
+            raise ValueError("请填写 5～8 行规格说明或结构化蓝图。")
+        if not spec_text and blueprint:
+            sec_list = blueprint.get("sections") if isinstance(blueprint.get("sections"), list) else []
+            spec_text = "\n".join(
+                f"{idx}. {s.get('title') or s.get('type') or '大题'}"
+                for idx, s in enumerate(sec_list[:8], 1)
+                if isinstance(s, dict)
+            ) or f"{region} {subject_id} 结构化蓝图"
         name = str(payload.get("name") or "").strip() or (
             f"{region} {grade}{subject_id}" if grade else f"{region} {subject_id}"
         )
         target_id = str(spec_id or payload.get("id") or "").strip() or f"spec_{uuid.uuid4().hex[:10]}"
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", target_id):
             raise ValueError("非法的规格卡 ID。")
+        source_status = str(payload.get("source_status") or "custom").strip().lower()
+        if source_status not in ("verified", "custom", "general"):
+            source_status = "custom"
         record: dict[str, Any] = {
             "id": target_id,
             "name": name[:80],
@@ -261,8 +272,17 @@ class RegionSpecStore:
             "subject_id": subject_id[:40],
             "grade": grade[:30],
             "spec_text": spec_text,
+            "source_status": source_status,
             "updated_at": _now_iso(),
         }
+        if payload.get("exam_type"):
+            record["exam_type"] = str(payload.get("exam_type")).strip()[:40]
+        if payload.get("applicable_year"):
+            record["applicable_year"] = str(payload.get("applicable_year")).strip()[:20]
+        if payload.get("edition"):
+            record["edition"] = str(payload.get("edition")).strip()[:60]
+        if blueprint is not None:
+            record["blueprint"] = blueprint
         with _lock:
             items = self._read_all_unlocked()
             replaced = False

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "stop_at_paper_end_anchor",
+    "description": "Standalone 试卷结束 stops parsing so trailing return-hint prose does not pollute the last question or unparsed blocks.",
+    "raw": "```text\n标题：八年级英语测试\n大题：语法填空 | 语法填空 | 1\n说明：阅读短文填空。\n材料：\nTom (1)____ (go) to school by bike every day.\n材料结束\n1. (1)\n答案：goes\n解析：一般现在时第三人称单数。\n组结束\n试卷结束\n提示：请复制「标题：」到「试卷结束」之间的全部纯文本，粘贴回 TutorOS Paper。\n```",
+    "expected_title": "八年级英语测试",
+    "expected_question_count": 1,
+    "expected_unparsed_count": 0
+  },
+  {
+    "id": "paper_end_inside_passage_preserved",
+    "description": "试卷结束 appearing inside a 材料 block is treated as passage text and does not truncate subsequent questions.",
+    "raw": "标题：规则说明阅读\n大题：阅读理解 | 阅读理解 | 2\n说明：阅读短文回答问题。\n材料：\nThe notice says:\n试卷结束\nStudents must put down their pens.\n材料结束\n1. What must students do?\nA. Keep writing.\nB. Put down their pens.\n答案：B\n解析：原文明确提到放下笔。\n组结束\n试卷结束\n提示：复制回软件即可排版。",
+    "expected_title": "规则说明阅读",
+    "expected_question_count": 1,
+    "expected_unparsed_count": 0
+  }
+]

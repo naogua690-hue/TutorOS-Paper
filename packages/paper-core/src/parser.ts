@@ -110,6 +110,7 @@ const DIRECTION_RE = /^说明\s*[:：]\s*(.*)$/;
 const PASSAGE_START_RE = /^材料\s*[:：]\s*(.*)$/;
 const PASSAGE_END_RE = /^材料结束\s*$/;
 const GROUP_END_RE = /^组结束\s*$/;
+const PAPER_END_RE = /^试卷结束\s*$/;
 const QUESTION_RE = /^(\d+)\s*[.．、]\s*(.*)$/;
 const OPTION_RE = /^([A-H])\s*[.．、]\s*(.*)$/;
 const POINTS_RE = /^分值\s*[:：]\s*(.*)$/;
@@ -341,6 +342,12 @@ export function parsePasteTextOffline(
       activeTarget = null;
       i += 1;
       continue;
+    }
+
+    if (PAPER_END_RE.test(stripped)) {
+      finalizeQuestion();
+      currentSharedGroup = null;
+      break;
     }
 
     let m = TITLE_RE.exec(stripped);

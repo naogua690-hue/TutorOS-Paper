@@ -11,3 +11,4 @@ export * from "./bundle.ts";
 export * from "./parser.ts";
 export * from "./typst.ts";
 export * from "./sync.ts";
+export * from "./authoring/index.ts";

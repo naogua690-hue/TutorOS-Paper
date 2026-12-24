@@ -1,0 +1,267 @@
+/**
+ * Platform-agnostic Authoring Engine v1.1 types.
+ * Strictly zero DOM, zero Node, zero Capacitor imports.
+ *
+ * Four-object separation:
+ * - RegionSpecV2:      long-term reusable regional/custom exam template
+ * - PaperSpec:         immutable per-run authoring snapshot (no prompts, no runtime state)
+ * - GenerationSession: per-task batch progress & repair history
+ * - RepairRequest:     per-repair target binding & concurrency guard
+ * - PaperDocument:     actual questions, answers, media & layout (untouched v1.0 contract)
+ */
+
+export type BlueprintSourceStatus =
+  | "verified"
+  | "custom"
+  | "general"
+  | "teacher_explicit";
+
+export type AuthoringDifficulty = "基础" | "中等" | "提高";
+
+export type TeachingGoal =
+  | "comprehensive_exam"
+  | "context_comprehension"
+  | "knowledge_discrimination"
+  | "error_adaptation"
+  | "foundation_remediation"
+  | "pre_exam_review"
+  | "quick_quiz";
+
+export type ReconcileStatus =
+  | "complete"
+  | "incomplete_draft"
+  | "needs_review"
+  | "free_edit";
+
+export type RepairScope = "question" | "group" | "section";
+
+export interface PaperSpecScope {
+  edition?: string;
+  units?: string[];
+  forbiddenTopics?: string[];
+  notes?: string[];
+}
+
+export interface PaperSpecGroup {
+  id: string;
+  label?: string;
+  /** Locked question count for this group; omitted when teacher did not lock count. */
+  count?: number;
+  /** Equal points per item (mutually exclusive with itemPoints). */
+  points?: number;
+  /** Unequal points per item, length should match count (mutually exclusive with points). */
+  itemPoints?: number[];
+  hasPassage?: boolean;
+  wordBankSize?: number;
+  requirements?: string[];
+}
+
+export interface PaperSpecSection {
+  id: string;
+  type: string;
+  title?: string;
+  requirements?: string[];
+  groups: PaperSpecGroup[];
+}
+
+export interface PaperSpecBlueprintRef {
+  id: string;
+  name: string;
+  status: BlueprintSourceStatus;
+  applicableYear?: string;
+}
+
+export interface PaperSpec {
+  version: 1;
+  id: string;
+  revision: number;
+  subject: string;
+  grade?: string;
+  mode?: string;
+  examType?: string;
+  region?: string;
+  requirement: string;
+  referenceMaterial?: string;
+  scope?: PaperSpecScope;
+  difficulty?: AuthoringDifficulty;
+  targetTotal?: number;
+  blueprintSource?: PaperSpecBlueprintRef;
+  unresolvedNotes?: string[];
+  sections: PaperSpecSection[];
+}
+
+export interface RegionSpecBlueprintGroup {
+  id: string;
+  label?: string;
+  count: number;
+  points?: number;
+  itemPoints?: number[];
+  hasPassage?: boolean;
+  wordBankSize?: number;
+  requirements?: string[];
+}
+
+export interface RegionSpecBlueprintSection {
+  id: string;
+  type: string;
+  title: string;
+  requirements?: string[];
+  groups: RegionSpecBlueprintGroup[];
+}
+
+export interface RegionSpecV2 {
+  id: string;
+  name: string;
+  region: string;
+  stage?: string;
+  subjectId: string;
+  grade?: string;
+  examType?: string;
+  applicableYear?: string;
+  source?: string;
+  verifiedAt?: string;
+  sourceStatus: "verified" | "custom" | "general";
+  edition?: string;
+  specText?: string;
+  sections: RegionSpecBlueprintSection[];
+}
+
+export interface MethodCard {
+  id: string;
+  version: 1;
+  subject: string;
+  sectionType: string;
+  goals: TeachingGoal[];
+  priority: number;
+  /** Conditionally skip card when teacher's explicit requirement overrides this method. */
+  skipWhenRequirementMatches?: RegExp;
+  hardRules?: string[];
+  instructions: string[];
+  stylePreferences?: string[];
+}
+
+export interface ComputedGroupRange {
+  groupId: string;
+  label?: string;
+  count: number | null;
+  points: number | null;
+  startNo: number | null;
+  endNo: number | null;
+}
+
+export interface ComputedSectionSummary {
+  sectionId: string;
+  type: string;
+  title: string;
+  count: number | null;
+  points: number | null;
+  startNo: number | null;
+  endNo: number | null;
+  groups: ComputedGroupRange[];
+}
+
+export interface PaperSpecSummary {
+  isCompleteSpec: boolean;
+  totalQuestions: number | null;
+  totalPoints: number | null;
+  targetTotalConflict: string | null;
+  sections: ComputedSectionSummary[];
+}
+
+export interface AuthoringInput {
+  specId?: string;
+  revision?: number;
+  subjectId: string;
+  grade?: string;
+  region?: string;
+  edition?: string;
+  mode?: string;
+  examType?: string;
+  difficulty?: AuthoringDifficulty;
+  requirement: string;
+  referenceMaterial?: string;
+  units?: string[];
+  targetTotal?: number;
+  /** Teacher-confirmed explicit sections (highest precedence). */
+  explicitSections?: PaperSpecSection[];
+  /** Custom or user-saved RegionSpecV2 cards (second precedence). */
+  customBlueprints?: RegionSpecV2[];
+  /** Optional explicit blueprint ID selected by the teacher. */
+  selectedBlueprintId?: string;
+}
+
+export interface AuthoringPromptBundle {
+  spec: PaperSpec;
+  summary: PaperSpecSummary;
+  methods: MethodCard[];
+  externalPrompt: string;
+  apiPrompt: string;
+}
+
+export type ReconcileIssueKind =
+  | "format_fixable"
+  | "structural_shortage"
+  | "structural_overflow"
+  | "score_mismatch"
+  | "passage_blank_mismatch"
+  | "needs_teacher_check";
+
+export interface ReconcileIssue {
+  id: string;
+  kind: ReconcileIssueKind;
+  sectionId?: string;
+  groupId?: string;
+  sectionTitle?: string;
+  expectedCount?: number;
+  actualCount?: number;
+  expectedPoints?: number;
+  actualPoints?: number;
+  recommendedScope?: RepairScope;
+  canLocalFix?: boolean;
+  message: string;
+}
+
+export interface ReconcileResult {
+  status: ReconcileStatus;
+  specId?: string;
+  specRevision?: number;
+  expectedQuestions: number | null;
+  actualQuestions: number;
+  expectedPoints: number | null;
+  actualPoints: number;
+  issues: ReconcileIssue[];
+}
+
+export interface RepairRequest {
+  id: string;
+  specId: string;
+  specRevision: number;
+  documentUpdatedAt?: string;
+  scope: RepairScope;
+  targetSectionId: string;
+  targetGroupId?: string;
+  targetQuestionId?: string;
+  reason: string;
+  teacherNote?: string;
+  createdAt: string;
+}
+
+export interface BatchChunkPlan {
+  batchIndex: number;
+  totalBatches: number;
+  label: string;
+  sectionIds: string[];
+  startNo: number;
+  endNo: number;
+  expectedQuestions: number;
+  expectedPoints: number;
+}
+
+export interface GenerationSession {
+  id: string;
+  specId: string;
+  specRevision: number;
+  batches: BatchChunkPlan[];
+  completedBatchIndices: number[];
+  repairs: RepairRequest[];
+}
