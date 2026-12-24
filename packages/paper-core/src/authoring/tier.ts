@@ -1,0 +1,155 @@
+import type { PaperDocument } from "../types.ts";
+import type { PaperSpec, PaperSpecSummary, QualityAdvisory, TaskTierInfo } from "./types.ts";
+
+/**
+ * Compute lightweight vs. strong-reasoning task tier purely from PaperSpec constraint density.
+ * Never hardcodes model brand rankings — decouples task complexity from volatile model names.
+ */
+export function computeTaskTier(spec: PaperSpec, summary: PaperSpecSummary): TaskTierInfo {
+  const totalQ = summary.totalQuestions ?? 0;
+  const secCount = spec.sections.length;
+  const hasPassage = spec.sections.some((s) => s.groups.some((g) => g.hasPassage));
+  const hasForbidden = Boolean(spec.scope?.forbiddenTopics?.length);
+  const isStemHard =
+    (spec.subject === "math" || spec.subject === "science") &&
+    (/压轴|综合|模拟|期末|中考|实验探究/.test(`${spec.mode || ""} ${spec.requirement || ""}`) || totalQ >= 16);
+
+  const isStrong =
+    totalQ >= 20 ||
+    secCount >= 3 ||
+    (hasPassage && hasForbidden) ||
+    isStemHard ||
+    /综合试卷|模拟卷|中考|期末|全卷/.test(`${spec.mode || ""} ${spec.requirement || ""}`);
+
+  if (isStrong) {
+    return {
+      tier: "strong_reasoning",
+      label: "强推理档",
+      shortReason:
+        totalQ > 0
+          ? `本卷含 ${totalQ} 题多约束蓝图${hasForbidden ? "与考纲禁区" : ""}，对模型纪律性要求高`
+          : "本卷含多题型/长语篇强约束，对模型推理一致性要求高",
+      externalHint:
+        "建议切到外部 AI 的「深度思考 / 强推理模式」再粘贴；普通快答模式较易出现漏空、缩水或超纲。",
+      apiHint: "不想来回复制或担心免费快答模型翻车？可在右上角设置中配置 API，按强推理档一步直出并自动排版。",
+      disclaimer:
+        "TutorOS Paper 提供地区蓝图规范与排版引擎，试题最终质量取决于所选 AI 模型的推理能力；印发给学生前请老师复核。",
+    };
+  }
+
+  return {
+    tier: "light",
+    label: "轻量档",
+    shortReason: "题量与约束适中，常规对话模型即可快速生成",
+    externalHint: "常规免费 AI 对话模式即可胜任；若发现个别题不够贴合考纲，可在对账页单题微调。",
+    apiHint: "也可在设置中接入 API 一键直出。",
+    disclaimer:
+      "TutorOS Paper 提供命题规范与排版引擎，试题内容由所选 AI 生成，印发前请老师快速过目。",
+  };
+}
+
+export function externalAiAttributionHint(issueCount: number): string {
+  if (issueCount <= 0) return "";
+  return "检测到外部 AI 本次输出存在漏空、缺题或格式偏差（常见于普通快答模式）。可直接点上方「一键复制补全指令」让 AI 局部补齐，或切换「深度思考模式」重生成；也可随时忽略缺项直接编辑导出。";
+}
+
+function countEnglishWords(text: string): number {
+  const matches = String(text || "").match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g);
+  return matches ? matches.length : 0;
+}
+
+/**
+ * Zero-token deterministic quality advisories (non-blocking).
+ * Surfaces practical teacher warnings without ever locking out edit/export.
+ */
+export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | null): QualityAdvisory[] {
+  const advisories: QualityAdvisory[] = [];
+  const forbiddenText = (spec?.scope?.forbiddenTopics ?? []).join(" ");
+  const forbidPassive = /被动语态/.test(forbiddenText);
+  const forbidPresentPerfect = /现在完成时/.test(forbiddenText);
+
+  let qIndex = 0;
+  for (const sec of doc.sections) {
+    // 1. Choice answer 3-in-a-row streak check within each section
+    let streakLetter = "";
+    let streakCount = 0;
+    let streakStartNo = 0;
+
+    for (const grp of sec.groups) {
+      // 2. Passage-level out-of-scope grammar heuristic (English Grade 8 上)
+      if (spec?.subject === "english" && grp.passage_body) {
+        if (forbidPresentPerfect && /\b(?:have|has)\s+(?:been|done|seen|gone|made|taken|written|read|lived|worked|visited|learned|learnt)\b/i.test(grp.passage_body)) {
+          advisories.push({
+            id: `adv_pp_${grp.id}`,
+            code: "suspected_out_of_scope",
+            level: "warning",
+            sectionId: sec.id,
+            message: `「${sec.title}」材料中疑似出现现在完成时，与当前禁考范围冲突，建议人工复核。`,
+          });
+        }
+        if (forbidPassive && /\b(?:is|are|was|were|be)\s+(?:widely\s+|often\s+|usually\s+)?(?:used|made|built|called|found|given|taken|grown|sold|known|written)\b/i.test(grp.passage_body)) {
+          advisories.push({
+            id: `adv_passive_${grp.id}`,
+            code: "suspected_out_of_scope",
+            level: "warning",
+            sectionId: sec.id,
+            message: `「${sec.title}」材料中疑似出现被动语态，与当前禁考范围冲突，建议人工复核。`,
+          });
+        }
+      }
+
+      for (const q of grp.questions) {
+        qIndex += 1;
+        if (q.options.length >= 3 && q.answers.length === 1) {
+          const ans = q.answers[0].trim().toUpperCase();
+          if (/^[A-D]$/.test(ans)) {
+            if (ans === streakLetter) {
+              streakCount += 1;
+              if (streakCount === 4) {
+                advisories.push({
+                  id: `adv_streak_${sec.id}_${qIndex}`,
+                  code: "choice_streak",
+                  level: "info",
+                  sectionId: sec.id,
+                  message: `「${sec.title}」第 ${streakStartNo}–${qIndex} 题连续 4 题答案为 ${ans}，建议微调选项分布。`,
+                });
+              }
+            } else {
+              streakLetter = ans;
+              streakCount = 1;
+              streakStartNo = qIndex;
+            }
+          }
+        }
+
+        if (spec?.subject === "english" && forbidPassive) {
+          const combined = `${q.stem} ${q.options.map((o) => o.text).join(" ")}`;
+          if (/\b(?:may|can|will|should|is|are|was|were)\s+be\s+(?:widely\s+|often\s+)?(?:used|made|built|found|given|taken|grown|sold|known|written)\b/i.test(combined)) {
+            advisories.push({
+              id: `adv_passive_q_${q.id}`,
+              code: "suspected_out_of_scope",
+              level: "warning",
+              sectionId: sec.id,
+              message: `第 ${qIndex} 题题干/选项疑似含被动语态，与当前禁考范围冲突，建议改写为主动语态。`,
+            });
+          }
+        }
+
+        if (sec.section_type === "writing" && spec?.subject === "english" && q.answers.length > 0) {
+          const wc = countEnglishWords(q.answers.join(" "));
+          if (wc > 0 && wc < 55) {
+            advisories.push({
+              id: `adv_wc_${q.id}`,
+              code: "essay_word_count",
+              level: "info",
+              sectionId: sec.id,
+              message: `书面表达参考范文实测约 ${wc} 词，偏短，建议核对是否符合题干词数要求。`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return advisories;
+}

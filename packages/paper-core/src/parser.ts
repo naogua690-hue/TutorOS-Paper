@@ -114,7 +114,10 @@ const PAPER_END_RE = /^试卷结束\s*$/;
 const QUESTION_RE = /^(\d+)\s*[.．、]\s*(.*)$/;
 const OPTION_RE = /^([A-H])\s*[.．、]\s*(.*)$/;
 const POINTS_RE = /^分值\s*[:：]\s*(.*)$/;
-const ANSWER_RE = /^答案\s*[:：]\s*(.*)$/;
+const ANSWER_RE = /^(?:参考答案|参考范文|范文|答案)\s*[:：]\s*(.*)$/;
+const WORD_BANK_LINE_RE = /^(?:备选词(?:库)?|方框选词|选词)\s*[:：]\s*(.+)$/;
+const SECTION_SCORE_RE = /^(?:每(?:小)?题\s*)?(\d+(?:\.\d+)?)\s*(?:分)?$/;
+const COLLAPSED_ANS_ITEM_RE = /^(\d+)\s*[.．、:：]\s*(.+)$/;
 const EXPLANATION_RE = /^解析\s*[:：]\s*(.*)$/;
 const RUBRIC_RE = /^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$/;
 const RUBRIC_LEADING_PREFIX_RE = /^(?:(?:评分(?:标准|要点|细则)?|采分点)\s*[:：]\s*)+/;
@@ -174,8 +177,25 @@ function lineSpans(rawSource: string): Array<[number, number, string]> {
 
 export function normalizeSectionType(rawType: string, title: string): [string, boolean] {
   const t = rawType.trim();
+  const titleNorm = title.trim();
+  // Specific title-based disambiguation when external AI writes generic type like "选择题" or "填空"
+  if (/选词填空|方框选词/.test(titleNorm) && (!t || t === "填空" || t === "填空题" || t === "fill")) {
+    return ["word_bank", true];
+  }
+  if (/语法填空|语填/.test(titleNorm) && (!t || t === "填空" || t === "填空题" || t === "fill")) {
+    return ["grammar", true];
+  }
+  if (/任务型阅读|五选四/.test(titleNorm)) {
+    return ["task_reading", true];
+  }
+  if (/完形/.test(titleNorm) && (!t || t === "选择" || t === "选择题" || t === "choice")) {
+    return ["cloze", true];
+  }
+  if (/阅读理解/.test(titleNorm) && (!t || t === "选择" || t === "选择题" || t === "choice")) {
+    return ["reading", true];
+  }
   if (!t) {
-    const mapped = SECTION_TYPE_ALIASES[title.trim()];
+    const mapped = SECTION_TYPE_ALIASES[titleNorm];
     if (mapped) return [mapped, true];
     return ["general", true];
   }
@@ -242,7 +262,39 @@ export function parsePasteTextOffline(
   let currentQFields = new Set<string>();
   let activeTarget: "stem" | "option" | "answer" | "explanation" | "direction" | null = null;
   let lastEntityId: string | null = null;
+  let pendingWordBankLine: string | null = null;
   const seenQNumbers: number[] = [];
+
+  function parseCollapsedAnswers(rawVal: string): Array<{ num: number; ans: string }> {
+    const parts = rawVal.split(/[|｜;；]/).map((s) => s.trim()).filter(Boolean);
+    if (parts.length < 2) return [];
+    const out: Array<{ num: number; ans: string }> = [];
+    let lastNum = 0;
+    for (const part of parts) {
+      const mm = COLLAPSED_ANS_ITEM_RE.exec(part);
+      if (mm) {
+        const num = Number.parseInt(mm[1], 10);
+        lastNum = num;
+        out.push({ num, ans: mm[2].trim() });
+      } else if (lastNum > 0) {
+        lastNum += 1;
+        out.push({ num: lastNum, ans: part });
+      }
+    }
+    return out.length >= 2 ? out : [];
+  }
+
+  function hasUpcomingAnswerLine(fromIdx: number): boolean {
+    let checked = 0;
+    for (let k = fromIdx + 1; k < totalLines && checked < 6; k += 1) {
+      const s = lines[k][2].trim();
+      if (!s) continue;
+      checked += 1;
+      if (ANSWER_RE.test(s)) return true;
+      if (SECTION_RE.test(s) || GROUP_END_RE.test(s) || PAPER_END_RE.test(s)) return false;
+    }
+    return false;
+  }
 
   function addUnparsed(start: number, end: number, reason: string): void {
     if (end <= start) return;
@@ -381,7 +433,8 @@ export function parsePasteTextOffline(
         groups: [],
       };
       if (rawParts.length >= 3 && rawParts[2]) {
-        const scoreVal = Number(rawParts[2]);
+        const sm = SECTION_SCORE_RE.exec(rawParts[2].trim());
+        const scoreVal = sm ? Number(sm[1]) : Number(rawParts[2]);
         if (!Number.isFinite(scoreVal) || scoreVal < 0) {
           addUnparsed(start, end, `大题每题分值无法解析：${rawParts[2]}`);
         } else {
@@ -430,24 +483,66 @@ export function parsePasteTextOffline(
       continue;
     }
 
+    m = WORD_BANK_LINE_RE.exec(stripped);
+    if (m && currentQuestion === null && currentSharedGroup === null) {
+      pendingWordBankLine = stripped;
+      activeTarget = null;
+      i += 1;
+      continue;
+    }
+
     m = PASSAGE_START_RE.exec(stripped);
     if (m) {
       finalizeQuestion();
       currentSharedGroup = null;
       const firstRest = m[1].trim();
-      const bodyLines: string[] = firstRest ? [firstRest] : [];
-      let closeIdx: number | null = null;
-      let j = i + 1;
-      while (j < totalLines) {
-        const nextLine = lines[j][2];
-        if (PASSAGE_END_RE.test(nextLine.trim())) {
-          closeIdx = j;
+      const bodyLines: string[] = [];
+      if (pendingWordBankLine) {
+        bodyLines.push(pendingWordBankLine);
+        pendingWordBankLine = null;
+      }
+      if (firstRest) bodyLines.push(firstRest);
+      let nextIdx: number | null = null;
+      let autoClosed = false;
+      // First pass: check if an explicit 材料结束 closes this passage before the next section/group boundary
+      let explicitEndIdx: number | null = null;
+      for (let k = i + 1; k < totalLines; k += 1) {
+        const ks = lines[k][2].trim();
+        if (PASSAGE_END_RE.test(ks)) {
+          explicitEndIdx = k;
           break;
         }
-        bodyLines.push(nextLine);
-        j += 1;
+        if (SECTION_RE.test(ks) || GROUP_END_RE.test(ks)) {
+          break;
+        }
       }
-      if (closeIdx === null) {
+      if (explicitEndIdx !== null) {
+        for (let k = i + 1; k < explicitEndIdx; k += 1) {
+          bodyLines.push(lines[k][2]);
+        }
+        nextIdx = explicitEndIdx + 1;
+      } else {
+        let j = i + 1;
+        while (j < totalLines) {
+          const nextLine = lines[j][2];
+          const nextStripped = nextLine.trim();
+          if (
+            SECTION_RE.test(nextStripped) ||
+            GROUP_END_RE.test(nextStripped) ||
+            PAPER_END_RE.test(nextStripped) ||
+            QUESTION_RE.test(nextStripped) ||
+            ANSWER_RE.test(nextStripped) ||
+            (/^A\s*[.．、]/.test(nextStripped) && hasUpcomingAnswerLine(j))
+          ) {
+            nextIdx = j;
+            autoClosed = true;
+            break;
+          }
+          bodyLines.push(nextLine);
+          j += 1;
+        }
+      }
+      if (nextIdx === null) {
         const eofEnd = lines[lines.length - 1][1];
         addUnparsed(start, eofEnd, "材料未闭合（缺少“材料结束”标记）");
         break;
@@ -460,10 +555,19 @@ export function parsePasteTextOffline(
         media: [],
         questions: [],
       };
+      if (autoClosed) {
+        parseWarnings.push({
+          level: "warning",
+          code: "passage_auto_closed",
+          entity_id: grpObj.id,
+          field: "passage_body",
+          message: "检测到材料缺少「材料结束」标记，已在后续题号/协议边界自动闭合。",
+        });
+      }
       sec.groups.push(grpObj);
       currentSharedGroup = grpObj;
       lastEntityId = grpObj.id;
-      i = closeIdx + 1;
+      i = nextIdx;
       continue;
     }
 
@@ -475,6 +579,19 @@ export function parsePasteTextOffline(
 
     m = QUESTION_RE.exec(stripped);
     if (m) {
+      const maybeOpt = currentQuestion !== null ? OPTION_RE.exec(m[2].trim()) : null;
+      if (maybeOpt && currentQuestion !== null) {
+        const optKey = maybeOpt[1] as OptionKey;
+        const optText = maybeOpt[2].trim();
+        const existingKeys = new Set(currentQuestion.options.map((o) => o.key));
+        if (!existingKeys.has(optKey)) {
+          currentQuestion.options.push({ key: optKey, text: optText });
+          if (currentQuestion.span) currentQuestion.span.end = end;
+          activeTarget = "option";
+          i += 1;
+          continue;
+        }
+      }
       finalizeQuestion();
       const sec = ensureSection();
       const origNo = Number.parseInt(m[1], 10);
@@ -517,6 +634,28 @@ export function parsePasteTextOffline(
 
     m = OPTION_RE.exec(stripped);
     if (m) {
+      if (currentQuestion === null && currentSharedGroup !== null && m[1] === "A" && hasUpcomingAnswerLine(i)) {
+        const sec = ensureSection();
+        qSeq += 1;
+        const inferredNo = seenQNumbers.length ? seenQNumbers[seenQNumbers.length - 1] + 1 : 1;
+        seenQNumbers.push(inferredNo);
+        const qObj: Question = {
+          id: `q_${qSeq}`,
+          qtype: defaultQtype(sec.section_type, true),
+          stem: `(${inferredNo})____`,
+          options: [],
+          answers: [],
+          explanation: "",
+          subparts: [],
+          rubric: [],
+          media: [],
+          span: { source_id: sourceId, start, end },
+        };
+        currentSharedGroup.questions.push(qObj);
+        currentQuestion = qObj;
+        currentQFields = new Set<string>();
+        lastEntityId = qObj.id;
+      }
       if (currentQuestion === null) {
         addUnparsed(start, end, "无归属的选项行");
         activeTarget = null;
@@ -561,6 +700,93 @@ export function parsePasteTextOffline(
 
     m = ANSWER_RE.exec(stripped);
     if (m) {
+      const collapsed = parseCollapsedAnswers(m[1]);
+      if (collapsed.length >= 2 && currentSharedGroup !== null) {
+        const existingQ = currentQuestion;
+        const sec = ensureSection();
+        if (existingQ !== null) {
+          // E.g. Task-based reading where Q20 was mistakenly numbered 16. and answers for 16-19 were collapsed below it
+          const existingIdx = currentSharedGroup.questions.indexOf(existingQ);
+          const synth: Question[] = [];
+          for (const item of collapsed) {
+            qSeq += 1;
+            seenQNumbers.push(item.num);
+            synth.push({
+              id: `q_${qSeq}`,
+              qtype: defaultQtype(sec.section_type, false),
+              stem: `(${item.num})____`,
+              options: [],
+              answers: [item.ans],
+              explanation: "",
+              subparts: [],
+              rubric: [],
+              media: [],
+              span: { source_id: sourceId, start, end },
+            });
+          }
+          if (existingIdx >= 0) {
+            currentSharedGroup.questions.splice(existingIdx, 0, ...synth);
+          } else {
+            currentSharedGroup.questions.push(...synth);
+          }
+          lastEntityId = existingQ.id;
+          activeTarget = null;
+        } else {
+          for (const item of collapsed) {
+            qSeq += 1;
+            seenQNumbers.push(item.num);
+            const qObj: Question = {
+              id: `q_${qSeq}`,
+              qtype: defaultQtype(sec.section_type, false),
+              stem: `(${item.num})____`,
+              options: [],
+              answers: [item.ans],
+              explanation: "",
+              subparts: [],
+              rubric: [],
+              media: [],
+              span: { source_id: sourceId, start, end },
+            };
+            currentSharedGroup.questions.push(qObj);
+            currentQuestion = qObj;
+            currentQFields = new Set<string>(["answer"]);
+            lastEntityId = qObj.id;
+          }
+          activeTarget = null;
+        }
+        i += 1;
+        continue;
+      }
+      if (
+        currentQuestion === null &&
+        currentSection !== null &&
+        currentSection.section_type === "writing" &&
+        currentSection.student_direction &&
+        (/^(?:参考范文|范文)\s*[:：]/.test(stripped) || QUESTION_RE.test(currentSection.student_direction.trim()))
+      ) {
+        grpSeq += 1;
+        qSeq += 1;
+        const qObj: Question = {
+          id: `q_${qSeq}`,
+          qtype: "writing",
+          stem: currentSection.student_direction,
+          options: [],
+          answers: m[1].trim() ? [m[1].trim()] : [],
+          explanation: "",
+          subparts: [],
+          rubric: [],
+          media: [],
+          span: { source_id: sourceId, start, end },
+        };
+        currentSection.student_direction = "";
+        currentSection.groups.push({ id: `grp_${grpSeq}`, passage_body: "", media: [], questions: [qObj] });
+        currentQuestion = qObj;
+        currentQFields = new Set<string>(["answer"]);
+        lastEntityId = qObj.id;
+        activeTarget = "answer";
+        i += 1;
+        continue;
+      }
       if (currentQuestion === null) {
         addUnparsed(start, end, "无归属的答案字段");
         activeTarget = null;

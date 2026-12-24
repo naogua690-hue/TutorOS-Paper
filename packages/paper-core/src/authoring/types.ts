@@ -190,10 +190,30 @@ export interface AuthoringInput {
   selectedBlueprintId?: string;
 }
 
+export type TaskTier = "light" | "strong_reasoning";
+
+export interface TaskTierInfo {
+  tier: TaskTier;
+  label: string;
+  shortReason: string;
+  externalHint: string;
+  apiHint: string;
+  disclaimer: string;
+}
+
+export interface QualityAdvisory {
+  id: string;
+  code: "choice_streak" | "suspected_out_of_scope" | "essay_word_count";
+  level: "info" | "warning";
+  sectionId?: string;
+  message: string;
+}
+
 export interface AuthoringPromptBundle {
   spec: PaperSpec;
   summary: PaperSpecSummary;
   methods: MethodCard[];
+  taskTier: TaskTierInfo;
   externalPrompt: string;
   apiPrompt: string;
 }
@@ -230,6 +250,8 @@ export interface ReconcileResult {
   expectedPoints: number | null;
   actualPoints: number;
   issues: ReconcileIssue[];
+  advisories?: QualityAdvisory[];
+  attributionHint?: string;
 }
 
 export interface RepairRequest {

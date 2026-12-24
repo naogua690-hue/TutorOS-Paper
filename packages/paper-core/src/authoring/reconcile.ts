@@ -1,4 +1,5 @@
 import { summarizePaperSpec } from "./compileSpec.ts";
+import { externalAiAttributionHint, runZeroTokenAdvisories } from "./tier.ts";
 import type { PaperDocument, PaperSection } from "../types.ts";
 import type {
   PaperSpec,
@@ -236,6 +237,7 @@ export function reconcileDocument(
       ? "needs_review"
       : "complete";
 
+  const advisories = runZeroTokenAdvisories(doc, spec);
   return {
     status,
     specId: spec.id,
@@ -245,5 +247,7 @@ export function reconcileDocument(
     expectedPoints: summary.totalPoints,
     actualPoints,
     issues,
+    advisories,
+    ...(hasHardFailure ? { attributionHint: externalAiAttributionHint(issues.length) } : {}),
   };
 }

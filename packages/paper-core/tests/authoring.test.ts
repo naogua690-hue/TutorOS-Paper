@@ -334,3 +334,70 @@ test("M2: fixUnnumberedWritingLocally turns unnumbered writing into formal quest
   const fixed2 = fixUnnumberedWritingLocally(fixed1.doc, writingDocSec.id, 20);
   assert.equal(fixed2.changed, false);
 });
+
+test("M3: parser recovers external AI omitted 材料结束, collapsed answers, 每题N分, and chat-list numbered options", () => {
+  const messyExternal = [
+    "标题：外部AI容错实测卷",
+    "大题：阅读理解 | 选择题 | 每题2分",
+    "材料：",
+    "Hello world! The library opens at 10:00 a.m.",
+    "1. When does it open?",
+    "2. A. 9:00",
+    "3. B. 10:00",
+    "答案：B",
+    "组结束",
+    "大题：词汇运用A 选词填空 | 填空 | 每题1分",
+    "备选词：help, friend, run",
+    "材料：",
+    "My (2)____ often (3)____ me.",
+    "答案：2.friend | 3.helps",
+    "组结束",
+    "大题：书面表达 | 写作 | 20分",
+    "说明：4. 请写一封英文邮件介绍你的周末。",
+    "参考范文：Dear Tony, I enjoy reading and playing basketball on weekends.",
+    "试卷结束",
+  ].join("\n");
+
+  const parsed = parsePasteTextOffline(messyExternal, { subject_id: "english" });
+  assert.equal(parsed.summary.question_count, 4);
+  assert.equal(parsed.draft.sections.length, 3);
+  assert.equal(parsed.draft.sections[0].section_type, "reading");
+  assert.equal(parsed.draft.sections[0].score_each, 2);
+  assert.equal(parsed.draft.sections[0].groups[0].questions[0].options.length, 2);
+  assert.equal(parsed.draft.sections[1].section_type, "word_bank");
+  assert.equal(parsed.draft.sections[1].groups[0].questions.length, 2);
+  assert.ok(parsed.draft.sections[1].groups[0].passage_body.includes("备选词："));
+  assert.equal(parsed.draft.sections[2].section_type, "writing");
+  assert.equal(parsed.draft.sections[2].score_each, 20);
+  assert.ok(parsed.warnings.some((w) => w.code === "passage_auto_closed"));
+});
+
+test("M3: Zhejiang blueprints, method cards, and taskTier work across math, science, chinese, and social", () => {
+  const cases = [
+    { subjectId: "math", expectedPts: 120, expectedQ: 24, expectedRule: "LaTeX" },
+    { subjectId: "science", expectedPts: 160, expectedQ: 32, expectedRule: "控制变量法" },
+    { subjectId: "chinese", expectedPts: 120, expectedQ: 20, expectedRule: "多音字" },
+    { subjectId: "zj_social", expectedPts: 100, expectedQ: 30, expectedRule: "正确政治方向" },
+  ];
+  for (const c of cases) {
+    const bundle = buildAuthoringBundle({
+      subjectId: c.subjectId,
+      grade: "八年级上",
+      region: "浙江温州",
+      mode: "综合试卷",
+      requirement: "出一份期末综合模拟卷",
+    });
+    assert.equal(bundle.summary.totalPoints, c.expectedPts, `${c.subjectId} totalPoints`);
+    assert.equal(bundle.summary.totalQuestions, c.expectedQ, `${c.subjectId} totalQuestions`);
+    assert.equal(bundle.taskTier.tier, "strong_reasoning");
+    assert.ok(bundle.externalPrompt.includes(c.expectedRule), `${c.subjectId} method rule`);
+  }
+
+  const lightBundle = buildAuthoringBundle({
+    subjectId: "math",
+    grade: "八年级上",
+    mode: "随堂小测",
+    requirement: "出5道勾股定理基础计算题",
+  });
+  assert.equal(lightBundle.taskTier.tier, "light");
+});

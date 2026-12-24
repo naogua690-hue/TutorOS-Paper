@@ -1,5 +1,9 @@
 import { GENERAL_BLUEPRINTS } from "./data/blueprints/general/index.ts";
+import { ZHEJIANG_CHINESE_BLUEPRINTS } from "./data/blueprints/zhejiang/chinese.ts";
 import { ZHEJIANG_ENGLISH_BLUEPRINTS } from "./data/blueprints/zhejiang/english.ts";
+import { ZHEJIANG_MATH_BLUEPRINTS } from "./data/blueprints/zhejiang/math.ts";
+import { ZHEJIANG_SCIENCE_BLUEPRINTS } from "./data/blueprints/zhejiang/science.ts";
+import { ZHEJIANG_SOCIAL_BLUEPRINTS } from "./data/blueprints/zhejiang/social.ts";
 import type {
   AuthoringInput,
   PaperSpecBlueprintRef,
@@ -9,6 +13,10 @@ import type {
 
 export const BUILTIN_BLUEPRINTS: RegionSpecV2[] = [
   ...ZHEJIANG_ENGLISH_BLUEPRINTS,
+  ...ZHEJIANG_MATH_BLUEPRINTS,
+  ...ZHEJIANG_SCIENCE_BLUEPRINTS,
+  ...ZHEJIANG_CHINESE_BLUEPRINTS,
+  ...ZHEJIANG_SOCIAL_BLUEPRINTS,
   ...GENERAL_BLUEPRINTS,
 ];
 
@@ -164,7 +172,7 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
     }
   }
 
-  const subject = norm(input.subjectId);
+  const subject = norm(input.subjectId) === "zj_social" ? "social" : norm(input.subjectId);
   const region = (input.region || "").trim();
   const zhongkaoRequested = wantsZhongkaoStructure(input);
   const fullExamRequested = wantsFullExamStructure(input);
@@ -199,7 +207,7 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
         bp.sourceStatus === "verified" &&
         norm(bp.subjectId) === subject &&
         regionMatches(region, bp.region) &&
-        (zhongkaoRequested || !bp.examType || norm(bp.examType) === norm(input.examType)),
+        (zhongkaoRequested || !bp.examType || !input.examType || norm(bp.examType) === norm(input.examType)),
     );
     if (verifiedMatch) {
       const adjusted = applyHighConfidenceAdjustments(

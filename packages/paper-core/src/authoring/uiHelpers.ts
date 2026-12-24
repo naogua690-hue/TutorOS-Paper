@@ -2,6 +2,7 @@ import { renderApiPrompt } from "./adapters/api.ts";
 import { renderExternalPrompt } from "./adapters/external.ts";
 import { summarizePaperSpec } from "./compileSpec.ts";
 import { resolveMethods } from "./resolveMethods.ts";
+import { computeTaskTier } from "./tier.ts";
 import type { PaperDocument, Question } from "../types.ts";
 import type {
   AuthoringPromptBundle,
@@ -76,6 +77,7 @@ export function applySectionExclusions(
     spec: nextSpec,
     summary: nextSummary,
     methods: nextMethods,
+    taskTier: computeTaskTier(nextSpec, nextSummary),
     externalPrompt: renderExternalPrompt(nextSpec, nextSummary, nextMethods),
     apiPrompt: renderApiPrompt(nextSpec, nextSummary, nextMethods),
   };

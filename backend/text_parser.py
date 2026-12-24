@@ -80,7 +80,10 @@ _PAPER_END_RE = re.compile(r"^试卷结束\s*$")
 _QUESTION_RE = re.compile(r"^(\d+)\s*[.．、]\s*(.*)$")
 _OPTION_RE = re.compile(r"^([A-H])\s*[.．、]\s*(.*)$")
 _POINTS_RE = re.compile(r"^分值\s*[:：]\s*(.*)$")
-_ANSWER_RE = re.compile(r"^答案\s*[:：]\s*(.*)$")
+_ANSWER_RE = re.compile(r"^(?:参考答案|参考范文|范文|答案)\s*[:：]\s*(.*)$")
+_WORD_BANK_LINE_RE = re.compile(r"^(?:备选词(?:库)?|方框选词|选词)\s*[:：]\s*(.+)$")
+_SECTION_SCORE_RE = re.compile(r"^(?:每(?:小)?题\s*)?(\d+(?:\.\d+)?)\s*(?:分)?$")
+_COLLAPSED_ANS_ITEM_RE = re.compile(r"^(\d+)\s*[.．、:：]\s*(.+)$")
 _EXPLANATION_RE = re.compile(r"^解析\s*[:：]\s*(.*)$")
 _RUBRIC_RE = re.compile(r"^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$")
 _RUBRIC_LEADING_PREFIX_RE = re.compile(r"^(?:(?:评分(?:标准|要点|细则)?|采分点)\s*[:：]\s*)+")
@@ -191,8 +194,19 @@ def _line_spans(raw_source: str) -> list[tuple[int, int, str]]:
 def _normalize_section_type(raw_type: str, title: str) -> tuple[str, bool]:
     """Return (section_type, is_known)."""
     t = raw_type.strip()
+    title_norm = title.strip()
+    if re.search(r"选词填空|方框选词", title_norm) and (not t or t in ("填空", "填空题", "fill")):
+        return "word_bank", True
+    if re.search(r"语法填空|语填", title_norm) and (not t or t in ("填空", "填空题", "fill")):
+        return "grammar", True
+    if re.search(r"任务型阅读|五选四", title_norm):
+        return "task_reading", True
+    if re.search(r"完形", title_norm) and (not t or t in ("选择", "选择题", "choice")):
+        return "cloze", True
+    if re.search(r"阅读理解", title_norm) and (not t or t in ("选择", "选择题", "choice")):
+        return "reading", True
     if not t:
-        mapped = _SECTION_TYPE_ALIASES.get(title.strip())
+        mapped = _SECTION_TYPE_ALIASES.get(title_norm)
         if mapped:
             return mapped, True
         return "general", True
@@ -260,7 +274,40 @@ def parse_paste_text(
     current_q_fields: set[str] = set()
     active_target: str | None = None  # "stem" | "option" | "answer" | "explanation" | "direction"
     last_entity_id: str | None = None
+    pending_word_bank_line: str | None = None
     seen_q_numbers: list[int] = []
+
+    def parse_collapsed_answers(raw_val: str) -> list[tuple[int, str]]:
+        parts = [s.strip() for s in re.split(r"[|｜;；]", raw_val) if s.strip()]
+        if len(parts) < 2:
+            return []
+        out: list[tuple[int, str]] = []
+        last_num = 0
+        for part in parts:
+            mm = _COLLAPSED_ANS_ITEM_RE.match(part)
+            if mm:
+                num = int(mm.group(1))
+                last_num = num
+                out.append((num, mm.group(2).strip()))
+            elif last_num > 0:
+                last_num += 1
+                out.append((last_num, part))
+        return out if len(out) >= 2 else []
+
+    def has_upcoming_answer_line(from_idx: int) -> bool:
+        checked = 0
+        k = from_idx + 1
+        while k < total_lines and checked < 6:
+            s = lines[k][2].strip()
+            k += 1
+            if not s:
+                continue
+            checked += 1
+            if _ANSWER_RE.match(s):
+                return True
+            if _SECTION_RE.match(s) or _GROUP_END_RE.match(s) or _PAPER_END_RE.match(s):
+                return False
+        return False
 
     def add_unparsed(start: int, end: int, reason: str) -> None:
         if end <= start:
@@ -399,7 +446,8 @@ def parse_paste_text(
             }
             if len(raw_parts) >= 3 and raw_parts[2]:
                 try:
-                    score_val = float(raw_parts[2])
+                    sm = _SECTION_SCORE_RE.match(raw_parts[2].strip())
+                    score_val = float(sm.group(1) if sm else raw_parts[2])
                     if score_val < 0:
                         raise ValueError("negative")
                     sec_obj["score_each"] = int(score_val) if score_val.is_integer() else score_val
@@ -445,41 +493,75 @@ def parse_paste_text(
             i += 1
             continue
 
-        # 5. Passage block: 材料： ... 材料结束
+        # 4b. Pre-passage word bank line: 备选词：...
+        m = _WORD_BANK_LINE_RE.match(stripped)
+        if m and current_question is None and current_shared_group is None:
+            pending_word_bank_line = stripped
+            active_target = None
+            i += 1
+            continue
+
+        # 5. Passage block: 材料： ... 材料结束 (auto-closes on structural boundary if omitted)
         m = _PASSAGE_START_RE.match(stripped)
         if m:
             finalize_question()
             current_shared_group = None
             first_rest = m.group(1).strip()
             body_lines: list[str] = []
-            close_idx: int | None = None
+            if pending_word_bank_line:
+                body_lines.append(pending_word_bank_line)
+                pending_word_bank_line = None
+            next_idx: int | None = None
+            auto_closed = False
             inline_first = _PASSAGE_INLINE_END_RE.match(first_rest) if first_rest else None
             if inline_first:
                 cleaned_first = re.sub(r"(?:\s*材料结束)+\s*$", "", first_rest).strip()
                 if cleaned_first:
                     body_lines.append(cleaned_first)
-                close_idx = i
+                next_idx = i + 1
             else:
                 if first_rest:
                     body_lines.append(first_rest)
-                j = i + 1
-                while j < total_lines:
-                    _, _, next_line = lines[j]
-                    next_stripped = next_line.strip()
-                    if _PASSAGE_END_RE.match(next_stripped):
-                        close_idx = j
+                explicit_end_idx: int | None = None
+                explicit_inline = False
+                for k in range(i + 1, total_lines):
+                    ks = lines[k][2].strip()
+                    if _PASSAGE_END_RE.match(ks):
+                        explicit_end_idx = k
                         break
-                    inline_end = _PASSAGE_INLINE_END_RE.match(next_stripped)
-                    if inline_end:
-                        cleaned_end = re.sub(r"(?:\s*材料结束)+\s*$", "", next_line.rstrip()).strip()
+                    if _PASSAGE_INLINE_END_RE.match(ks):
+                        explicit_end_idx = k
+                        explicit_inline = True
+                        break
+                    if _SECTION_RE.match(ks) or _GROUP_END_RE.match(ks):
+                        break
+                if explicit_end_idx is not None:
+                    for k in range(i + 1, explicit_end_idx):
+                        body_lines.append(lines[k][2])
+                    if explicit_inline:
+                        cleaned_end = re.sub(r"(?:\s*材料结束)+\s*$", "", lines[explicit_end_idx][2].rstrip()).strip()
                         if cleaned_end:
                             body_lines.append(cleaned_end)
-                        close_idx = j
-                        break
-                    body_lines.append(next_line)
-                    j += 1
-            if close_idx is None:
-                # Unclosed passage: keep prior questions, send entire block from 材料： to EOF to unparsed_blocks
+                    next_idx = explicit_end_idx + 1
+                else:
+                    j = i + 1
+                    while j < total_lines:
+                        _, _, next_line = lines[j]
+                        next_stripped = next_line.strip()
+                        if (
+                            _SECTION_RE.match(next_stripped)
+                            or _GROUP_END_RE.match(next_stripped)
+                            or _PAPER_END_RE.match(next_stripped)
+                            or _QUESTION_RE.match(next_stripped)
+                            or _ANSWER_RE.match(next_stripped)
+                            or (re.match(r"^A\s*[.．、]", next_stripped) and has_upcoming_answer_line(j))
+                        ):
+                            next_idx = j
+                            auto_closed = True
+                            break
+                        body_lines.append(next_line)
+                        j += 1
+            if next_idx is None:
                 eof_end = lines[-1][1]
                 add_unparsed(start, eof_end, "材料未闭合（缺少“材料结束”标记）")
                 break
@@ -491,11 +573,20 @@ def parse_paste_text(
                 "media": [],
                 "questions": [],
             }
+            if auto_closed:
+                parse_warnings.append(
+                    {
+                        "level": "warning",
+                        "code": "passage_auto_closed",
+                        "entity_id": grp_obj["id"],
+                        "field": "passage_body",
+                        "message": "检测到材料缺少「材料结束」标记，已在后续题号/协议边界自动闭合。",
+                    }
+                )
             sec["groups"].append(grp_obj)
             current_shared_group = grp_obj
             last_entity_id = grp_obj["id"]
-            i = close_idx + 1
-            # Consume an immediately following duplicate standalone 材料结束 line
+            i = next_idx
             while i < total_lines and _PASSAGE_END_RE.match(lines[i][2].strip()):
                 i += 1
             continue
@@ -509,6 +600,17 @@ def parse_paste_text(
         # 6. Question start: 1. / 1． / 1、
         m = _QUESTION_RE.match(stripped)
         if m:
+            maybe_opt = _OPTION_RE.match(m.group(2).strip()) if current_question is not None else None
+            if maybe_opt and current_question is not None:
+                opt_key = maybe_opt.group(1)
+                opt_text = maybe_opt.group(2).strip()
+                existing_keys = {o["key"] for o in current_question["options"]}
+                if opt_key not in existing_keys:
+                    current_question["options"].append({"key": opt_key, "text": opt_text})
+                    current_question["span"]["end"] = end
+                    active_target = "option"
+                    i += 1
+                    continue
             finalize_question()
             sec = ensure_section()
             orig_no = int(m.group(1))
@@ -549,6 +651,27 @@ def parse_paste_text(
         # 7. Option line: A. ... H.
         m = _OPTION_RE.match(stripped)
         if m:
+            if current_question is None and current_shared_group is not None and m.group(1) == "A" and has_upcoming_answer_line(i):
+                sec = ensure_section()
+                q_seq += 1
+                inferred_no = seen_q_numbers[-1] + 1 if seen_q_numbers else 1
+                seen_q_numbers.append(inferred_no)
+                q_obj = {
+                    "id": f"q_{q_seq}",
+                    "qtype": _default_qtype(sec["section_type"], True),
+                    "stem": f"({inferred_no})____",
+                    "options": [],
+                    "answers": [],
+                    "explanation": "",
+                    "subparts": [],
+                    "rubric": [],
+                    "media": [],
+                    "span": {"source_id": source_id, "start": start, "end": end},
+                }
+                current_shared_group["questions"].append(q_obj)
+                current_question = q_obj
+                current_q_fields = set()
+                last_entity_id = q_obj["id"]
             if current_question is None:
                 add_unparsed(start, end, "无归属的选项行")
                 active_target = None
@@ -588,9 +711,93 @@ def parse_paste_text(
             i += 1
             continue
 
-        # 9. Answer: 答案：
+        # 9. Answer: 答案： / 参考范文：
         m = _ANSWER_RE.match(stripped)
         if m:
+            collapsed = parse_collapsed_answers(m.group(1))
+            if len(collapsed) >= 2 and current_shared_group is not None:
+                sec = ensure_section()
+                if current_question is not None:
+                    existing_idx = current_shared_group["questions"].index(current_question) if current_question in current_shared_group["questions"] else -1
+                    synth: list[dict[str, Any]] = []
+                    for num, ans in collapsed:
+                        q_seq += 1
+                        seen_q_numbers.append(num)
+                        synth.append(
+                            {
+                                "id": f"q_{q_seq}",
+                                "qtype": _default_qtype(sec["section_type"], False),
+                                "stem": f"({num})____",
+                                "options": [],
+                                "answers": [ans],
+                                "explanation": "",
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                                "span": {"source_id": source_id, "start": start, "end": end},
+                            }
+                        )
+                    if existing_idx >= 0:
+                        current_shared_group["questions"][existing_idx:existing_idx] = synth
+                    else:
+                        current_shared_group["questions"].extend(synth)
+                    last_entity_id = current_question["id"]
+                    active_target = None
+                else:
+                    for num, ans in collapsed:
+                        q_seq += 1
+                        seen_q_numbers.append(num)
+                        q_obj = {
+                            "id": f"q_{q_seq}",
+                            "qtype": _default_qtype(sec["section_type"], False),
+                            "stem": f"({num})____",
+                            "options": [],
+                            "answers": [ans],
+                            "explanation": "",
+                            "subparts": [],
+                            "rubric": [],
+                            "media": [],
+                            "span": {"source_id": source_id, "start": start, "end": end},
+                        }
+                        current_shared_group["questions"].append(q_obj)
+                        current_question = q_obj
+                        current_q_fields = {"answer"}
+                        last_entity_id = q_obj["id"]
+                    active_target = None
+                i += 1
+                continue
+            if (
+                current_question is None
+                and current_section is not None
+                and current_section["section_type"] == "writing"
+                and current_section["student_direction"]
+                and (
+                    re.match(r"^(?:参考范文|范文)\s*[:：]", stripped)
+                    or _QUESTION_RE.match(current_section["student_direction"].strip())
+                )
+            ):
+                grp_seq += 1
+                q_seq += 1
+                q_obj = {
+                    "id": f"q_{q_seq}",
+                    "qtype": "writing",
+                    "stem": current_section["student_direction"],
+                    "options": [],
+                    "answers": [m.group(1).strip()] if m.group(1).strip() else [],
+                    "explanation": "",
+                    "subparts": [],
+                    "rubric": [],
+                    "media": [],
+                    "span": {"source_id": source_id, "start": start, "end": end},
+                }
+                current_section["student_direction"] = ""
+                current_section["groups"].append({"id": f"grp_{grp_seq}", "passage_body": "", "media": [], "questions": [q_obj]})
+                current_question = q_obj
+                current_q_fields = {"answer"}
+                last_entity_id = q_obj["id"]
+                active_target = "answer"
+                i += 1
+                continue
             if current_question is None:
                 add_unparsed(start, end, "无归属的答案字段")
                 active_target = None

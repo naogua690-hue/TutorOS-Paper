@@ -1,10 +1,18 @@
+import { CHINESE_METHOD_CARDS } from "./data/methods/chinese.ts";
 import { ENGLISH_METHOD_CARDS } from "./data/methods/english/index.ts";
 import { GENERAL_METHOD_CARDS } from "./data/methods/general.ts";
+import { MATH_METHOD_CARDS } from "./data/methods/math.ts";
+import { SCIENCE_METHOD_CARDS } from "./data/methods/science.ts";
+import { SOCIAL_METHOD_CARDS } from "./data/methods/social.ts";
 import type { MethodCard, PaperSpec, TeachingGoal } from "./types.ts";
 
 export const ALL_METHOD_CARDS: MethodCard[] = [
   ...GENERAL_METHOD_CARDS,
   ...ENGLISH_METHOD_CARDS,
+  ...MATH_METHOD_CARDS,
+  ...SCIENCE_METHOD_CARDS,
+  ...CHINESE_METHOD_CARDS,
+  ...SOCIAL_METHOD_CARDS,
 ];
 
 export function inferTeachingGoal(spec: PaperSpec): TeachingGoal {
@@ -45,7 +53,8 @@ function inferRequestedSectionTypes(spec: PaperSpec): Set<string> {
 export function resolveMethods(spec: PaperSpec): MethodCard[] {
   const goal = inferTeachingGoal(spec);
   const activeTypes = inferRequestedSectionTypes(spec);
-  const subject = (spec.subject || "general").trim().toLowerCase();
+  const rawSubject = (spec.subject || "general").trim().toLowerCase();
+  const subject = rawSubject === "zj_social" ? "social" : rawSubject;
   const req = spec.requirement || "";
 
   const matched = ALL_METHOD_CARDS.filter((card) => {
