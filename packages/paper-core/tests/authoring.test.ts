@@ -674,3 +674,20 @@ test("M4 L3: scopeOverride compiles into Section 1 of both prompts and scans cus
     "reconcile advisories must flag custom forbidden keyword hit",
   );
 });
+
+test("Attempt 7 P1-2: apiPrompt declares per-question question.points and question.points ?? section.points total rule", () => {
+  for (const subjectId of ["math", "science"] as const) {
+    const bundle = buildAuthoringBundle({
+      subjectId,
+      grade: "八年级上",
+      region: "浙江温州",
+      mode: "综合试卷",
+      examType: "综合试卷",
+      requirement: "",
+    });
+    assert.match(bundle.apiPrompt, /严禁填整大题总分/);
+    assert.match(bundle.apiPrompt, /可选数值字段 points（同一大题内各小题分值不等时必填/);
+    assert.match(bundle.apiPrompt, /question\.points \?\? section\.points/);
+    assert.doesNotMatch(bundle.externalPrompt, /question\.points \?\? section\.points/);
+  }
+});

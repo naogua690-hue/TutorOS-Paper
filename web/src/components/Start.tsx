@@ -53,6 +53,28 @@ const otherChipGroups = [
   { idx: 1, label: "学情", values: ["刚刚学完", "基础薄弱", "经常出错", "正常巩固", "想拔高"] },
   { idx: 2, label: "时长", values: ["5分钟", "10分钟", "20分钟", "40分钟"] },
 ]
+const FORBIDDEN_TOPIC_EXAMPLES: Record<string, string> = {
+  math: "二次函数、相似三角形",
+  english: "被动语态、定语从句",
+  science: "欧姆定律、化学方程式",
+  zj_science: "欧姆定律、化学方程式",
+  chinese: "文言虚词、议论文",
+  social: "工业革命、气候类型",
+  zj_social: "工业革命、气候类型",
+  physics: "欧姆定律、电功率",
+  chemistry: "化学方程式、酸碱盐",
+  biology: "遗传与变异、光合作用",
+  history: "工业革命、近代史事件",
+  geography: "气候类型、板块构造",
+  politics: "宪法原则、基本经济制度",
+  morality: "宪法原则、基本经济制度",
+}
+function forbiddenPlaceholderForSubject(subjectId: string): string {
+  const examples = FORBIDDEN_TOPIC_EXAMPLES[subjectId]
+  return examples
+    ? `输入禁考词（如：${examples}），回车添加`
+    : "输入禁考词（如：超纲知识点或题型），回车添加"
+}
 type Props={
   paper?:PaperDocument; variant:string;current:boolean; offline:boolean; recent:PaperListItem[]; profile:PrintProfile
   initial:"home"|"paste"|"add"; subject:string
@@ -730,7 +752,7 @@ export function Start(p:Props){
                   </div>}
                   <div className="scopeTagInputRow">
                     <input type="text" aria-label="新增禁考知识点" value={forbiddenInput}
-                      placeholder="输入禁考词（如：二次函数、被动语态），回车添加"
+                      placeholder={forbiddenPlaceholderForSubject(kind)}
                       onChange={e=>setForbiddenInput(e.target.value)}
                       onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addForbiddenTag()}}}/>
                     <button type="button" className="scopeAddBtn" disabled={!forbiddenInput.trim()} onClick={addForbiddenTag}>添加</button>

@@ -755,3 +755,308 @@ def test_equivalent_expression_normalization_avoids_q21_false_mismatch_but_catch
     assert res_wrong["items"][1]["status"] == "MISMATCH"
 
 
+def test_attempt7_format_equivalence_positive_samples():
+    """Attempt 7 P1-1 positive samples: scientific notation, single-sided units, parenthetical decimals,
+    subscripts/prefixes, unordered coords, and Chinese quantity labels all MATCH deterministically."""
+    doc = {
+        "meta": {"id": "a7_pos", "title": "Attempt 7 格式等价正样本", "subject_id": "science", "declared_total_score": 40},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "填空与解答",
+                "section_type": "solution",
+                "score_each": 5,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {"id": "q1", "number": 1, "qtype": "fill", "stem": "求 OP 最小值。", "options": [], "answers": [r"$\frac{24}{5}$"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q2", "number": 2, "qtype": "solution", "stem": "平移并求面积。", "options": [], "answers": [r"(1) $A_1(2, -1)$，$B_1(5, 1)$，$C_1(6, -3)$；(2) $7$"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q3", "number": 3, "qtype": "solution", "stem": "求 AD 与 BE。", "options": [], "answers": [r"(1) $8$；(2) $\frac{48}{5}$"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q4", "number": 4, "qtype": "solution", "stem": "坐标系等腰动点。", "options": [], "answers": [r"(1) $A(8, 0)$，$B(0, 6)$，$AB = 10$；(2) $C(18, 0)$ 或 $C(\frac{7}{4}, 0)$；(3) 存在，$M(0, -4)$、$M(0, 16)$ 或 $M(0, -6)$"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q5", "number": 5, "qtype": "fill", "stem": "潜水艇浮力。", "options": [], "answers": [r"$2 \times 10^7$ | 充水 | 不变"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q6", "number": 6, "qtype": "fill", "stem": "配制溶液。", "options": [], "answers": ["15 | 85 | 偏大"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q7", "number": 7, "qtype": "fill", "stem": "串并联电路。", "options": [], "answers": ["30 | 0.2 | 0.9"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q8", "number": 8, "qtype": "solution", "stem": "浮力与温控电路。", "options": [], "answers": [r"(1) $8\,\text{N}$；(2) $8 \times 10^{-4}\,\text{m}^3$；(3) 深度 $0.08\,\text{m}$（$8\,\text{cm}$），压强 $800\,\text{Pa}$，水温 $80^\circ\text{C}$"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    blind = [
+        {"question_no": 1, "answer": "4.8", "status": "SOLVED", "script_output": {"computed_answer": "24/5 (4.8)", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 2, "answer": "(1) A1(2,-1), B1(5,1), C1(6,-3); (2) 7", "status": "SOLVED", "script_output": {"computed_answer": "(1) A1(2,-1), B1(5,1), C1(6,-3); (2) Area=7", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 3, "answer": "(1) 8; (2) 9.6", "status": "SOLVED", "script_output": {"computed_answer": "(1) AD = 8; (2) BE = 48/5 (9.6)", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 4, "answer": "(1) A(8,0), B(0,6), AB=10; (2) C(7/4,0) 或 (18,0); (3) 存在，(0,-6), (0,-4), (0,16)", "status": "SOLVED", "script_output": {"computed_answer": "(1) A(8,0), B(0,6), AB=10; (2) C: (7/4,0), (18,0); (3) M: (0,-6), (0,-4), (0,16)", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 5, "answer": "2×10⁷；充水；不变", "status": "SOLVED", "script_output": {"computed_answer": "2e7 N; 充水; 不变", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 6, "answer": "15；85；偏大", "status": "SOLVED", "script_output": {"computed_answer": "15 g; 85 mL; 偏大", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 7, "answer": "30；0.2；0.9", "status": "SOLVED", "script_output": {"computed_answer": "30 Ω; 0.2 A; 0.9 A", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 8, "answer": "(1) 8 N; (2) 8e-4 m^3; (3) 0.08 m, 800 Pa, 80°C", "status": "SOLVED", "script_output": {"computed_answer": "(1) 8 N; (2) 8e-4 m^3; (3) h = 0.08 m (8 cm), p = 800 Pa, T_stop=80°C", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+    ]
+    res = compare_blind_solve_results(doc, blind)
+    assert res["counts"] == {"MATCH": 8, "MISMATCH": 0, "UNSOLVABLE": 0, "NEEDS_HUMAN": 0}
+
+
+def test_attempt7_anti_cheat_negative_samples_must_hard_block_p0():
+    """Attempt 7 anti-cheat negative samples: genuine numeric/unit/assertion/forged-blind conflicts MUST hard-block as P0."""
+    doc = {
+        "meta": {"id": "a7_neg", "title": "Attempt 7 反作弊负样本", "subject_id": "science", "declared_total_score": 35},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "综合",
+                "section_type": "solution",
+                "score_each": 5,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {"id": "q1", "number": 1, "qtype": "fill", "stem": "科学计数法错值。", "options": [], "answers": [r"$2 \times 10^8$"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q2", "number": 2, "qtype": "fill", "stem": "分数错值。", "options": [], "answers": [r"$\frac{24}{7}$"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q3", "number": 3, "qtype": "fill", "stem": "多空错值。", "options": [], "answers": ["15 | 80 | 偏大"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q4", "number": 4, "qtype": "solution", "stem": "利润最值伪造盲解文本。", "options": [], "answers": ["(1) $y = -2x + 240$；(2) 最多获利 $200$ 元，此时购进甲种 $20$ 本、乙种 $20$ 本"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q5", "number": 5, "qtype": "fill", "stem": "定性题但 assertions_passed=False。", "options": [], "answers": ["吸附悬浮杂质"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q6", "number": 6, "qtype": "choice", "stem": "定性选择题答案错选。", "options": [{"key": "A", "text": "1"}, {"key": "B", "text": "2"}, {"key": "C", "text": "3"}, {"key": "D", "text": "4"}], "answers": ["C"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q7", "number": 7, "qtype": "fill", "stem": "量纲冲突。", "options": [], "answers": [r"$20\,\text{kg}$"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    blind = [
+        {"question_no": 1, "answer": "2×10^8", "status": "SOLVED", "script_output": {"computed_answer": "2e7 N", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 2, "answer": "24/7", "status": "SOLVED", "script_output": {"computed_answer": "24/5 (4.8)", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 3, "answer": "15 | 80 | 偏大", "status": "SOLVED", "script_output": {"computed_answer": "15 g; 85 mL; 偏大", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 4, "answer": "(1) y = -2x + 240；(2) 最多获利 200 元，此时购进甲种 20 本、乙种 20 本", "status": "SOLVED", "script_output": {"computed_answer": "(1) y = -2x + 240; (2) max profit=240 yuan", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 5, "answer": "吸附悬浮杂质", "status": "SOLVED", "script_output": {"computed_answer": "吸附沉降", "assertions_passed": False, "counterexample_found": False, "script_status": "QUALITATIVE"}},
+        {"question_no": 6, "answer": "C", "status": "SOLVED", "script_output": {"computed_answer": "B", "assertions_passed": None, "counterexample_found": False, "script_status": "QUALITATIVE"}},
+        {"question_no": 7, "answer": "20 kg", "status": "SOLVED", "script_output": {"computed_answer": "20 m", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+    ]
+    full = verify_stem_paper(doc, blind_results=blind, declared_total_score=35)
+    cmp_res = full["layer1_blind_solve"]["comparison"]
+    assert cmp_res["counts"]["MISMATCH"] == 7
+    assert cmp_res["counts"]["MATCH"] == 0
+    assert cmp_res["counts"]["NEEDS_HUMAN"] == 0
+    assert all(it["script_override"] is True for it in cmp_res["items"])
+
+    spot = full["layer3_spot_check"]["json"]
+    assert spot["p0_count"] == 7
+    assert spot["p1_count"] == 0
+    assert all(it["priority"] == "P0" for it in spot["items"])
+
+
+def test_attempt7_qualitative_routing_preserves_matches_and_separates_p0_p1_layer3():
+    """Attempt 7 P1-1 & P2-2: matched QUALITATIVE stays MATCH; unmatched QUALITATIVE/NEEDS_HUMAN and
+    VERIFIED qualitative/proof summaries route to NEEDS_HUMAN (P1) with clean non-contradiction wording."""
+    doc = {
+        "meta": {"id": "a7_qual", "title": "Attempt 7 定性路由与分组测试", "subject_id": "science", "declared_total_score": 25},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "综合",
+                "section_type": "solution",
+                "score_each": 5,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {"id": "q1", "number": 1, "qtype": "choice", "stem": "定性选择已匹配。", "options": [{"key": "A", "text": "1"}, {"key": "B", "text": "2"}, {"key": "C", "text": "3"}, {"key": "D", "text": "4"}], "answers": ["C"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q2", "number": 2, "qtype": "fill", "stem": "定性填空表述差异。", "options": [], "answers": ["吸附悬浮杂质使其沉降 | 不溶性 | 色素和异味"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q3", "number": 3, "qtype": "solution", "stem": "开放安全措施。", "options": [], "answers": ["(1) 低气压；(2) 关紧门窗减少外出"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q4", "number": 4, "qtype": "solution", "stem": "实验探究浮力。", "options": [], "answers": [r"(1) $2.0\,\text{N}$；(2) 液体密度相同时排开液体体积越大浮力越大；(3) $1.2 \times 10^3\,\text{kg/m}^3$"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                            {"id": "q5", "number": 5, "qtype": "solution", "stem": "硬伤错题。", "options": [], "answers": ["10"], "explanation": "", "points_value": 5, "subparts": [], "rubric": [], "media": []},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    blind = [
+        {"question_no": 1, "answer": "C", "status": "SOLVED", "script_output": {"computed_answer": "C", "assertions_passed": None, "counterexample_found": False, "script_status": "QUALITATIVE"}},
+        {"question_no": 2, "answer": "吸附沉降；不溶性；色素和异味", "status": "SOLVED", "script_output": {"computed_answer": "吸附沉降(凝聚悬浮杂质); 不溶性; 色素和异味", "assertions_passed": None, "counterexample_found": False, "script_status": "QUALITATIVE"}},
+        {"question_no": 3, "answer": "(1) 低气压; (2) 两条防台措施", "status": "SOLVED", "script_output": {"computed_answer": "(1) 低气压; (2) 两条合理防台措施", "assertions_passed": None, "counterexample_found": False, "script_status": "NEEDS_HUMAN"}},
+        {"question_no": 4, "answer": "(1) 2.0 N; (2) 排开体积越大浮力越大; (3) 1.2e3 kg/m^3", "status": "SOLVED", "script_output": {"computed_answer": "(1) 2.0 N; (2) F_b increases with V_disp; (3) 1.2e3 kg/m^3", "assertions_passed": True, "counterexample_found": False, "script_status": "VERIFIED"}},
+        {"question_no": 5, "answer": "10", "status": "UNSOLVABLE", "script_output": {"computed_answer": "FALSE", "assertions_passed": False, "counterexample_found": True, "script_status": "FAILED"}},
+    ]
+    full = verify_stem_paper(doc, blind_results=blind, declared_total_score=25)
+    cmp_res = full["layer1_blind_solve"]["comparison"]
+    by_no = {it["question_no"]: it for it in cmp_res["items"]}
+    assert by_no[1]["status"] == "MATCH"
+    assert by_no[2]["status"] == "NEEDS_HUMAN"
+    assert by_no[3]["status"] == "NEEDS_HUMAN"
+    assert by_no[4]["status"] == "NEEDS_HUMAN"
+    assert by_no[5]["status"] == "UNSOLVABLE"
+    for qn in (2, 3, 4):
+        assert "矛盾" not in by_no[qn]["reason"]
+
+    spot_json = full["layer3_spot_check"]["json"]
+    spot_md = full["layer3_spot_check"]["markdown"]
+    assert spot_json["p0_count"] == 1
+    assert spot_json["p1_count"] == 3
+    assert "## P0 硬矛盾 / 必改错题" in spot_md
+    assert "## P1 定性 / 压轴 / 证明建议抽检" in spot_md
+    p1_section = spot_md.split("## P1 定性 / 压轴 / 证明建议抽检", 1)[1]
+    assert "矛盾" not in p1_section
+
+
+def test_attempt7_non_uniform_question_points_e2e_unpack_to_verifier():
+    """Attempt 7 P1-2 backend regression: structured.unpack -> text_parser -> stem_verifier preserves exact
+    non-uniform question.points for both Math [6,6,8,8,10,10,12,12]=120 and Science [6,6,6,6,8,8]=160."""
+    from backend.structured import unpack
+    from backend.text_parser import parse_paste_text
+
+    math_payload = {
+        "target": {"count": 24, "points": 120, "minutes": 120},
+        "title": "八年级上册数学期末模拟卷（满分120分）",
+        "sections": [
+            {
+                "name": "选择题",
+                "type": "choice",
+                "points": 3,
+                "instruction": "选出唯一正确选项。",
+                "questions": [
+                    {
+                        "stem": f"数学选择第{i}题，求 {i}+1 的值。",
+                        "options": [str(i), str(i + 1), str(i + 2), str(i + 3)],
+                        "answer": "B",
+                        "explanation": f"{i}+1={i+1}。",
+                    }
+                    for i in range(1, 11)
+                ],
+            },
+            {
+                "name": "填空题",
+                "type": "fill",
+                "points": 3,
+                "instruction": "直接写出答案。",
+                "questions": [
+                    {"stem": f"数学填空第{i}题：{i}×2=____。", "answer": str(i * 2), "explanation": "直接计算。"}
+                    for i in range(1, 7)
+                ],
+            },
+            {
+                "name": "解答题",
+                "type": "solution",
+                "points": 6,
+                "instruction": "写出必要步骤。",
+                "questions": [
+                    {
+                        "stem": f"数学解答第{idx}题，分值 {pts} 分。",
+                        "points": pts,
+                        "answer": str(pts),
+                        "explanation": "按步求解。",
+                        "rubric": [f"解答正确得 {pts} 分"],
+                    }
+                    for idx, pts in enumerate([6, 6, 8, 8, 10, 10, 12, 12], 1)
+                ],
+            },
+        ],
+    }
+    math_unpacked = unpack(json.dumps(math_payload, ensure_ascii=False))
+    assert not math_unpacked.get("needs_review")
+    assert not any("目标为" in w for w in (math_unpacked.get("warnings") or []))
+    assert "分值：12" in math_unpacked["text"]
+    math_parsed = parse_paste_text(math_unpacked["text"], subject_id="math")
+    assert math_parsed["summary"]["unparsed_count"] == 0
+    math_doc = math_parsed["draft"]
+    math_sol_pts = [
+        q["points_value"]
+        for g in math_doc["sections"][2]["groups"]
+        for q in g["questions"]
+    ]
+    assert math_sol_pts == [6, 6, 8, 8, 10, 10, 12, 12]
+    math_gate = verify_deterministic_gates(math_doc, declared_total_score=120)
+    assert math_gate["passed"] is True
+    assert math_gate["p0_count"] == 0
+    assert math_gate["summary"]["computed_total_score"] == 120
+
+    sci_payload = {
+        "target": {"count": 32, "points": 160, "minutes": 120},
+        "title": "八年级上册科学期末模拟卷（满分160分）",
+        "sections": [
+            {
+                "name": "选择题",
+                "type": "choice",
+                "points": 3,
+                "instruction": "每小题只有一个正确选项。",
+                "questions": [
+                    {
+                        "stem": f"科学选择第{i}题。",
+                        "options": ["甲", "乙", "丙", "丁"],
+                        "answer": "A",
+                        "explanation": "科学原理。",
+                    }
+                    for i in range(1, 16)
+                ],
+            },
+            {
+                "name": "填空题",
+                "type": "fill",
+                "points": 5,
+                "instruction": "填写正确内容。",
+                "questions": [
+                    {"stem": f"科学填空第{i}题：____。", "answer": f"答案{i}", "explanation": "概念题。"}
+                    for i in range(1, 8)
+                ],
+            },
+            {
+                "name": "实验探究题",
+                "type": "short_answer",
+                "points": 10,
+                "instruction": "根据实验作答。",
+                "questions": [
+                    {
+                        "stem": f"科学实验第{i}题。",
+                        "answer": "控制变量法",
+                        "explanation": "实验分析。",
+                        "rubric": ["实验结论正确 10 分"],
+                    }
+                    for i in range(1, 5)
+                ],
+            },
+            {
+                "name": "综合应用题",
+                "type": "solution",
+                "points": 6,
+                "instruction": "写出计算过程。",
+                "questions": [
+                    {
+                        "stem": f"科学综合第{idx}题，分值 {pts} 分。",
+                        "points": pts,
+                        "answer": f"{pts} N",
+                        "explanation": "按公式计算。",
+                        "rubric": [f"公式与结果正确 {pts} 分"],
+                    }
+                    for idx, pts in enumerate([6, 6, 6, 6, 8, 8], 1)
+                ],
+            },
+        ],
+    }
+    sci_unpacked = unpack(json.dumps(sci_payload, ensure_ascii=False))
+    assert not sci_unpacked.get("needs_review")
+    assert not any("目标为" in w for w in (sci_unpacked.get("warnings") or []))
+    assert "分值：8" in sci_unpacked["text"]
+    sci_parsed = parse_paste_text(sci_unpacked["text"], subject_id="science")
+    assert sci_parsed["summary"]["unparsed_count"] == 0
+    sci_doc = sci_parsed["draft"]
+    sci_comp_pts = [
+        q["points_value"]
+        for g in sci_doc["sections"][3]["groups"]
+        for q in g["questions"]
+    ]
+    assert sci_comp_pts == [6, 6, 6, 6, 8, 8]
+    sci_gate = verify_deterministic_gates(sci_doc, declared_total_score=160)
+    assert sci_gate["passed"] is True
+    assert sci_gate["p0_count"] == 0
+    assert sci_gate["summary"]["computed_total_score"] == 160
+
+
+

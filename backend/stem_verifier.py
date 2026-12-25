@@ -644,9 +644,68 @@ _LATEX_TEXT_CMD_RE = re.compile(r"\\(?:text|mathrm|operatorname|mathbf)\{([^{}]*
 _SUBPART_ANS_SPLIT_RE = re.compile(r"(?:^|[;；\n])\s*[（(]\s*(\d{1,2})\s*[）)]\s*")
 _COORD_PAIR_RE = re.compile(r"^(?:[A-Za-z](?:_?\d)?\s*)?\(\s*([^,，()]+)\s*[,，]\s*([^,，()]+)\s*\)$")
 _SCI_NOTATION_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)[eE]([+-]?\d+)(?![A-Za-z0-9_])")
+_UNICODE_SUB_TRANS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+_UNICODE_SUP_TRANS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+_UNICODE_SUP_RUN_RE = re.compile(r"[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
 _TRAILING_UNIT_RE = re.compile(
-    r"^(.*?)(?:°|℃|cm|mm|m|km|kg|g|mg|mL|L|N|Pa|V|A|Ω|s|min|h|元|本|个|度|小时|分钟|秒|米|厘米|克|千克|牛|帕|伏|安|欧)(?:\^\d|\^\{\-?\d+\}|/[A-Za-z0-9^]+)?$"
+    r"^(.*?)(?:"
+    r"kg/m\^3|g/cm\^3|m/s\^2|m/s|km/h|N/kg|J/kg"
+    r"|°C|℃|°"
+    r"|cm\^3|cm\^2|mm\^2|m\^3|m\^2"
+    r"|kPa|Pa|kΩ|Ω|mL|mA|mV|kV|kW|kg|mg|km|cm|mm|min|mmHg|yuan"
+    r"|N|V|A|W|J|L|g|m|s|h|%"
+    r"|元|本|个|度|小时|分钟|秒|米|厘米|克|千克|牛|帕|伏|安|欧"
+    r")$"
 )
+_UNIT_SCALES_TO_BASE: dict[str, tuple[str, Decimal]] = {
+    "m": ("length", Decimal("1")),
+    "cm": ("length", Decimal("0.01")),
+    "mm": ("length", Decimal("0.001")),
+    "km": ("length", Decimal("1000")),
+    "m^3": ("volume", Decimal("1")),
+    "cm^3": ("volume", Decimal("0.000001")),
+    "l": ("volume", Decimal("0.001")),
+    "ml": ("volume", Decimal("0.000001")),
+    "kg": ("mass", Decimal("1")),
+    "g": ("mass", Decimal("0.001")),
+    "mg": ("mass", Decimal("0.000001")),
+    "kpa": ("pressure", Decimal("1000")),
+    "pa": ("pressure", Decimal("1")),
+    "kω": ("resistance", Decimal("1000")),
+    "ω": ("resistance", Decimal("1")),
+    "ma": ("current", Decimal("0.001")),
+    "a": ("current", Decimal("1")),
+    "mv": ("voltage", Decimal("0.001")),
+    "kv": ("voltage", Decimal("1000")),
+    "v": ("voltage", Decimal("1")),
+    "kw": ("power", Decimal("1000")),
+    "w": ("power", Decimal("1")),
+    "kg/m^3": ("density", Decimal("1")),
+    "g/cm^3": ("density", Decimal("1000")),
+}
+_VAR_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"∠[A-Za-z0-9_]+"
+    r"|(?:Area|Perimeter|Volume|T_stop|max\s+profit|min\s+cost|R_?[A-Za-z0-9]+|U_?\d+|I_?\d*|F_?[A-Za-z0-9]*|V_?[A-Za-z0-9]*|[A-Za-z]{1,4}(?:_?[0-9A-Za-z])?)"
+    r")\s*=\s*",
+    re.IGNORECASE,
+)
+_CN_QUANTITY_PREFIX_RE = re.compile(
+    r"^(?:此时|最大|最小|最多|最少|总共|一共|共|约|约为|大约|需要|还需|需|购进|装载|所受|受到|浸入|排开|自动停止加热时|电压表示数为?|电流表示数为?|水温为?|深度为?|压强为?|浮力为?|质量为?|体积为?|电阻为?|电流为?|电压为?|长度为?|面积为?|周长为?|高度为?|时间为?|温度为?|最多装载|最大浮力|所有整数解为|整数解为|解为|答案为)[\s:：为是]*"
+)
+_CN_QUANTITY_SUFFIX_RE = re.compile(r"[\s]*(?:物资|元|本|个|溶液|水|左右)$")
+_POLARITY_CONFLICT_GROUPS: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (re.compile(r"(?:不能|不可以|无法|不成立|不存在|无解|错误|false|fail)", re.I), re.compile(r"(?:(?<!不)能够|(?<!不)能(?!量)|(?<!不)可以|(?<!不)成立|(?<!不)存在)", re.I)),
+    (re.compile(r"(?:变大|增大|升高|上升|增加|偏大|大于)"), re.compile(r"(?:变小|减小|降低|下降|减少|偏小|小于|不变)")),
+    (re.compile(r"(?:变小|减小|降低|下降|减少|偏小|小于)"), re.compile(r"(?:变大|增大|升高|上升|增加|偏大|大于|不变)")),
+    (re.compile(r"不变"), re.compile(r"(?:变大|增大|变小|减小|升高|降低|上升|下降)")),
+)
+_FALSIFICATION_RE = re.compile(r"(?:\bFALSE\b|\bFAIL(?:ED)?\b|不成立|命题错误|反例|≇|≠|!=|无解|不存在)", re.I)
+
+
+def _replace_unicode_sup(m: re.Match[str]) -> str:
+    exp = m.group(0).translate(_UNICODE_SUP_TRANS)
+    return f"^({exp})" if exp.startswith(("-", "+")) else f"^{exp}"
 
 
 def _clean_latex_text(val: str) -> str:
@@ -657,34 +716,59 @@ def _clean_latex_text(val: str) -> str:
         if updated == s:
             break
         s = updated
+    s = s.translate(_UNICODE_SUB_TRANS)
+    s = _UNICODE_SUP_RUN_RE.sub(_replace_unicode_sup, s)
+    s = re.sub(r"\^(?:\{\\circ\}|\\circ)\s*C\b", "°C", s)
     s = re.sub(r"\^(?:\{\\circ\}|\\circ)", "°", s)
-    s = s.replace(r"\,", "").replace(r"\;", "").replace(r"\!", "")
+    s = s.replace("℃", "°C")
+    s = s.replace(r"\%", "%")
+    s = s.replace(r"\,", " ").replace(r"\;", " ").replace(r"\!", "").replace(r"\quad", " ").replace(r"\qquad", " ")
     s = s.replace(r"\le", "<=").replace(r"\leq", "<=").replace("≤", "<=")
     s = s.replace(r"\ge", ">=").replace(r"\geq", ">=").replace("≥", ">=")
     s = s.replace(r"\times", "*").replace(r"\cdot", "*").replace("×", "*")
-    s = s.replace(r"\Omega", "Ω")
+    s = s.replace(r"\Omega", "Ω").replace(r"\angle", "∠")
     while True:
         updated = re.sub(r"\\(?:frac|dfrac|tfrac)\{([^{}]+)\}\{([^{}]+)\}", r"(\1)/(\2)", s)
         if updated == s:
             break
         s = updated
+    # Normalize LaTeX brace exponents such as 10^{-4} -> 10^(-4), m^{3} -> m^3
+    s = re.sub(r"\^\{(-?\d+)\}", lambda m: f"^({m.group(1)})" if m.group(1).startswith("-") else f"^{m.group(1)}", s)
+    # Normalize letter_digit subscripts such as A_1 / A_{1} -> A1, U_0 -> U0
+    s = re.sub(r"\b([A-Za-z])_\{?(\d+)\}?\b", r"\1\2", s)
     return s.strip()
+
+
+def _norm_unit(u: str) -> str:
+    s = str(u or "").strip()
+    s = s.replace("℃", "°C").replace("°c", "°C")
+    if s in ("元", "yuan", "YUAN"):
+        return "元"
+    if s in ("Ω", "ω", "欧"):
+        return "ω"
+    if s in ("°C", "°c"):
+        return "°c"
+    if s in ("°", "度"):
+        return "°"
+    return s.lower()
 
 
 def _strip_var_prefix(val: str) -> str:
     s = _clean_latex_text(val)
+    s = _VAR_PREFIX_RE.sub("", s).strip()
     s = normalize_math(s)
     # Strip trailing domain constraint like (0<=x<=40) when comparing formulas like y=-2x+240
     s = re.sub(r"\([^()]*[<>]=?[^()]*\)$", "", s).strip()
     # Expand scientific notation e.g. 2e7 -> 2*10**7, 8e-4 -> 8*10**(-4)
     s = _SCI_NOTATION_RE.sub(r"(\1*10**(\2))", s)
-    # Strip leading variable assignment such as x=, y=, AD=, CF=, BE=, x_1=
-    s = re.sub(r"^(?:[A-Za-z]{1,3}(?:_?[0-9A-Za-z])?)\s*=", "", s)
+    # Strip any remaining short variable assignment such as x=, y=, AD=, CF=, BE=, x1=
+    s = _VAR_PREFIX_RE.sub("", s).strip()
     return s.strip()
 
 
 def _extract_unit_and_value(val: str) -> tuple[str, str]:
     s = _clean_latex_text(val)
+    s = _VAR_PREFIX_RE.sub("", s).strip()
     s = re.sub(r"\s+", "", s)
     m = _TRAILING_UNIT_RE.match(s)
     if m and m.group(1) and re.search(r"\d", m.group(1)):
@@ -693,29 +777,137 @@ def _extract_unit_and_value(val: str) -> tuple[str, str]:
     return s, ""
 
 
-def _math_values_equivalent(a: str, b: str) -> bool:
+def _parse_numeric_rational(val: str):
+    """Parse a pure numeric/scientific/fraction expression into a sympy Rational, or None."""
     import sympy as sp
 
-    # Coordinate pair equivalence e.g. P(2, 4) vs (2, 4) or (7/4, 0) vs (1.75, 0)
-    ca = _COORD_PAIR_RE.match(_clean_latex_text(a))
-    cb = _COORD_PAIR_RE.match(_clean_latex_text(b))
+    s = _strip_var_prefix(val)
+    if not s or re.search(r"[A-Za-z]", s):
+        return None
+    try:
+        x = sp.Symbol("x", real=True)
+        e, _ = expression(s, x)
+        v = sp.simplify(e.doit())
+        if v.is_number and v.is_real:
+            return sp.nsimplify(v, rational=True)
+    except Exception:
+        pass
+    # Fallback for large exponents like 10**9 or 10**(-9)
+    try:
+        m_sci = re.fullmatch(r"\(?([+-]?\d+(?:\.\d+)?)\*10\*\*\(([+-]?\d+)\)\)?", s)
+        if m_sci:
+            mant = sp.Rational(m_sci.group(1))
+            exp = int(m_sci.group(2))
+            if abs(exp) <= 30:
+                return mant * (sp.Integer(10) ** exp)
+    except Exception:
+        pass
+    return None
+
+
+def _unit_scaled_equivalent(va: str, ua: str, vb: str, ub: str) -> bool:
+    na = _norm_unit(ua)
+    nb = _norm_unit(ub)
+    if na not in _UNIT_SCALES_TO_BASE or nb not in _UNIT_SCALES_TO_BASE:
+        return False
+    dim_a, scale_a = _UNIT_SCALES_TO_BASE[na]
+    dim_b, scale_b = _UNIT_SCALES_TO_BASE[nb]
+    if dim_a != dim_b:
+        return False
+    ra = _parse_numeric_rational(va)
+    rb = _parse_numeric_rational(vb)
+    if ra is None or rb is None:
+        return False
+    import sympy as sp
+
+    return sp.simplify(ra * sp.Rational(str(scale_a)) - rb * sp.Rational(str(scale_b))) == 0
+
+
+def _strip_equivalent_paren_note(val: str) -> str:
+    """Strip trailing parenthetical equivalent note like '24/5 (4.8)', '4.8（或 24/5）', or '0.08 m (8 cm)'.
+    Only strips when the parenthetical value is mathematically/unit-equivalent to the main value.
+    """
+    s = _clean_latex_text(val)
+    m = re.match(r"^(.*?)\s*[（(]\s*(?:或\s*)?([^()（）]+?)\s*[)）]\s*$", s)
+    if not m:
+        return s
+    main_part = m.group(1).strip()
+    alt_part = m.group(2).strip()
+    if not main_part or not alt_part:
+        return s
+    # Avoid stripping coordinate pairs like "(2, 4)" or "A(8, 0)"
+    if re.search(r"[,，]", alt_part):
+        return s
+    if _math_values_equivalent(main_part, alt_part, _allow_paren_strip=False):
+        return main_part
+    return s
+
+
+def _strip_cn_quantity_wrappers(val: str) -> str:
+    """Strip short Chinese label wrappers around a single numeric/unit quantity (e.g. '最大浮力 4000 N' -> '4000 N')."""
+    s = _clean_latex_text(val)
+    if not s or not re.search(r"[\u4e00-\u9fff]", s):
+        return s
+    if _FALSIFICATION_RE.search(s) or re.search(r"(?:大于|小于|偏大|偏小|变大|变小|不变|不能)", s):
+        return s
+    prev = None
+    cur = s
+    while cur != prev:
+        prev = cur
+        cur = _CN_QUANTITY_PREFIX_RE.sub("", cur).strip()
+        cur = _CN_QUANTITY_SUFFIX_RE.sub("", cur).strip()
+    # Also strip short leading Chinese noun phrase before a numeric value (e.g. "深度 0.08 m", "电压表示数 8 V")
+    m_short = re.match(r"^[\u4e00-\u9fff]{1,8}[\s:：为是]*([+-]?\d.*)$", cur)
+    if m_short:
+        cand = m_short.group(1).strip()
+        # Ensure candidate itself has no remaining Chinese words (other than trailing unit)
+        cand_val, _ = _extract_unit_and_value(_strip_equivalent_paren_note(cand))
+        if not re.search(r"[\u4e00-\u9fff]", cand_val):
+            cur = cand
+    return cur
+
+
+def _math_values_equivalent(a: str, b: str, *, _allow_paren_strip: bool = True) -> bool:
+    import sympy as sp
+
+    if _allow_paren_strip:
+        a = _strip_equivalent_paren_note(a)
+        b = _strip_equivalent_paren_note(b)
+
+    ca_text = _clean_latex_text(a)
+    cb_text = _clean_latex_text(b)
+
+    # Coordinate pair equivalence e.g. P(2, 4) vs (2, 4), A_1(2,-1) vs A1(2,-1), (7/4, 0) vs (1.75, 0)
+    ca = _COORD_PAIR_RE.match(ca_text)
+    cb = _COORD_PAIR_RE.match(cb_text)
     if ca and cb:
         return _math_values_equivalent(ca.group(1), cb.group(1)) and _math_values_equivalent(
             ca.group(2), cb.group(2)
         )
 
-    # Handle matching physical/currency units (e.g. 2.0 N vs 2 N, 105° vs 105^\circ)
-    va, ua = _extract_unit_and_value(a)
-    vb, ub = _extract_unit_and_value(b)
-    if ua and ub and ua.lower() == ub.lower():
-        a, b = va, vb
-    elif ua == "°" and not ub:
-        a = va
-    elif ub == "°" and not ua:
-        b = vb
+    # Handle physical/currency units (both two-sided matching/scaled units and single-sided unit on fill blanks)
+    a_work = _strip_cn_quantity_wrappers(a)
+    b_work = _strip_cn_quantity_wrappers(b)
+    if _allow_paren_strip:
+        a_work = _strip_equivalent_paren_note(a_work)
+        b_work = _strip_equivalent_paren_note(b_work)
 
-    na = _strip_var_prefix(a)
-    nb = _strip_var_prefix(b)
+    va, ua = _extract_unit_and_value(a_work)
+    vb, ub = _extract_unit_and_value(b_work)
+    if ua and ub:
+        if _norm_unit(ua) == _norm_unit(ub):
+            a_work, b_work = va, vb
+        elif _unit_scaled_equivalent(va, ua, vb, ub):
+            return True
+        else:
+            return False
+    elif ua and not ub and _norm_unit(ua) != "%":
+        a_work = va
+    elif ub and not ua and _norm_unit(ub) != "%":
+        b_work = vb
+
+    na = _strip_var_prefix(a_work)
+    nb = _strip_var_prefix(b_work)
     if not na or not nb:
         return False
     if na.lower() == nb.lower():
@@ -731,13 +923,77 @@ def _math_values_equivalent(a: str, b: str) -> bool:
         diff = sp.simplify(ea.doit() - eb.doit())
         return diff == 0
     except Exception:
+        ra = _parse_numeric_rational(na)
+        rb = _parse_numeric_rational(nb)
+        if ra is not None and rb is not None:
+            return sp.simplify(ra - rb) == 0
         return False
 
 
 def _normalize_plain_answer(text: str) -> str:
     s = _clean_latex_text(text).lower()
-    s = re.sub(r"[\s。，,；;：:、.．!?？！'\"`“”‘’()（）]+", "", s)
+    s = re.sub(r"[\s。，,；;：:、.．!?？！'\"`“”‘’()（）\[\]]+", "", s)
     return s
+
+
+def _split_outside_parens(text: str, *, include_comma: bool = True, include_or: bool = True) -> list[str]:
+    """Split text on separators outside (), （）, and [] so coordinates like (2, -1) and LaTeX \\, / \\; stay intact."""
+    s = _clean_latex_text(text)
+    if not s:
+        return []
+    seps = {"、", ";", "；", "|", "｜", "\n"}
+    if include_comma:
+        seps.update({",", "，"})
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch in "（([":
+            depth += 1
+            buf.append(ch)
+        elif ch in "）)]":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif depth == 0 and ch in seps:
+            token = "".join(buf).strip()
+            if token:
+                parts.append(token)
+            buf = []
+        elif depth == 0 and include_or and ch == "或":
+            token = "".join(buf).strip()
+            if token:
+                parts.append(token)
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _strip_subpart_lead_markers(exp: str, blind: str) -> tuple[str, str]:
+    """Strip harmless leading list/existence markers like 'C: (7/4,0), (18,0)' or '存在，M(...)' when neither side negates."""
+    e = str(exp or "").strip()
+    b = str(blind or "").strip()
+    has_neg = bool(re.search(r"(?:不存在|无解|没有)", e) or re.search(r"(?:不存在|无解|没有)", b))
+    if not has_neg:
+        e = re.sub(r"^存在\s*[，,：:；;\s]*", "", e).strip()
+        b = re.sub(r"^存在\s*[，,：:；;\s]*", "", b).strip()
+    # Strip leading point/set label like "C: ..." or "M: ..." or "M 的坐标为 ..."
+    e = re.sub(r"^(?:[A-Za-z](?:_?\d)?\s*(?:[:：]|的坐标为)\s*)", "", e).strip()
+    b = re.sub(r"^(?:[A-Za-z](?:_?\d)?\s*(?:[:：]|的坐标为)\s*)", "", b).strip()
+    # Strip leading integer-solution list wrappers like "integers: [1, 2]" vs "所有整数解为 1, 2"
+    m_e_int = re.match(r"^(?:所有)?整数解(?:为|有|是)?\s*[:：]?\s*(.+)$", e)
+    m_b_int = re.match(r"^(?:integers?|integer\s+solutions?)\s*[:：=]?\s*\[([^\[\]]+)\]$", b, re.I)
+    if m_e_int and m_b_int:
+        e = m_e_int.group(1).strip()
+        b = m_b_int.group(1).strip()
+    return e, b
 
 
 def _split_numbered_subpart_answers(text: str) -> list[tuple[int, str]]:
@@ -757,13 +1013,14 @@ def _split_numbered_subpart_answers(text: str) -> list[tuple[int, str]]:
 
 
 def _single_part_match(exp: str, blind: str) -> bool:
-    if _normalize_plain_answer(exp) == _normalize_plain_answer(blind):
+    exp_s, blind_s = _strip_subpart_lead_markers(exp, blind)
+    if _normalize_plain_answer(exp_s) == _normalize_plain_answer(blind_s):
         return True
-    if _math_values_equivalent(exp, blind):
+    if _math_values_equivalent(exp_s, blind_s):
         return True
-    # Multi-item within a single subpart (e.g. "A_1(2,-1), B_1(5,1)" or "C(18,0) 或 C(7/4,0)")
-    exp_items = [p.strip() for p in re.split(r"或|(?<!\()\s*[、;；]\s*", exp) if p.strip()]
-    blind_items = [p.strip() for p in re.split(r"或|(?<!\()\s*[、;；]\s*", blind) if p.strip()]
+    # Multi-item within a single subpart (e.g. "A1(2,-1), B1(5,1), C1(6,-3)" or "C(18,0) 或 C(7/4,0)")
+    exp_items = _split_outside_parens(exp_s, include_comma=True, include_or=True)
+    blind_items = _split_outside_parens(blind_s, include_comma=True, include_or=True)
     if len(exp_items) > 1 and len(exp_items) == len(blind_items):
         unmatched = list(blind_items)
         for ei in exp_items:
@@ -838,9 +1095,15 @@ def _answers_match(
 
     if _single_part_match(exp_joined, blind):
         return True
+    # Clause-by-clause split by semicolon / newline (e.g. "1 <= x < 3; integers: [1, 2]")
+    exp_clauses = _split_outside_parens(exp_joined, include_comma=False, include_or=False)
+    blind_clauses = _split_outside_parens(blind, include_comma=False, include_or=False)
+    if len(exp_clauses) > 1 and len(exp_clauses) == len(blind_clauses):
+        if all(_single_part_match(ec, bc) for ec, bc in zip(exp_clauses, blind_clauses)):
+            return True
     # Multi-root equation sets like "x1=1, x2=-2" vs "-2或1"
-    exp_roots = [p.strip() for p in re.split(r"或|[,，、;；]", exp_joined) if p.strip()]
-    blind_roots = [p.strip() for p in re.split(r"或|[,，、;；]", blind) if p.strip()]
+    exp_roots = _split_outside_parens(exp_joined, include_comma=True, include_or=True)
+    blind_roots = _split_outside_parens(blind, include_comma=True, include_or=True)
     if len(exp_roots) > 1 and len(exp_roots) == len(blind_roots):
         unmatched = list(blind_roots)
         for er in exp_roots:
@@ -853,6 +1116,165 @@ def _answers_match(
             unmatched.pop(found_idx)
         return True
     return False
+
+
+_QUALITATIVE_SCRIPT_STATUSES = frozenset({"QUALITATIVE", "NEEDS_HUMAN"})
+_ALGEBRAIC_INEQ_RE = re.compile(r"(?:[<>]=?|[A-Za-z]\s*=\s*[^,，;；]*[A-Za-z])")
+_NUM_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])("
+    r"[+-]?\d+(?:\.\d+)?[eE][+-]?\d+"
+    r"|[+-]?\d+(?:\.\d+)?\s*\*\s*10\^\(?[+-]?\d+\)?"
+    r"|\([+-]?\d+\)/\([+-]?\d+\)"
+    r"|[+-]?\d+/\d+"
+    r"|[+-]?\d+(?:\.\d+)?%"
+    r"|[+-]?\d+(?:\.\d+)?"
+    r")(?![0-9._])"
+)
+
+
+def _extract_numeric_tokens(text: str) -> list[tuple[Any, bool]]:
+    """Extract exact (sympy.Rational, is_percent) values from prose/summary while ignoring var subscripts & unit powers."""
+    import sympy as sp
+
+    s = _clean_latex_text(text)
+    # Remove symbolic inverse proportionality like "∝ 1/R"
+    s = re.sub(r"∝\s*1/[A-Za-z][A-Za-z0-9_]*", " ", s)
+    # Remove unit exponents like m^3, cm^2, s^2
+    s = re.sub(r"(?<=[A-Za-z])\^\(?-?\d+\)?", "", s)
+    # Remove identifier-attached subscripts like A1, U0, R2, H2O (not scientific notation like 2e7)
+    s = re.sub(r"\b([A-Za-z]{1,4})_?(\d+)\b", lambda m: m.group(0) if re.fullmatch(r"\d+[eE]\d+", m.group(0)) else m.group(1), s)
+
+    tokens: list[tuple[Any, bool]] = []
+    for m in _NUM_TOKEN_RE.finditer(s):
+        raw = m.group(1).strip()
+        is_pct = raw.endswith("%")
+        val_str = raw[:-1] if is_pct else raw
+        r = _parse_numeric_rational(val_str)
+        if r is not None:
+            tokens.append((r, is_pct))
+    return tokens
+
+
+def _has_polarity_conflict(ev: str, sv: str) -> bool:
+    for pat_a, pat_b in _POLARITY_CONFLICT_GROUPS:
+        if (pat_a.search(sv) and pat_b.search(ev) and not pat_a.search(ev)) or (
+            pat_a.search(ev) and pat_b.search(sv) and not pat_a.search(sv)
+        ):
+            return True
+    return False
+
+
+def _is_pure_math_or_formula_clause(text: str) -> bool:
+    """Return True if text is a pure numeric/algebraic/coordinate answer without prose words."""
+    s = _clean_latex_text(text)
+    if not s:
+        return False
+    if re.search(r"[\u4e00-\u9fff]", s):
+        return False
+    # If it contains >=2-letter English prose words (other than known units/short var labels), treat as summary prose
+    words = re.findall(r"[A-Za-z]{2,}", s)
+    known = {"cm", "mm", "km", "kg", "mg", "ml", "pa", "kpa", "min", "mmhg", "area", "ad", "be", "cf", "ab", "ac", "bc", "ef", "op", "sin", "cos", "tan", "sqrt", "abs"}
+    prose_words = [w for w in words if w.lower() not in known]
+    return len(prose_words) == 0
+
+
+def _reconcile_verified_script_summary(
+    expected_answers: list[str],
+    s_ans: str,
+    blind_answer: str,
+    *,
+    is_choice: bool,
+) -> tuple[str | None, str]:
+    """Deterministic anti-cheat check for VERIFIED (assertions_passed=True) script summaries containing
+    English/proof/prose descriptions.
+    Returns (status, note):
+      - (None, reason) when any numeric/algebraic/polarity/falsification conflict exists -> caller MUST force MISMATCH (P0).
+      - ("MATCH", note) when all quantitative items agree 100% and non-exact clauses are matched by blind_answer or exact numeric multisets.
+      - ("NEEDS_HUMAN", note) when zero numeric/polarity conflict exists but proof/qualitative prose needs human spot-check (P1).
+    """
+    if is_choice or not expected_answers or not s_ans:
+        return None, ""
+    exp_joined = " | ".join(expected_answers)
+
+    # 1. Hard guard against any falsification/refutation marker in computed_answer
+    if _FALSIFICATION_RE.search(s_ans) and not _FALSIFICATION_RE.search(exp_joined):
+        return None, "脚本输出含否定/反例结论"
+
+    # 2. Multi-blank pipe-separated fill questions must match blank-for-blank; never soften numeric mismatch
+    if len(expected_answers) > 1 or any("|" in a for a in expected_answers):
+        return None, "多空客观题存在空位不一致"
+
+    # 3. Pair up subparts (1)...(2)... if present; otherwise compare whole/semicolon clauses
+    exp_subs = _split_numbered_subpart_answers(exp_joined)
+    s_subs = _split_numbered_subpart_answers(s_ans)
+    blind_subs = dict(_split_numbered_subpart_answers(blind_answer)) if blind_answer else {}
+
+    pairs: list[tuple[int | None, str, str]] = []
+    if exp_subs and s_subs:
+        if len(exp_subs) != len(s_subs) or [n for n, _ in exp_subs] != [n for n, _ in s_subs]:
+            return None, "小问编号或数量不一致"
+        for (n, ev), (_, sv) in zip(exp_subs, s_subs):
+            pairs.append((n, ev, sv))
+    else:
+        exp_clauses = _split_outside_parens(exp_joined, include_comma=False, include_or=False)
+        s_clauses = _split_outside_parens(s_ans, include_comma=False, include_or=False)
+        if len(exp_clauses) > 1 and len(exp_clauses) == len(s_clauses):
+            for idx, (ev, sv) in enumerate(zip(exp_clauses, s_clauses), 1):
+                pairs.append((idx, ev, sv))
+        else:
+            pairs.append((None, exp_joined, s_ans))
+
+    needs_human_clauses = 0
+    matched_summary_clauses = 0
+
+    for sub_no, ev, sv in pairs:
+        if _single_part_match(ev, sv):
+            continue
+
+        # Reject falsification or polarity contradiction on this subpart
+        if _FALSIFICATION_RE.search(sv) and not _FALSIFICATION_RE.search(ev):
+            return None, f"第({sub_no})问存在否定结论冲突" if sub_no else "存在否定结论冲突"
+        if _has_polarity_conflict(ev, sv):
+            return None, f"第({sub_no})问存在方向/结论极性矛盾" if sub_no else "存在方向/结论极性矛盾"
+
+        # If both sides are pure numeric/algebraic formulas (no prose summary), failure of _single_part_match is a HARD contradiction!
+        if _is_pure_math_or_formula_clause(ev) and _is_pure_math_or_formula_clause(sv):
+            return None, "数值或代数表达式实算不一致"
+        # Algebraic equation/inequality on a single-item clause must match algebraically
+        if _ALGEBRAIC_INEQ_RE.search(ev) and _ALGEBRAIC_INEQ_RE.search(sv) and not re.search(r"[\u4e00-\u9fff]{3,}", ev):
+            return None, "方程或不等式实算不一致"
+
+        # Strict numeric-value consistency: EVERY numeric value in script computed_answer MUST appear in expected!
+        sv_nums = _extract_numeric_tokens(sv)
+        ev_nums = _extract_numeric_tokens(ev)
+        if sv_nums:
+            if not ev_nums:
+                return None, "脚本含实算数值但参考答案无对应数值"
+            ev_set = set(ev_nums)
+            for num_tok in sv_nums:
+                if num_tok not in ev_set:
+                    return None, f"脚本数值 {num_tok[0]} 与参考答案不一致"
+            # Also check reverse when sv is a quantitative summary with all answers listed (avoid missing key wrong number in ev)
+            sv_set = set(sv_nums)
+            if sv_set == ev_set:
+                # Check if prose is purely quantitative summary (no proof/qualitative law)
+                if not re.search(r"(?:proved|proof|increases|decreases|control|constant|∝|证明|见解析|反比|正比)", sv, re.I):
+                    matched_summary_clauses += 1
+                    continue
+
+        # Check if blind_answer verbatim matches this subpart (only reached AFTER passing all numeric/polarity checks above!)
+        b_sub = blind_subs.get(sub_no) if sub_no is not None else blind_answer
+        if b_sub and _single_part_match(ev, b_sub) and not re.search(r"(?:proved|proof|证明|见解析)", ev + " " + sv, re.I):
+            matched_summary_clauses += 1
+            continue
+
+        needs_human_clauses += 1
+
+    if needs_human_clauses == 0 and matched_summary_clauses > 0:
+        return "MATCH", "脚本校验通过且全部关键数值与参考答案一致（已忽略英文/单位摘要格式差异）"
+    if needs_human_clauses > 0:
+        return "NEEDS_HUMAN", "脚本校验已通过且数值无冲突，含证明或定性表述差异建议人工抽检"
+    return "MATCH", "脚本校验通过且答案一致"
 
 
 def _is_human_only_question(item: dict[str, Any]) -> bool:
@@ -1141,6 +1563,36 @@ def compare_blind_solve_results(
                 if _answers_match(expected_answers, s_ans, is_choice=is_choice, options=norm_opts):
                     status = "MATCH"
                     reason = f"脚本实算答案与标准答案一致（实算={s_ans}）{ev_suffix}。"
+                elif s_status in _QUALITATIVE_SCRIPT_STATUSES and not is_choice:
+                    # Qualitative / NEEDS_HUMAN script result (assertions_passed is not False & no counterexample)
+                    status = "NEEDS_HUMAN"
+                    reason = (
+                        f"定性/开放题建议人工抽检（script_status={s_status}；"
+                        f"脚本摘要=「{s_ans}」，参考答案=「{expected_joined}」）{ev_suffix}"
+                    )
+                elif s_status == "VERIFIED" and s_passed is True and not is_choice:
+                    rec_status, rec_note = _reconcile_verified_script_summary(
+                        expected_answers,
+                        s_ans,
+                        blind_answer,
+                        is_choice=is_choice,
+                    )
+                    if rec_status == "MATCH":
+                        status = "MATCH"
+                        reason = f"{rec_note}（实算={s_ans}）{ev_suffix}。"
+                    elif rec_status == "NEEDS_HUMAN":
+                        status = "NEEDS_HUMAN"
+                        reason = (
+                            f"{rec_note}（脚本摘要=「{s_ans}」，参考答案=「{expected_joined}」）{ev_suffix}"
+                        )
+                    else:
+                        script_override = True
+                        status = "MISMATCH"
+                        conflict_prefix = f"（{rec_note}）" if rec_note else ""
+                        reason = (
+                            f"【代码实算强制拦截】脚本实算答案「{s_ans}」与参考答案「{expected_joined}」矛盾"
+                            f"{conflict_prefix}（禁止由自由文本覆写）{ev_suffix}"
+                        )
                 else:
                     script_override = True
                     status = "MISMATCH"
@@ -1327,7 +1779,10 @@ def generate_human_spot_check(
                 b_ans = str(b_item.get("blind_answer") or "").strip()
                 exp_ans = b_item.get("expected_answers")
                 if b_ans and exp_ans:
-                    notes.append(f"{b_reason}（参考答案={exp_ans} vs 盲解={b_ans}）")
+                    if "参考答案=" in b_reason:
+                        notes.append(f"{b_reason}（盲解={b_ans}）" if b_ans not in b_reason else b_reason)
+                    else:
+                        notes.append(f"{b_reason}（参考答案={exp_ans} vs 盲解={b_ans}）")
                 else:
                     notes.append(b_reason)
 
@@ -1375,6 +1830,8 @@ def generate_human_spot_check(
 
     # Sort P0 before P1, then by question number
     flagged.sort(key=lambda x: (0 if x["priority"] == "P0" else 1, x["question_no"]))
+    p0_items = [f for f in flagged if f["priority"] == "P0"]
+    p1_items = [f for f in flagged if f["priority"] != "P0"]
 
     title = str((paper_doc.get("meta") or {}).get("title") or "理科试卷")
     est_minutes = 2 if len(flagged) <= 8 else min(5, max(2, round(len(flagged) * 0.35)))
@@ -1383,6 +1840,8 @@ def generate_human_spot_check(
         "estimated_minutes": est_minutes,
         "total_questions": len(items),
         "flagged_count": len(flagged),
+        "p0_count": len(p0_items),
+        "p1_count": len(p1_items),
         "paper_level_alerts": paper_level_gates,
         "summary_by_reason": {k: v for k, v in summary_by_reason.items() if v > 0},
         "items": flagged,
@@ -1391,7 +1850,7 @@ def generate_human_spot_check(
     md_lines: list[str] = [
         f"# 人工 {est_minutes} 分钟高风险抽检清单 — {title}",
         "",
-        f"- 全卷题数：{len(items)} 题 ｜ 需重点抽检：**{len(flagged)} 题**",
+        f"- 全卷题数：{len(items)} 题 ｜ 需重点抽检：**{len(flagged)} 题**（P0 硬矛盾/必改：**{len(p0_items)} 题** ｜ P1 定性/压轴/证明建议抽检：**{len(p1_items)} 题**）",
     ]
     if paper_level_gates:
         md_lines.append("")
@@ -1399,12 +1858,8 @@ def generate_human_spot_check(
         for g in paper_level_gates:
             md_lines.append(f"- [ ] **[{g['severity']}]** {g['message']}")
 
-    md_lines.append("")
-    if not flagged:
-        md_lines.append("> 未发现高风险抽检项，建议快速通览版面后即可印发。")
-    else:
-        md_lines.append("## 重点抽检题目")
-        for f in flagged:
+    def _append_spot_items(entries: list[dict[str, Any]]) -> None:
+        for f in entries:
             pts_txt = f"（{f['points']} 分）" if f["points"] is not None else ""
             tags = " / ".join(f["reason_labels"])
             md_lines.append(
@@ -1414,6 +1869,21 @@ def generate_human_spot_check(
                 md_lines.append(f"  - 题干预览：{f['stem_preview']}")
             for note in f["check_notes"]:
                 md_lines.append(f"  - 核查要点：{note}")
+
+    md_lines.append("")
+    if not flagged:
+        md_lines.append("> 未发现高风险抽检项，建议快速通览版面后即可印发。")
+    else:
+        if p0_items:
+            md_lines.append("## P0 硬矛盾 / 必改错题")
+            _append_spot_items(p0_items)
+        else:
+            md_lines.append("## P0 硬矛盾 / 必改错题")
+            md_lines.append("> 无 P0 硬矛盾或必改错题。")
+        if p1_items:
+            md_lines.append("")
+            md_lines.append("## P1 定性 / 压轴 / 证明建议抽检")
+            _append_spot_items(p1_items)
 
     return {
         "json": json_payload,
