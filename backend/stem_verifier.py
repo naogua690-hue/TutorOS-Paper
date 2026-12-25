@@ -22,7 +22,10 @@ _CHOICE_SECTION_TYPES = frozenset({"choice", "reading", "cloze"})
 _VALID_CHOICE_LETTERS = frozenset({"A", "B", "C", "D"})
 _PROOF_RE = re.compile(r"(?:求证|证明(?:下列|结论)?|试证明|请证明)")
 _GEOMETRY_RE = re.compile(
-    r"(?:△|∠|⊙|⊥|∥|全等|相似|平行四边形|菱形|矩形|正方形|等腰三角形|直角三角形|圆周角|切线|勾股定理|三角形|四边形|梯形|垂线|中位线|角平分线)"
+    r"(?:△|∠|⊙|⊥|∥|≌|≅|∽"
+    r"|\\(?:triangle|bigtriangleup|angle|measuredangle|perp|parallel|nparallel|cong|odot|simeq)(?![A-Za-z])"
+    r"|[A-Z]{2,4}\s*\\sim(?![A-Za-z])\s*[A-Z]{2,4}"
+    r"|全等|相似|平行四边形|菱形|矩形|正方形|等腰三角形|直角三角形|圆周角|切线|勾股定理|三角形|四边形|梯形|垂线|中位线|角平分线|垂直平分线)"
 )
 _EXPERIMENT_RE = re.compile(
     r"(?:实验探究|探究实验|控制变量|实验装置|实验步骤|实验结论|实验现象|气密性|对照实验|对照组|误差分析|探究.{0,12}(?:因素|关系|规律|影响)|电路图|装置图)"
@@ -822,6 +825,7 @@ def compare_blind_solve_results(
 _REASON_LABELS: dict[str, str] = {
     "blind_mismatch": "盲解分歧",
     "blind_unsolvable": "盲解判定无解/缺条件",
+    "blind_needs_human": "盲解待人工复核",
     "gate_failure": "硬门槛告警",
     "finale_problem": "压轴高分题",
     "geometry_proof": "几何证明题",
@@ -838,6 +842,12 @@ def generate_human_spot_check(
     """Generate a concise 2-minute human spot-check checklist (both JSON and Markdown)."""
     items = list(_iter_questions(paper_doc))
     effective_gate = gate_report if gate_report is not None else verify_deterministic_gates(paper_doc)
+
+    # Index unparsed_blocks attached right after a question (e.g. "(1) 求证：..." lines kept by text_parser)
+    unparsed_by_qid: dict[str, list[str]] = {}
+    for ub in paper_doc.get("unparsed_blocks") or []:
+        if isinstance(ub, dict) and ub.get("after_id") and ub.get("raw"):
+            unparsed_by_qid.setdefault(str(ub["after_id"]), []).append(str(ub["raw"]))
 
     # Index gate issues by question_id / question_no
     gate_by_qid: dict[str, list[dict[str, Any]]] = {}
@@ -892,12 +902,15 @@ def generate_human_spot_check(
         q_no = it["question_no"]
         pts_val = _num(it["points"]) if it["points"] is not None else None
         text_no_ans = _question_full_text(it, include_answers=False)
+        extra_ub = unparsed_by_qid.get(qid)
+        if extra_ub:
+            text_no_ans = f"{text_no_ans}\n" + "\n".join(extra_ub)
         sec_and_text = f"{it['section_title']} {it['group_label']} {text_no_ans}"
 
         reasons: list[str] = []
         notes: list[str] = []
 
-        # 1. Blind solve divergence / unsolvable
+        # 1. Blind solve divergence / unsolvable / needs human review
         b_item = blind_by_qid.get(qid) or blind_by_qno.get(q_no)
         if b_item:
             b_status = b_item.get("status")
@@ -909,6 +922,15 @@ def generate_human_spot_check(
             elif b_status == "UNSOLVABLE":
                 reasons.append("blind_unsolvable")
                 notes.append(str(b_item.get("reason") or "盲解判定条件不足或无解"))
+            elif b_status == "NEEDS_HUMAN":
+                reasons.append("blind_needs_human")
+                b_reason = str(b_item.get("reason") or "盲解标记待人工复核").strip()
+                b_ans = str(b_item.get("blind_answer") or "").strip()
+                exp_ans = b_item.get("expected_answers")
+                if b_ans and exp_ans:
+                    notes.append(f"{b_reason}（参考答案={exp_ans} vs 盲解={b_ans}）")
+                else:
+                    notes.append(b_reason)
 
         # 2. Gate failures
         q_gates = gate_by_qid.get(qid) or gate_by_qno.get(q_no) or []

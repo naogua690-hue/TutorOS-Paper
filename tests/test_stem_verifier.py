@@ -288,13 +288,167 @@ def test_layer3_human_spot_check_identifies_finale_geometry_experiment_and_blind
     flagged_by_no = {it["question_no"]: set(it["reasons"]) for it in data["items"]}
     assert "blind_mismatch" in flagged_by_no[2]
     assert {"blind_unsolvable", "geometry_proof", "finale_problem"} <= flagged_by_no[4]
-    assert {"diagram_experiment", "finale_problem"} <= flagged_by_no[5]
+    assert {"blind_needs_human", "diagram_experiment", "finale_problem"} <= flagged_by_no[5]
     # Q1 and Q3 are clean low-risk matched items and should NOT clutter the 2-min checklist
     assert 1 not in flagged_by_no
     assert 3 not in flagged_by_no
 
     assert "# 人工" in md
     assert "盲解分歧" in md
+    assert "盲解待人工复核" in md
     assert "几何证明题" in md
     assert "带图实验探究题" in md
     assert "压轴高分题" in md
+
+
+def test_layer3_needs_human_always_enters_spot_check_and_latex_geometry_triggers_proof():
+    """Round 1 P1-1 & P1-2 regressions: NEEDS_HUMAN must never be silently dropped; LaTeX geometry symbols must trigger geometry_proof."""
+    doc = {
+        "meta": {"id": "r1_reg", "title": "八上数学几何回归卷", "subject_id": "math", "declared_total_score": 24},
+        "sections": [
+            {
+                "id": "s_sol",
+                "title": "解答题",
+                "section_type": "solution",
+                "score_each": 8,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {
+                                "id": "q_geo1",
+                                "number": 1,
+                                "qtype": "solution",
+                                "stem": r"已知点 $B, E, C, F$ 共线，$AB=DE$，$AC=DF$，$BE=CF$。(1) 求证：$\triangle ABC \cong \triangle DEF$；(2) 若 $\angle A=62^\circ$，求 $\angle F$。",
+                                "options": [],
+                                "answers": ["(1) 见解析；(2) 70°"],
+                                "explanation": "SSS",
+                                "points_value": 8,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                            {
+                                "id": "q_geo2",
+                                "number": 2,
+                                "qtype": "solution",
+                                "stem": r"过点 $B$ 作 $BE \perp AD$，过点 $C$ 作 $CF \perp AD$，且 $MN \parallel BC$，求证：$\triangle ACF \cong \triangle CBE$，并探究线段数量关系。",
+                                "options": [],
+                                "answers": ["(1) 见解析；(2) AF = CF + EF"],
+                                "explanation": "AAS",
+                                "points_value": 8,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                            {
+                                "id": "q_non_geo",
+                                "number": 3,
+                                "qtype": "solution",
+                                "stem": "某文具店购进甲、乙两种笔记本共 40 本，请说明最省钱方案并写出理由（注意不是证明题，也不含几何符号）。",
+                                "options": [],
+                                "answers": ["甲 20 本，乙 20 本，总利润 200 元，方案详见解析步骤说明。"],
+                                "explanation": "一次函数最值",
+                                "points_value": 8,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+    blind_results = [
+        {"question_no": 1, "answer": "(1) 见解析；(2) 70°", "status": "SOLVED"},
+        {
+            "question_no": 2,
+            "answer": "(1) 见解析；(2) AF^2 = CF^2 + EF^2",
+            "status": "NEEDS_HUMAN",
+            "reasoning": "主观/证明/长答案题存在表述差异，转入人工抽检。",
+        },
+        {
+            "question_no": 3,
+            "answer": "甲 20 本，乙 20 本，利润 200 元",
+            "status": "NEEDS_HUMAN",
+            "reasoning": "应用题表述差异，需人工复核。",
+        },
+    ]
+    cmp_res = compare_blind_solve_results(doc, blind_results)
+    assert cmp_res["counts"]["NEEDS_HUMAN"] == 2
+
+    spot = generate_human_spot_check(doc, blind_report=cmp_res)
+    by_no = {it["question_no"]: it for it in spot["json"]["items"]}
+
+    # P1-2: Q1 and Q2 with LaTeX \triangle / \angle / \perp / \parallel / \cong + 求证 must be flagged geometry_proof
+    assert "geometry_proof" in by_no[1]["reasons"]
+    assert "geometry_proof" in by_no[2]["reasons"]
+    # Non-geometry prose containing "证明" without geometry symbols must NOT trigger geometry_proof
+    assert "geometry_proof" not in by_no[3]["reasons"]
+
+    # P1-1: Both NEEDS_HUMAN questions (Q2 and Q3) MUST enter the Layer 3 spot-check list with clear labels & notes
+    assert "blind_needs_human" in by_no[2]["reasons"]
+    assert "盲解待人工复核" in by_no[2]["reason_labels"]
+    assert any("AF^2 = CF^2 + EF^2" in n for n in by_no[2]["check_notes"])
+    assert "blind_needs_human" in by_no[3]["reasons"]
+    assert "盲解待人工复核" in spot["markdown"]
+
+    # Also verify unparsed_blocks attached via after_id trigger geometry_proof while numeric range 0\sim 0.6 does not
+    doc_with_ub = {
+        "meta": {"id": "r1_ub", "title": "附带 unparsed_blocks 回归", "subject_id": "math"},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "解答题",
+                "section_type": "solution",
+                "score_each": 8,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {
+                                "id": "q_19",
+                                "number": 1,
+                                "qtype": "solution",
+                                "stem": "已知点 B, E, C, F 共线，AB=DE，AC=DF，BE=CF。",
+                                "options": [],
+                                "answers": ["见解析"],
+                                "explanation": "",
+                                "points_value": 8,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                            {
+                                "id": "q_range",
+                                "number": 2,
+                                "qtype": "solution",
+                                "stem": r"选用量程 $0\sim 0.6\,\text{A}$ 的电流表，说明该实验可以证明结论。",
+                                "options": [],
+                                "answers": ["略"],
+                                "explanation": "",
+                                "points_value": 6,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+        "unparsed_blocks": [
+            {"after_id": "q_19", "raw": r"(1) 求证：$\triangle ABC \cong \triangle DEF$；"},
+        ],
+    }
+    ub_spot = generate_human_spot_check(doc_with_ub)
+    ub_by_no = {it["question_no"]: set(it["reasons"]) for it in ub_spot["json"]["items"]}
+    assert "geometry_proof" in ub_by_no[1]
+    assert "geometry_proof" not in ub_by_no.get(2, set())
+
