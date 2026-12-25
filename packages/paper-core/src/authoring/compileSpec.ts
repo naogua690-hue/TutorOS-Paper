@@ -6,7 +6,7 @@ import {
   STAGE_LABELS,
   type EducationStage,
 } from "./data/scopes/stages.ts";
-import { resolveBlueprint } from "./resolveBlueprint.ts";
+import { normalizeAuthoringSubject, resolveBlueprint } from "./resolveBlueprint.ts";
 import type {
   AuthoringInput,
   ComputedGroupRange,
@@ -15,6 +15,7 @@ import type {
   PaperSpecGroup,
   PaperSpecScope,
   PaperSpecSummary,
+  SocialSubjectMix,
 } from "./types.ts";
 
 export interface DefaultScopeInfo {
@@ -24,6 +25,7 @@ export interface DefaultScopeInfo {
   units: string[];
   forbiddenTopics: string[];
   notes: string[];
+  templateNote?: string;
 }
 
 /**
@@ -45,6 +47,7 @@ export function resolveDefaultScope(
       units: gradeScope.units ? [...gradeScope.units] : [],
       forbiddenTopics: [...gradeScope.forbiddenTopics],
       notes: [...gradeScope.notes],
+      ...(gradeScope.templateNote ? { templateNote: gradeScope.templateNote } : {}),
     };
   }
   const ceiling = resolveStageCeiling(subjectId, grade, requirement);
@@ -104,6 +107,28 @@ function groupCount(g: PaperSpecGroup): number | null {
  * - L2: Fine-grained junior-high 5-subject semester cards (7a-9b)
  * - L3: Teacher scopeOverride (selectedUnits, extraForbiddenTopics, focusNote)
  */
+function extractSocialMixFromRequirement(requirement?: string): SocialSubjectMix | undefined {
+  const req = (requirement || "").trim();
+  if (!req) return undefined;
+  const parsePct = (re: RegExp): number | undefined => {
+    const m = re.exec(req);
+    if (!m) return undefined;
+    const n = Number(m[1]);
+    return Number.isFinite(n) && n >= 0 && n <= 100 ? n : undefined;
+  };
+  const historyRatio = parsePct(/历史\s*(?:占|约|比例)?\s*(\d{1,3})\s*(?:%|分)/);
+  const geographyRatio = parsePct(/地理\s*(?:占|约|比例)?\s*(\d{1,3})\s*(?:%|分)/);
+  const moralityRatio = parsePct(/(?:道法|道德与法治|法治)\s*(?:占|约|比例)?\s*(\d{1,3})\s*(?:%|分)/);
+  if (historyRatio === undefined && geographyRatio === undefined && moralityRatio === undefined) {
+    return undefined;
+  }
+  return {
+    ...(historyRatio !== undefined ? { historyRatio } : {}),
+    ...(geographyRatio !== undefined ? { geographyRatio } : {}),
+    ...(moralityRatio !== undefined ? { moralityRatio } : {}),
+  };
+}
+
 function buildScope(input: AuthoringInput): PaperSpecScope | undefined {
   const scope: PaperSpecScope = {};
   if (input.edition?.trim()) scope.edition = input.edition.trim();
@@ -144,6 +169,31 @@ function buildScope(input: AuthoringInput): PaperSpecScope | undefined {
 
   if (defaultScope?.notes.length) {
     scope.notes = [...defaultScope.notes];
+  }
+
+  if (defaultScope?.templateNote) {
+    scope.templateNote = defaultScope.templateNote;
+  }
+
+  if (normalizeAuthoringSubject(input.subjectId) === "social") {
+    const parsedFromReq = extractSocialMixFromRequirement(input.requirement);
+    const mergedMix: SocialSubjectMix = {
+      ...(parsedFromReq ?? {}),
+      ...(input.socialMix ?? {}),
+    };
+    const hasMix =
+      typeof mergedMix.historyRatio === "number" ||
+      typeof mergedMix.geographyRatio === "number" ||
+      typeof mergedMix.moralityRatio === "number" ||
+      Boolean(mergedMix.scopeNote?.trim());
+    if (hasMix) {
+      scope.socialMix = {
+        ...(typeof mergedMix.historyRatio === "number" ? { historyRatio: mergedMix.historyRatio } : {}),
+        ...(typeof mergedMix.geographyRatio === "number" ? { geographyRatio: mergedMix.geographyRatio } : {}),
+        ...(typeof mergedMix.moralityRatio === "number" ? { moralityRatio: mergedMix.moralityRatio } : {}),
+        ...(mergedMix.scopeNote?.trim() ? { scopeNote: mergedMix.scopeNote.trim() } : {}),
+      };
+    }
   }
 
   return Object.keys(scope).length > 0 ? scope : undefined;

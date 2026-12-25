@@ -46,9 +46,16 @@ SYSTEM_BASE_V2 = """你是教师的命题助手。严格遵循用户消息中的
 - sections：大题数组。每个大题含 name（不含序号）、type（题型代码）、points（单道小题默认分值，严禁填整大题总分）、instruction（简洁作答要求）、questions（小题数组）。共享短文/材料的大题另附 passage 字符串（每篇独立成组）。
 - 每道小题含 stem（不含题号）、explanation（简明解法与依据）、answer（与解析一致的最终答案）。同一大题内若小题分值不等，须在对应小题显式填写数字字段 points。写作题与主观大题另附 rubric 字符串数组（简明采分点，采分点分值之和等于该题分值）。判断题 type 填 true_false 且不附 options；选择题附 options 字符串数组（不带字母前缀），answer 填对应大写字母。多空答案用 | 分隔，公式用 $ 包围，JSON 字符串内引语使用单引号或转义 \\\"。
 可用题型代码：""" + ", ".join(sorted(KNOWN_SECTION_TYPES)) + """
-配图协议（仅确需配图时按需使用，纯文字题严禁配图）：数学/理科/社会确需配图时，在小题或共享材料大题上附 diagram 对象。可用 kind：triangle、quadrilateral、circle、number_line、function、conic、solid_geometry、force_diagram、bar、line、pie，可附简短中文 alt。严禁为不支持的地图、洋流、电路图或化学装置图写出悬空“如图所示”引图语；几何图严禁提前标出待证结论。
+配图协议（软引导，按需配图、不做硬配额）：数学、物理/科学、社会/地理中凡适合图示表达的几何、函数、数轴、力学受力或统计图表题，建议在对应小题或共享材料大题上附 diagram JSON 对象，系统会自动渲染为黑白矢量题图（纯文字题无需强行配图）。支持以下 11 种内置黑白矢量图 kind：
+- 平面/立体几何：triangle、quadrilateral、circle、solid_geometry
+- 坐标/代数函数：number_line、function、conic
+- 力学分析：force_diagram
+- 统计图表：bar、line、pie
+可附简短中文 alt。严禁为不支持的电路图、地图、洋流、气压带或化学实验装置图写出“如图所示/下图为”等悬空引图语；无法用上述 11 类表达时须改写为自洽纯文字或结构化表格。几何图严禁提前标出待证结论。
 极简示例：
 - {"kind":"triangle","construct":{"type":"isosceles_triangle","base":6,"height":5},"labels":["A","B","C"],"derived_points":[{"name":"D","kind":"midpoint","of":"BC"}],"extra_segments":["AD"]}
+- {"kind":"function","expression":"2*x - 1","x_range":[-3,4],"y_range":[-4,5],"points":[{"x":0,"y":-1,"label":"B"},{"x":2,"y":3,"label":"A"}]}
+- {"kind":"number_line","min":-4,"max":5,"intervals":[{"from":-1,"to":3,"left_closed":true,"right_closed":false}]}
 - {"kind":"force_diagram","scene":"incline","angle":30,"forces":[{"label":"G","angle":-90},{"label":"N","angle":120},{"label":"f","angle":30}]}（forces 数组必填完整，后端自动剥离学生卷箭头）
 - {"kind":"bar","labels":["甲","乙","丙"],"values":[12,18,9],"y_label":"人数"}"""
 
@@ -912,6 +919,233 @@ def _infer_subjective_question_points(q: dict) -> float | None:
     return None
 
 
+_EMBEDDED_OPT_LINE_RE = re.compile(r"^\s*([A-H])\s*[.．、:：]\s*(.+?)\s*$")
+_INLINE_OPT_SEQ_RE = re.compile(
+    r"(?:^|(?<=[\s）)？?。：:]))([A-H])\s*[.．、:：]\s*"
+)
+_OPTION_PREFIX_RE = re.compile(r"^\s*([A-H])\s*[.．、:：]\s*")
+_SUBPART_LINE_START_RE = re.compile(r"^\s*[（(]\s*\d{1,2}\s*[）)]")
+
+
+def _norm_opt_text(text: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKC", str(text or "")).strip()
+    s = _OPTION_PREFIX_RE.sub("", s).strip()
+    return re.sub(r"\s+", "", s).lower()
+
+
+def _strip_opt_prefix(text: str) -> tuple[str | None, str]:
+    raw = unescape_literal_newlines(str(text or "")).strip()
+    m = _OPTION_PREFIX_RE.match(raw)
+    if m:
+        return m.group(1), raw[m.end():].strip()
+    return None, raw
+
+
+def _extract_embedded_options(stem: str) -> tuple[str, list[tuple[str, str]]]:
+    """Extract a trailing or inline A./B./C./D. option block embedded inside stem."""
+    raw = unescape_literal_newlines(str(stem or "")).replace("\r", "").strip()
+    if not raw:
+        return raw, []
+    # 1. Multiline embedded options block at the end of stem
+    raw_lines = raw.splitlines()
+    opt_lines: list[tuple[str, str]] = []
+    cut_idx = len(raw_lines)
+    for idx in range(len(raw_lines) - 1, -1, -1):
+        stripped = raw_lines[idx].strip()
+        if not stripped:
+            if opt_lines:
+                cut_idx = idx
+            continue
+        m = _EMBEDDED_OPT_LINE_RE.match(stripped)
+        if m:
+            opt_lines.append((m.group(1), m.group(2).strip()))
+            cut_idx = idx
+        else:
+            break
+    if len(opt_lines) >= 2:
+        opt_lines.reverse()
+        expected = [chr(65 + k) for k in range(len(opt_lines))]
+        if [k for k, _ in opt_lines] == expected:
+            cleaned = "\n".join(raw_lines[:cut_idx]).rstrip()
+            return cleaned, opt_lines
+
+    # 2. Inline embedded options (e.g. "...（ ） A. xxx  B. yyy  C. zzz  D. www")
+    matches = list(_INLINE_OPT_SEQ_RE.finditer(raw))
+    if len(matches) >= 3:
+        # Find the last contiguous sequence starting with A, B, C...
+        for start_i in range(len(matches) - 2, -1, -1):
+            if matches[start_i].group(1) != "A":
+                continue
+            seq = [matches[start_i]]
+            for j in range(start_i + 1, len(matches)):
+                expected_letter = chr(65 + len(seq))
+                if matches[j].group(1) == expected_letter:
+                    seq.append(matches[j])
+                else:
+                    break
+            if len(seq) >= 3:
+                prefix = raw[: seq[0].start()].rstrip()
+                parsed: list[tuple[str, str]] = []
+                for idx, m_item in enumerate(seq):
+                    seg_end = seq[idx + 1].start() if idx + 1 < len(seq) else len(raw)
+                    body = raw[m_item.end() : seg_end].strip()
+                    parsed.append((m_item.group(1), body))
+                if all(t for _, t in parsed):
+                    return prefix, parsed
+    return raw, []
+
+
+def _remap_choice_answer_and_expl(
+    answer: str,
+    explanation: str,
+    mapping: dict[str, str],
+) -> tuple[str, str]:
+    """Remap choice answer keys and explanation option letter references using old->new mapping."""
+    if not mapping or all(k == v for k, v in mapping.items()):
+        return answer, explanation
+
+    def _map_ans_token(tok: str) -> str:
+        s = tok.strip()
+        up = s.upper()
+        if up in mapping:
+            return mapping[up]
+        if up and all(ch in mapping for ch in up):
+            return "".join(sorted({mapping[ch] for ch in up}))
+        return s
+
+    new_answer = "|".join(_map_ans_token(p) for p in str(answer or "").split("|")) if answer else ""
+    new_expl = str(explanation or "")
+    if new_expl:
+        from backend.print_rules import _remap_explanation_letters
+        abcd_map = {k: v for k, v in mapping.items() if k in "ABCD"}
+        if set(mapping.keys()) <= set("ABCD") and len(abcd_map) == 4 and all(v in "ABCD" for v in abcd_map.values()):
+            new_expl = _remap_explanation_letters(new_expl, abcd_map)
+        else:
+            # General A-H option reference remapper when extra duplicated options shift keys (e.g. E->D)
+            def _repl_ref(m: re.Match) -> str:
+                prefix = m.group(1) or ""
+                letter = m.group(2)
+                suffix = m.group(3) or ""
+                return prefix + mapping.get(letter, letter) + suffix
+
+            new_expl = re.sub(
+                r"((?:选项|故选|应选|所以选|因此选|本题选|正确答案[是为]|答案[是为]|排除|选择)\s*)([A-H])(?![A-Za-z0-9])()",
+                _repl_ref,
+                new_expl,
+            )
+            new_expl = re.sub(
+                r"(?<![A-Za-z0-9])()([A-H])(\s*(?:项|选项|正确|错误|不符|符合))",
+                _repl_ref,
+                new_expl,
+            )
+    return new_answer, new_expl
+
+
+def _reconcile_question_options(
+    raw_stem: str,
+    raw_options: list,
+    q_answer: str,
+    q_expl: str,
+    q_no: int,
+) -> tuple[str, list[str], str, str, list[str], list[tuple[str, str]]]:
+    """Canonicalize options from stem + options array.
+    - Deduplicates identical copies (and extra duplicate entries with answer/explanation remapping).
+    - Fails closed (P0 warning + preserves conflicting entries) on substantive conflict.
+    Returns (clean_stem, canonical_options, new_answer, new_expl, warnings, conflict_extra_opts).
+    """
+    notes: list[str] = []
+    clean_stem, stem_opts = _extract_embedded_options(raw_stem)
+    arr_pairs: list[tuple[str, str]] = []
+    if isinstance(raw_options, list):
+        for idx, item in enumerate(raw_options):
+            explicit_k, txt = _strip_opt_prefix(item)
+            arr_pairs.append((explicit_k or chr(65 + idx), txt))
+
+    # Check internal duplicate keys / texts inside raw_options itself (e.g. 8 items = A-D repeated twice)
+    if arr_pairs:
+        key_seen: dict[str, str] = {}
+        internal_conflict = False
+        internal_conflict_extra: list[tuple[str, str]] = []
+        dedup_pairs: list[tuple[str, str]] = []
+        old_to_new: dict[str, str] = {}
+        norm_to_new_key: dict[str, str] = {}
+        for idx, (k, txt) in enumerate(arr_pairs):
+            n_txt = _norm_opt_text(txt)
+            orig_slot = chr(65 + idx) if idx < 8 else k
+            if k in key_seen:
+                if _norm_opt_text(key_seen[k]) != n_txt:
+                    internal_conflict = True
+                    internal_conflict_extra.append((k, txt))
+                    notes.append(
+                        f"[P0] 第 {q_no} 题 options 数组中选项 {k} 存在两套冲突内容（“{key_seen[k][:24]}” vs “{txt[:24]}”），已阻断静默合并，请人工核对。"
+                    )
+                else:
+                    # Identical duplicate key copy: map old slot to existing key
+                    old_to_new[orig_slot] = k
+                continue
+            key_seen[k] = txt
+            if n_txt and n_txt in norm_to_new_key and len(arr_pairs) > 4:
+                old_to_new[k] = norm_to_new_key[n_txt]
+                old_to_new[orig_slot] = norm_to_new_key[n_txt]
+                continue
+            new_k = chr(65 + len(dedup_pairs))
+            dedup_pairs.append((new_k, txt))
+            old_to_new[k] = new_k
+            old_to_new[orig_slot] = new_k
+            if n_txt:
+                norm_to_new_key[n_txt] = new_k
+        if internal_conflict:
+            return clean_stem if not stem_opts else unescape_literal_newlines(str(raw_stem or "")).strip(), [t for _, t in dedup_pairs], q_answer, q_expl, notes, internal_conflict_extra
+        if len(dedup_pairs) < len(arr_pairs):
+            q_answer, q_expl = _remap_choice_answer_and_expl(q_answer, q_expl, old_to_new)
+            notes.append(f"第 {q_no} 题检测到重复选项，已自动去重并同步校准答案与解析。")
+            arr_pairs = dedup_pairs
+
+    if stem_opts and not arr_pairs:
+        return clean_stem, [t for _, t in stem_opts], q_answer, q_expl, notes, []
+    if arr_pairs and not stem_opts:
+        return unescape_literal_newlines(str(raw_stem or "")).replace("\r", "").strip(), [t for _, t in arr_pairs], q_answer, q_expl, notes, []
+    if not stem_opts and not arr_pairs:
+        return unescape_literal_newlines(str(raw_stem or "")).replace("\r", "").strip(), [], q_answer, q_expl, notes, []
+
+    # Both stem_opts and arr_pairs exist: compare key-by-key
+    arr_by_key = {k: t for k, t in arr_pairs}
+    diffs: list[str] = []
+    if len(stem_opts) != len(arr_pairs):
+        diffs.append(f"项数不同（题干 {len(stem_opts)} 项 vs options {len(arr_pairs)} 项）")
+    for sk, st in stem_opts:
+        if sk not in arr_by_key:
+            diffs.append(f"缺 {sk}")
+        elif _norm_opt_text(st) != _norm_opt_text(arr_by_key[sk]):
+            diffs.append(f"{sk} 冲突")
+    if not diffs:
+        # Exact identical copy embedded in stem: safely strip duplicate from stem
+        return clean_stem, [t for _, t in arr_pairs], q_answer, q_expl, notes, []
+
+    # Substantive conflict -> Fail-Closed P0! Never silently discard or guess.
+    notes.append(
+        f"[P0] 第 {q_no} 题题干内嵌选项与 options 数组存在冲突（{'、'.join(diffs[:4])}），已阻断静默覆盖，请人工核对。"
+    )
+    return clean_stem, [t for _, t in arr_pairs], q_answer, q_expl, notes, stem_opts
+
+
+def _format_stem_preserving_subparts(stem: str, allow_subparts: bool) -> str:
+    """Format multiline stem for paste protocol while keeping subpart lines unindented."""
+    text = unescape_literal_newlines(str(stem or "")).strip().replace("\r", "")
+    if not text or "\n" not in text:
+        return text
+    out_lines: list[str] = []
+    for idx, ln in enumerate(text.splitlines()):
+        if idx == 0:
+            out_lines.append(ln)
+        elif allow_subparts and _SUBPART_LINE_START_RE.match(ln):
+            out_lines.append(ln.lstrip())
+        else:
+            out_lines.append("  " + ln)
+    return "\n".join(out_lines)
+
+
 def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
     try:
         data = _loads_json_tolerant(raw)
@@ -1129,12 +1363,44 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                         warnings.append(
                             f"大题“{sec_name}”第 {q_idx + 1} 题缺少显式分值，已按采分点合计自动校准为 {_fmt_points(cand_pts)} 分，请核对。"
                         )
+            # Pre-reconcile canonical options BEFORE balance_choices so stem-embedded options
+            # are deduplicated cleanly (or fail-closed on conflict) prior to any shuffling.
+            reconciled_meta: dict[int, tuple[str, list[str], list[tuple[str, str]]]] = {}
+            q_preview_no = number
+            for q_idx, q in enumerate(questions):
+                if not isinstance(q, dict):
+                    continue
+                q_preview_no += 1
+                raw_q_opts = q.get("options") or []
+                if not isinstance(raw_q_opts, list):
+                    raise ValueError
+                if kind == "true_false":
+                    continue
+                raw_q_stem = str(q.get("stem") or "")
+                raw_q_ans = field(q.get("answer"))
+                raw_q_expl = field(q.get("explanation"))
+                c_stem, c_opts, c_ans, c_expl, c_notes, conflict_extra = _reconcile_question_options(
+                    raw_q_stem, raw_q_opts, raw_q_ans, raw_q_expl, q_preview_no
+                )
+                warnings.extend(c_notes)
+                q["stem"] = c_stem
+                q["options"] = c_opts
+                if c_ans != raw_q_ans:
+                    q["answer"] = c_ans
+                if c_expl != raw_q_expl:
+                    q["explanation"] = c_expl
+                reconciled_meta[q_idx] = (c_stem, c_opts, conflict_extra)
+
             # P2-02: deterministically balance independent 4-option single-choice answers per section (no B,B,B,B runs).
             from backend.print_rules import balance_choices
             choice_rows = []
             choice_targets = []
-            for q in questions:
+            for q_idx, q in enumerate(questions):
                 if not isinstance(q, dict):
+                    continue
+                _, _, conflict_extra = reconciled_meta.get(q_idx, ("", [], []))
+                if conflict_extra:
+                    # Never shuffle a question with conflicting option sets.
                     continue
                 q_opts = q.get("options") or []
                 q_ans = str(q.get("answer") or "").strip().upper()
@@ -1169,7 +1435,8 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                     q_pts = inferred_q_points[q_idx]
                 effective_pts = q_pts if q_pts is not None else sec_points_num
                 score += effective_pts
-                q_stem = field(q["stem"])
+                allow_subparts = kind not in {"choice", "true_false", "cloze", "grammar", "word_bank", "writing"}
+                q_stem = _format_stem_preserving_subparts(q["stem"], allow_subparts=allow_subparts)
                 q_answer = field(q.get("answer"))
                 q_expl = field(q.get("explanation"))
                 if not q_answer:
@@ -1202,6 +1469,20 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                         q_stem = re.sub(r"^如图(?:所示)?[，,、]\s*", "", q_stem)
                 warnings.extend(lint_student_question(number, q_stem, kind, sec_instr))
                 lines.append(f"{number}. " + q_stem)
+                raw_subparts = q.get("subparts")
+                if isinstance(raw_subparts, list) and raw_subparts and allow_subparts:
+                    for sp_idx, sp in enumerate(raw_subparts, 1):
+                        if isinstance(sp, dict):
+                            sp_text = unescape_literal_newlines(str(sp.get("stem") or sp.get("text") or "")).strip()
+                            sp_pts = sp.get("points") if sp.get("points") not in (None, "") else sp.get("points_value")
+                        else:
+                            sp_text = unescape_literal_newlines(str(sp or "")).strip()
+                            sp_pts = None
+                        if not sp_text:
+                            continue
+                        sp_text = re.sub(r"^\s*[（(]\s*\d{1,2}\s*[）)]\s*", "", sp_text)
+                        pts_suffix = f"（{_fmt_points(float(sp_pts))}分）" if sp_pts not in (None, "") and not re.search(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]\s*$", sp_text) else ""
+                        lines.append(f"({sp_idx}) {sp_text}{pts_suffix}")
                 if q_pts is not None:
                     lines.append("分值：" + _fmt_points(q_pts))
                 if sec_diagram_item is not None:
@@ -1220,6 +1501,10 @@ def unpack(raw, limits=None, *, raw_requirement="", save_asset=None):
                     options = []
                 for i, option in enumerate(options):
                     lines.append(chr(65 + i) + ". " + field(option))
+                _, _, conflict_extra = reconciled_meta.get(q_idx, ("", [], []))
+                if conflict_extra:
+                    for ck, ct in conflict_extra:
+                        lines.append(f"{ck}. {field(ct)}")
                 lines.extend(["答案：" + q_answer, "解析：" + q_expl])
                 rubric_items = _parse_rubric_items(q.get("rubric"))
                 if rubric_items:

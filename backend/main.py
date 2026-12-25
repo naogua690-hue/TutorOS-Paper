@@ -247,6 +247,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             raw_requirement=body.get("raw_requirement"),
             save_asset=store.save_asset,
             authoring_v2=bool(body.get("authoring_v2")),
+            reasoning_override=body.get("reasoning_override") if isinstance(body.get("reasoning_override"), bool) else None,
         )
 
     @app.post("/api/design/{task}")

@@ -10,6 +10,7 @@ export const ZHEJIANG_CHINESE_BLUEPRINTS: RegionSpecV2[] = [
     applicableYear: "2025-2026",
     source: "浙江省初中语文常规笔试结构（积累20+现代文阅读30+古诗文阅读20+写作50=120分）",
     sourceStatus: "verified",
+    templateNote: "默认参考模板（可按本校进度调整）",
     sections: [
       {
         id: "s_chn_accum",

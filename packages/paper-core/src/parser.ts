@@ -379,10 +379,240 @@ export function parsePasteTextOffline(
     return currentSection;
   }
 
+  const NON_SUBPART_SECTION_TYPES = new Set(["choice", "true_false", "cloze", "grammar", "word_bank", "writing"]);
+  const NUM_SUBPART_START_RE = /^[（(]\s*\d{1,2}\s*[）)]/;
+  const OPT_NORM_PREFIX_RE = /^\s*[A-H]\s*[.．、:：]\s*/;
+  const EMBEDDED_OPT_LINE_RE = /^\s*([A-H])\s*[.．、:：]\s*(.+?)\s*$/;
+  const INLINE_OPT_SEQ_RE = /(?:^|(?<=[\s）)？?。：:]))([A-H])\s*[.．、:：]\s*/g;
+
+  function normOptCmp(text: string): string {
+    return String(text || "")
+      .normalize("NFKC")
+      .trim()
+      .replace(OPT_NORM_PREFIX_RE, "")
+      .replace(/\s+/g, "")
+      .toLowerCase();
+  }
+
+  function extractStemEmbeddedOpts(stem: string): { stem: string; opts: Array<{ key: OptionKey; text: string }> } {
+    const raw = String(stem || "").replace(/\r/g, "").trim();
+    if (!raw) return { stem: raw, opts: [] };
+    const rawLines = raw.split("\n");
+    const found: Array<{ key: OptionKey; text: string }> = [];
+    let cut = rawLines.length;
+    for (let idx = rawLines.length - 1; idx >= 0; idx -= 1) {
+      const st = rawLines[idx].trim();
+      if (!st) {
+        if (found.length) cut = idx;
+        continue;
+      }
+      const mm = EMBEDDED_OPT_LINE_RE.exec(st);
+      if (mm) {
+        found.push({ key: mm[1] as OptionKey, text: mm[2].trim() });
+        cut = idx;
+      } else {
+        break;
+      }
+    }
+    if (found.length >= 2) {
+      found.reverse();
+      const expected = found.every((o, k) => o.key === String.fromCharCode(65 + k));
+      if (expected) {
+        return { stem: rawLines.slice(0, cut).join("\n").trimEnd(), opts: found };
+      }
+    }
+    const matches = [...raw.matchAll(INLINE_OPT_SEQ_RE)];
+    if (matches.length >= 3) {
+      for (let startI = matches.length - 3; startI >= 0; startI -= 1) {
+        if (matches[startI][1] !== "A") continue;
+        const seq = [matches[startI]];
+        for (let j = startI + 1; j < matches.length; j += 1) {
+          if (matches[j][1] === String.fromCharCode(65 + seq.length)) {
+            seq.push(matches[j]);
+          } else {
+            break;
+          }
+        }
+        if (seq.length >= 3) {
+          const prefix = raw.slice(0, seq[0].index ?? 0).trimEnd();
+          const parsed: Array<{ key: OptionKey; text: string }> = seq.map((mItem, k) => {
+            const startPos = (mItem.index ?? 0) + mItem[0].length;
+            const endPos = k + 1 < seq.length ? (seq[k + 1].index ?? raw.length) : raw.length;
+            return { key: mItem[1] as OptionKey, text: raw.slice(startPos, endPos).trim() };
+          });
+          if (parsed.every((p) => Boolean(p.text))) {
+            return { stem: prefix, opts: parsed };
+          }
+        }
+      }
+    }
+    return { stem: raw, opts: [] };
+  }
+
+  function remapChoiceRefs(qObj: Question, mapping: Map<string, OptionKey>): void {
+    let changed = false;
+    for (const [k, v] of mapping.entries()) {
+      if (k !== v) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    qObj.answers = qObj.answers.map((a) => {
+      const s = String(a).trim();
+      const up = s.toUpperCase();
+      if (mapping.has(up)) return mapping.get(up)!;
+      if (up && [...up].every((ch) => mapping.has(ch))) {
+        return [...new Set([...up].map((ch) => mapping.get(ch)!))].sort().join("");
+      }
+      return s;
+    });
+    if (qObj.explanation) {
+      qObj.explanation = qObj.explanation
+        .replace(
+          /((?:选项|故选|应选|所以选|因此选|本题选|正确答案[是为]|答案[是为]|排除|选择)\s*)([A-H])(?![A-Za-z0-9])/g,
+          (_all, p1: string, l: string) => p1 + (mapping.get(l) ?? l),
+        )
+        .replace(
+          /(?<![A-Za-z0-9])([A-H])(\s*(?:项|选项|正确|错误|不符|符合))/g,
+          (_all, l: string, p2: string) => (mapping.get(l) ?? l) + p2,
+        );
+    }
+  }
+
+  const INLINE_SUBPART_SPLIT_RE = /(?:^|(?<=[\s。：:；;？?！!\n]))[（(]\s*([1-9]\d?)\s*[）)]\s*/g;
+
+  function splitInlineSubparts(stem: string): { lead: string; parts: string[] } {
+    const s = String(stem || "").trim();
+    if (!s) return { lead: s, parts: [] };
+    const matches = [...s.matchAll(INLINE_SUBPART_SPLIT_RE)];
+    if (matches.length < 2) return { lead: s, parts: [] };
+    for (let startI = 0; startI < matches.length - 1; startI += 1) {
+      if (Number.parseInt(matches[startI][1], 10) !== 1) continue;
+      const seq = [matches[startI]];
+      for (let j = startI + 1; j < matches.length; j += 1) {
+        if (Number.parseInt(matches[j][1], 10) === seq.length + 1) {
+          seq.push(matches[j]);
+        } else {
+          break;
+        }
+      }
+      if (seq.length >= 2) {
+        const lead = s.slice(0, seq[0].index ?? 0).trimEnd();
+        const partsOut: string[] = [];
+        for (let idx = 0; idx < seq.length; idx += 1) {
+          const mItem = seq[idx];
+          const segStart = (mItem.index ?? 0) + mItem[0].length;
+          const segEnd = idx + 1 < seq.length ? (seq[idx + 1].index ?? s.length) : s.length;
+          const body = s.slice(segStart, segEnd).trim();
+          if (body) partsOut.push(body);
+        }
+        if (partsOut.length >= 2) return { lead, parts: partsOut };
+      }
+    }
+    return { lead: s, parts: [] };
+  }
+
   function finalizeQuestion(): void {
     if (currentQuestion !== null) {
       const secType = currentSection ? currentSection.section_type : "general";
-      const opts = currentQuestion.options;
+      let opts = currentQuestion.options;
+      if (secType !== "true_false" && currentQuestion.stem) {
+        const extracted = extractStemEmbeddedOpts(currentQuestion.stem);
+        if (extracted.opts.length > 0) {
+          if (opts.length === 0) {
+            currentQuestion.stem = extracted.stem;
+            currentQuestion.options = extracted.opts;
+            opts = currentQuestion.options;
+          } else {
+            const optMap = new Map(opts.map((o) => [o.key, o.text]));
+            const diffs: string[] = [];
+            if (extracted.opts.length !== opts.length) diffs.push("项数不一致");
+            for (const so of extracted.opts) {
+              const existing = optMap.get(so.key);
+              if (existing === undefined || normOptCmp(so.text) !== normOptCmp(existing)) {
+                diffs.push(so.key);
+              }
+            }
+            if (diffs.length === 0) {
+              currentQuestion.stem = extracted.stem;
+              parseWarnings.push({
+                level: "warning",
+                code: "option_deduped",
+                entity_id: currentQuestion.id,
+                field: "options",
+                message: `题目 ${currentQuestion.id} 题干重复内嵌了与选项列表一致的选项，已自动去重。`,
+              });
+            } else {
+              const qSpan = currentQuestion.span ?? { source_id: sourceId, start: 0, end: 1 };
+              const reason = `题目 ${currentQuestion.id} 存在冲突选项（题干内嵌选项与选项列表冲突：${diffs.slice(0, 4).join("/")}）`;
+              unparsedBlocks.push({
+                span: { ...qSpan },
+                raw: currentQuestion.stem,
+                after_id: currentQuestion.id,
+                reason,
+              });
+              parseWarnings.push({
+                level: "error",
+                code: "option_conflict",
+                entity_id: currentQuestion.id,
+                field: "options",
+                message: `${reason}，已阻断静默覆盖，请人工核对。`,
+              });
+            }
+          }
+        }
+      }
+      if (opts.length > 4) {
+        const normSeen = new Map<string, OptionKey>();
+        const deduped: Array<{ key: OptionKey; text: string }> = [];
+        const keyMap = new Map<string, OptionKey>();
+        for (const o of opts) {
+          const nt = normOptCmp(o.text);
+          if (nt && normSeen.has(nt)) {
+            keyMap.set(o.key, normSeen.get(nt)!);
+            continue;
+          }
+          const newK = String.fromCharCode(65 + deduped.length) as OptionKey;
+          deduped.push({ key: newK, text: o.text });
+          keyMap.set(o.key, newK);
+          if (nt) normSeen.set(nt, newK);
+        }
+        if (deduped.length >= 2 && deduped.length < opts.length) {
+          currentQuestion.options = deduped;
+          opts = deduped;
+          remapChoiceRefs(currentQuestion, keyMap);
+          parseWarnings.push({
+            level: "warning",
+            code: "option_deduped",
+            entity_id: currentQuestion.id,
+            field: "options",
+            message: `题目 ${currentQuestion.id} 存在重复选项，已自动去重并重映射答案与解析。`,
+          });
+        }
+      }
+      if (
+        currentQuestion.subparts.length === 0 &&
+        opts.length === 0 &&
+        !NON_SUBPART_SECTION_TYPES.has(secType) &&
+        currentQuestion.stem
+      ) {
+        const splitRes = splitInlineSubparts(currentQuestion.stem);
+        if (splitRes.parts.length >= 2) {
+          currentQuestion.stem = splitRes.lead;
+          for (const rawPt of splitRes.parts) {
+            partSeq += 1;
+            const extractedPt = extractInlineScore(rawPt);
+            currentQuestion.subparts.push({
+              id: `part_${partSeq}`,
+              stem: extractedPt.stem,
+              answers: [],
+              ...(extractedPt.points !== undefined ? { points_value: extractedPt.points } : {}),
+              media: [],
+            });
+          }
+        }
+      }
       if (secType === "true_false" || isBinaryTfOptions(opts)) {
         if (isBinaryTfOptions(opts)) {
           currentQuestion.answers = currentQuestion.answers.map((a) =>
@@ -407,7 +637,18 @@ export function parsePasteTextOffline(
     const dialogue = activeTarget === "stem" && currentQuestion !== null &&
       /^[—–]/.test(currentQuestion.stem.trimStart()) && /^[—–]/.test(line.trimStart()) &&
       /[\p{L}\p{N}]/u.test(line)
-    if ((line.startsWith("  ") || dialogue) && activeTarget !== null) {
+    const secTypeNow = currentSection ? currentSection.section_type : "general";
+    const indentedSubpart =
+      line.startsWith("  ") &&
+      (activeTarget === "stem" || activeTarget === "subpart") &&
+      currentQuestion !== null &&
+      !NON_SUBPART_SECTION_TYPES.has(secTypeNow) &&
+      !currentQFields.has("answer") &&
+      !currentQFields.has("explanation") &&
+      currentQuestion.rubric.length === 0 &&
+      currentQuestion.options.length === 0 &&
+      NUM_SUBPART_START_RE.test(line.slice(2).trim());
+    if ((line.startsWith("  ") || dialogue) && activeTarget !== null && !indentedSubpart) {
       const cont = line.startsWith("  ") ? line.slice(2) : line;
       if (activeTarget === "stem" && currentQuestion !== null) {
         currentQuestion.stem = currentQuestion.stem ? `${currentQuestion.stem}\n${cont}` : cont;
@@ -735,9 +976,27 @@ export function parsePasteTextOffline(
       } else {
         const optKey = m[1] as OptionKey;
         const optText = m[2].trim();
-        const existingKeys = new Set(currentQuestion.options.map((o) => o.key));
-        if (existingKeys.has(optKey)) {
-          addUnparsed(start, end, `题目 ${currentQuestion.id} 存在重复选项 ${optKey}`);
+        const existingOpt = currentQuestion.options.find((o) => o.key === optKey);
+        if (existingOpt) {
+          if (normOptCmp(existingOpt.text) === normOptCmp(optText)) {
+            parseWarnings.push({
+              level: "warning",
+              code: "option_deduped",
+              entity_id: currentQuestion.id,
+              field: "options",
+              message: `题目 ${currentQuestion.id} 存在重复且内容一致的选项 ${optKey}，已自动去重。`,
+            });
+          } else {
+            const reason = `题目 ${currentQuestion.id} 存在冲突选项 ${optKey}（已有「${existingOpt.text.slice(0, 24)}」 vs 冲突「${optText.slice(0, 24)}」）`;
+            addUnparsed(start, end, reason);
+            parseWarnings.push({
+              level: "error",
+              code: "option_conflict",
+              entity_id: currentQuestion.id,
+              field: "options",
+              message: `${reason}，已阻断静默覆盖，请人工核对。`,
+            });
+          }
           activeTarget = null;
         } else {
           currentQuestion.options.push({ key: optKey, text: optText });

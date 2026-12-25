@@ -11,6 +11,51 @@ function cardScopeTag(card: MethodCard): string {
   return `[${cleanTypeLabel(card.sectionType)}]`;
 }
 
+function buildApiDiagramGuidance(subject: string): string {
+  const s = (subject || "").trim().toLowerCase();
+  if (s === "math") {
+    return [
+      "5. 【内置黑白矢量图软引导（按需配图、无硬配额）】凡几何、函数、数轴或统计题适合图示表达时，建议在对应 question（或共享材料 section）上附 diagram JSON 对象，系统将直接渲染为高清黑白矢量图。支持 11 种内置 kind：triangle、quadrilateral、circle、number_line、function、conic、solid_geometry、force_diagram、bar、line、pie（纯文字题无需配图，几何图严禁提前标出待证结论）。示例：",
+      '   - 几何：{"kind":"triangle","construct":{"type":"isosceles_triangle","base":6,"height":5},"labels":["A","B","C"],"derived_points":[{"name":"D","kind":"midpoint","of":"BC"}],"extra_segments":["AD"]}',
+      '   - 函数：{"kind":"function","expression":"2*x - 1","x_range":[-3,4],"y_range":[-4,5],"points":[{"x":0,"y":-1,"label":"B"},{"x":2,"y":3,"label":"A"}]}',
+      '   - 数轴：{"kind":"number_line","min":-4,"max":5,"intervals":[{"from":-1,"to":3,"left_closed":true,"right_closed":false}]}',
+      '   - 统计：{"kind":"bar","labels":["甲","乙","丙"],"values":[12,18,9],"y_label":"人数"}',
+    ].join("\n");
+  }
+  if (s === "science" || s === "zj_science" || s === "physics" || s === "chemistry") {
+    return [
+      "5. 【内置黑白矢量图软引导（按需配图、无硬配额）】力学受力或实验数据统计/变化趋势适合图示时，建议在对应 question/section 附 diagram JSON 对象。支持 11 种内置 kind：force_diagram、line、bar、pie、triangle、quadrilateral、circle、number_line、function、conic、solid_geometry。不支持电路图、光路/透镜装置图或化学实验装置图：严禁为其写出“如图所示/下图为”等悬空引图语，须改写为自洽文字或 Markdown 表格。",
+      '   - 受力图示例：{"kind":"force_diagram","scene":"incline","angle":30,"forces":[{"label":"G","angle":-90},{"label":"N","angle":120},{"label":"f","angle":30}]}',
+      '   - 数据折线/柱状图示例：{"kind":"line","labels":["0s","2s","4s","6s"],"values":[0,4,8,12],"y_label":"路程/m"}',
+    ].join("\n");
+  }
+  if (s === "social" || s === "zj_social" || s === "geography") {
+    return [
+      "5. 【内置黑白矢量图软引导（按需配图、无硬配额）】统计趋势或占比材料建议附 diagram JSON 对象（支持 bar、line、pie 等内置 11 类矢量图）。不支持地图、洋流、气压带图：严禁写出“如图所示/读图”等悬空引图语，须改写为文字情境或 Markdown 表格。",
+      '   - 示例：{"kind":"bar","labels":["2020","2022","2024"],"values":[120,165,210],"y_label":"亿元"}',
+    ].join("\n");
+  }
+  return "";
+}
+
+function formatSocialMixLines(spec: PaperSpec): string[] {
+  const s = (spec.subject || "").trim().toLowerCase();
+  if (s !== "social" && s !== "zj_social") return [];
+  const mix = spec.scope?.socialMix;
+  const out: string[] = [];
+  if (mix) {
+    const segs: string[] = [];
+    if (typeof mix.historyRatio === "number") segs.push(`历史 ${mix.historyRatio}%`);
+    if (typeof mix.geographyRatio === "number") segs.push(`地理 ${mix.geographyRatio}%`);
+    if (typeof mix.moralityRatio === "number") segs.push(`道德与法治 ${mix.moralityRatio}%`);
+    if (segs.length) out.push(`史/地/道法分值比例配置：${segs.join(" ｜ ")}`);
+    if (mix.scopeNote?.trim()) out.push(`史/地/道法考查范围配置：${mix.scopeNote.trim()}`);
+  } else {
+    out.push("史/地/道法分值比例：按本校进度与考查单元灵活均衡配置（支持教师自定义比例与范围，不写死固定配比）");
+  }
+  return out;
+}
+
 const API_JSON_CONTRACT = [
   "【四、JSON 输出契约（严禁输出纯文本标记如「材料：」「组结束」「试卷结束」或代码围栏）】",
   "1. 仅返回一个合法 JSON 对象，顶层包含 target（{count, points, minutes}）、title、sections。",
@@ -53,6 +98,11 @@ export function renderApiPrompt(
   if (spec.scope?.focusNote?.trim()) {
     lockLines.push(`重点考查备注：${spec.scope.focusNote.trim()}`);
   }
+  const templateNote = spec.scope?.templateNote || spec.blueprintSource?.templateNote;
+  if (templateNote) {
+    lockLines.push(`参考模板说明：${templateNote}`);
+  }
+  lockLines.push(...formatSocialMixLines(spec));
   if (spec.referenceMaterial) {
     lockLines.push("【参考原题 / 素材】\n" + spec.referenceMaterial);
   }
@@ -143,7 +193,8 @@ export function renderApiPrompt(
     parts.push(mLines.join("\n"));
   }
 
-  parts.push(API_JSON_CONTRACT);
+  const diagGuide = buildApiDiagramGuidance(spec.subject);
+  parts.push(diagGuide ? `${API_JSON_CONTRACT}\n${diagGuide}` : API_JSON_CONTRACT);
 
   return parts.join("\n\n");
 }

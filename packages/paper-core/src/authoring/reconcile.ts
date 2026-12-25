@@ -1,8 +1,17 @@
 import { summarizePaperSpec } from "./compileSpec.ts";
-import { externalAiAttributionHint, runZeroTokenAdvisories } from "./tier.ts";
+import {
+  externalAiAttributionHint,
+  hasBoundDiagram,
+  hasBoundTable,
+  runZeroTokenAdvisories,
+  stemRequiresDiagram,
+  stemRequiresTable,
+} from "./tier.ts";
 import type { PaperDocument, PaperSection } from "../types.ts";
 import type {
+  ComputedSectionSummary,
   PaperSpec,
+  PaperSpecSection,
   ReconcileIssue,
   ReconcileResult,
   RepairScope,
@@ -143,13 +152,196 @@ function detectNumberingAnomalyIssue(
   };
 }
 
+function collectSingleQuestionGateIssues(doc: PaperDocument): {
+  issues: ReconcileIssue[];
+  unreadyQuestionIds: string[];
+} {
+  const issues: ReconcileIssue[] = [];
+  const unready = new Set<string>();
+  const conflictByQid = new Map<string, string>();
+  for (const ub of doc.unparsed_blocks ?? []) {
+    if (ub.reason && (/冲突选项|选项冲突/.test(ub.reason)) && ub.after_id) {
+      if (!conflictByQid.has(ub.after_id)) {
+        conflictByQid.set(ub.after_id, ub.reason);
+      }
+    }
+  }
+
+  let qNo = 0;
+  for (const sec of doc.sections) {
+    for (const grp of sec.groups) {
+      for (const q of grp.questions) {
+        qNo += 1;
+        const stemWithSub = [q.stem, ...q.subparts.map((sp) => sp.stem)].filter(Boolean).join("\n");
+        if (stemRequiresDiagram(stemWithSub) && !hasBoundDiagram(q, grp)) {
+          unready.add(q.id);
+          issues.push({
+            id: `missing_diagram_${q.id}`,
+            kind: "missing_diagram",
+            severity: "P0",
+            sectionId: sec.id,
+            groupId: grp.id,
+            questionId: q.id,
+            questionNo: qNo,
+            sectionTitle: sec.title,
+            recommendedScope: "question",
+            message: `第 ${qNo} 题引用了图形（如图/如图所示等）但未附题图，该题未就绪（P0 待修），其余题目不受影响。`,
+          });
+        }
+        if (stemRequiresTable(stemWithSub) && !hasBoundTable(q, grp)) {
+          unready.add(q.id);
+          issues.push({
+            id: `missing_table_${q.id}`,
+            kind: "missing_table",
+            severity: "P0",
+            sectionId: sec.id,
+            groupId: grp.id,
+            questionId: q.id,
+            questionNo: qNo,
+            sectionTitle: sec.title,
+            recommendedScope: "question",
+            message: `第 ${qNo} 题引用了表格（如下表/按表中条件等）但未附表格数据，该题未就绪（P0 待修），其余题目不受影响。`,
+          });
+        }
+        const conflictReason = conflictByQid.get(q.id);
+        if (conflictReason) {
+          unready.add(q.id);
+          issues.push({
+            id: `option_conflict_${q.id}`,
+            kind: "option_conflict",
+            severity: "P0",
+            sectionId: sec.id,
+            groupId: grp.id,
+            questionId: q.id,
+            questionNo: qNo,
+            sectionTitle: sec.title,
+            recommendedScope: "question",
+            message: `第 ${qNo} 题存在冲突选项（${conflictReason}），已阻断静默覆盖（P0 待修）。`,
+          });
+        }
+      }
+    }
+  }
+  return { issues, unreadyQuestionIds: [...unready] };
+}
+
+function sectionTitleMatchesSpec(
+  docTitle: string,
+  specSec: PaperSpecSection,
+  secSum: ComputedSectionSummary,
+): boolean {
+  const dt = (docTitle || "").trim();
+  if (!dt) return false;
+  const st = (secSum.title || "").trim();
+  if (st && (dt.includes(st) || st.includes(dt))) return true;
+  // Also match any explicit group label (e.g. "文学类文本阅读" / "古诗词鉴赏" / "A篇")
+  for (const grp of specSec.groups) {
+    const label = (grp.label || "").trim();
+    if (label && label.length >= 2 && (dt.includes(label) || label.includes(dt))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectMatchingDocSections(
+  docSections: PaperSection[],
+  specSections: PaperSpecSection[],
+  summarySections: ComputedSectionSummary[],
+  specIdx: number,
+  usedDocIndices: Set<number>,
+): number[] {
+  const specSec = specSections[specIdx];
+  const secSum = summarySections[specIdx];
+  const laterSameTypeIndices: number[] = [];
+  for (let j = specIdx + 1; j < specSections.length; j += 1) {
+    if (specSections[j].type === specSec.type) {
+      laterSameTypeIndices.push(j);
+    }
+  }
+
+  const matchesLaterSpecByTitle = (docSec: PaperSection): boolean =>
+    laterSameTypeIndices.some((lj) =>
+      sectionTitleMatchesSpec(docSec.title, specSections[lj], summarySections[lj]),
+    );
+
+  // Case A: This is the only remaining blueprint section of its type -> aggregate ALL unconsumed
+  // doc sections of this type (handles e.g. 4 reading passages emitted as 4 separate sections).
+  if (laterSameTypeIndices.length === 0) {
+    const byType: number[] = [];
+    for (let idx = 0; idx < docSections.length; idx += 1) {
+      if (usedDocIndices.has(idx)) continue;
+      if (docSections[idx].section_type === specSec.type) {
+        byType.push(idx);
+      }
+    }
+    if (byType.length > 0) return byType;
+    // Fallback: match by title inclusion when section_type differed
+    if (secSum.title) {
+      const byTitle: number[] = [];
+      for (let idx = 0; idx < docSections.length; idx += 1) {
+        if (usedDocIndices.has(idx)) continue;
+        if (sectionTitleMatchesSpec(docSections[idx].title, specSec, secSum)) {
+          byTitle.push(idx);
+        }
+      }
+      return byTitle;
+    }
+    return [];
+  }
+
+  // Case B: Multiple remaining blueprint sections share the same type (e.g. Chinese 现代文阅读 + 古诗文阅读).
+  const matched: number[] = [];
+  let accumQ = 0;
+  const targetQ = secSum.count;
+
+  // Pass 1: Explicit title / group-label matches belonging to this spec section (and not a later one).
+  for (let idx = 0; idx < docSections.length; idx += 1) {
+    if (usedDocIndices.has(idx)) continue;
+    const ds = docSections[idx];
+    if (ds.section_type !== specSec.type) continue;
+    if (matchesLaterSpecByTitle(ds)) continue;
+    if (sectionTitleMatchesSpec(ds.title, specSec, secSum)) {
+      matched.push(idx);
+      accumQ += sectionQuestionCount(ds);
+    }
+  }
+  if (matched.length > 0 && (targetQ === null || accumQ >= targetQ)) {
+    return matched;
+  }
+
+  // Pass 2: Greedily consume consecutive unconsumed same-type sections in order up to targetQ / group count,
+  // stopping before any section explicitly matching a later same-type spec section.
+  const matchedSet = new Set(matched);
+  for (let idx = 0; idx < docSections.length; idx += 1) {
+    if (usedDocIndices.has(idx) || matchedSet.has(idx)) continue;
+    const ds = docSections[idx];
+    if (ds.section_type !== specSec.type) continue;
+    if (matchesLaterSpecByTitle(ds)) break;
+    const dsQ = sectionQuestionCount(ds);
+    if (matched.length > 0 && targetQ !== null && accumQ >= targetQ) break;
+    // Avoid over-consuming when this section alone would leave nothing for later same-type spec sections
+    const remainingSameTypeDocs = docSections.filter(
+      (d, k) => k > idx && !usedDocIndices.has(k) && !matchedSet.has(k) && d.section_type === specSec.type,
+    ).length;
+    if (matched.length > 0 && remainingSameTypeDocs < laterSameTypeIndices.length) {
+      break;
+    }
+    matched.push(idx);
+    matchedSet.add(idx);
+    accumQ += dsQ;
+    if (targetQ !== null && accumQ >= targetQ) break;
+  }
+  return matched;
+}
+
 /**
  * Reconcile a parsed PaperDocument against a locked PaperSpec.
  * Four explicit states:
  * - free_edit:        no locked spec sections
  * - complete:         100% of locked counts, scores, and passage blanks match
  * - incomplete_draft: confirmed structural shortage, score mismatch, blank mismatch, or format issue
- * - needs_review:     ambiguous / unresolved teacher notes needing human verification
+ * - needs_review:     ambiguous / unresolved teacher notes or single-question media readiness needing check
  */
 export function reconcileDocument(
   doc: PaperDocument,
@@ -160,9 +352,13 @@ export function reconcileDocument(
   const actualPoints =
     Math.round(doc.sections.reduce((s, sec) => s + sectionTotalPoints(sec), 0) * 100) / 100;
   const numberingIssue = detectNumberingAnomalyIssue(doc, options?.originalNumbers);
+  const singleQGate = collectSingleQuestionGateIssues(doc);
 
   if (!spec || spec.sections.length === 0) {
-    const freeIssues = numberingIssue ? [numberingIssue] : [];
+    const freeIssues: ReconcileIssue[] = [
+      ...(numberingIssue ? [numberingIssue] : []),
+      ...singleQGate.issues,
+    ];
     return {
       status: "free_edit",
       specId: spec?.id,
@@ -173,6 +369,9 @@ export function reconcileDocument(
       actualPoints,
       issues: freeIssues,
       advisories: runZeroTokenAdvisories(doc, spec),
+      ...(singleQGate.unreadyQuestionIds.length > 0
+        ? { unreadyQuestionIds: singleQGate.unreadyQuestionIds }
+        : {}),
     };
   }
 
@@ -184,20 +383,15 @@ export function reconcileDocument(
     const specSec = spec.sections[i];
     const secSum = summary.sections[i];
 
-    // Match by section_type first (in order, not yet consumed)
-    let matchedIdx = doc.sections.findIndex(
-      (ds, idx) => !usedDocSectionIndices.has(idx) && ds.section_type === specSec.type,
+    const matchedIndices = collectMatchingDocSections(
+      doc.sections,
+      spec.sections,
+      summary.sections,
+      i,
+      usedDocSectionIndices,
     );
-    // Secondary fallback: match by title inclusion
-    if (matchedIdx < 0 && secSum.title) {
-      matchedIdx = doc.sections.findIndex(
-        (ds, idx) =>
-          !usedDocSectionIndices.has(idx) &&
-          (ds.title.includes(secSum.title) || secSum.title.includes(ds.title)),
-      );
-    }
 
-    if (matchedIdx < 0) {
+    if (matchedIndices.length === 0) {
       issues.push({
         id: `missing_sec_${specSec.id}`,
         kind: "structural_shortage",
@@ -213,16 +407,21 @@ export function reconcileDocument(
       continue;
     }
 
-    usedDocSectionIndices.add(matchedIdx);
-    const docSec = doc.sections[matchedIdx];
-    const docQCount = sectionQuestionCount(docSec);
-    const docPts = sectionTotalPoints(docSec);
+    for (const idx of matchedIndices) {
+      usedDocSectionIndices.add(idx);
+    }
+    const matchedDocSecs = matchedIndices.map((idx) => doc.sections[idx]);
+    const docSec = matchedDocSecs[0];
+    const docQCount = matchedDocSecs.reduce((s, ds) => s + sectionQuestionCount(ds), 0);
+    const docPts =
+      Math.round(matchedDocSecs.reduce((s, ds) => s + sectionTotalPoints(ds), 0) * 100) / 100;
+    const allMatchedGroups = matchedDocSecs.flatMap((ds) => ds.groups);
 
     // Scenario A: unnumbered writing section (writing exists, 0 questions, but unparsed text has writing fields)
     if (specSec.type === "writing" && docQCount === 0) {
       const hasWritingUnparsed = (doc.unparsed_blocks ?? []).some(
         (b) =>
-          b.after_id === docSec.id ||
+          matchedDocSecs.some((ds) => b.after_id === ds.id) ||
           /评分|答案|解析/.test(b.raw),
       );
       if (hasWritingUnparsed || docSec.student_direction.trim().length > 15) {
@@ -306,7 +505,7 @@ export function reconcileDocument(
 
     // Passage blank count check for cloze / grammar / word_bank
     if (PASSAGE_BLANK_TYPES.has(specSec.type)) {
-      for (const grp of docSec.groups) {
+      for (const grp of allMatchedGroups) {
         if (grp.passage_body && grp.questions.length > 0) {
           const blanks = countPassageBlanks(grp.passage_body);
           if (blanks > 0 && blanks !== grp.questions.length) {
@@ -330,6 +529,9 @@ export function reconcileDocument(
   if (numberingIssue) {
     issues.push(numberingIssue);
   }
+  if (singleQGate.issues.length > 0) {
+    issues.push(...singleQGate.issues);
+  }
 
   // Flag unresolved free-text teacher requirements for human check
   if (spec.unresolvedNotes?.length) {
@@ -350,9 +552,15 @@ export function reconcileDocument(
       iss.kind === "passage_blank_mismatch" ||
       iss.kind === "numbering_anomaly" ||
       iss.kind === "writing_split_error" ||
+      iss.kind === "option_conflict" ||
       iss.kind === "format_fixable",
   );
-  const hasReviewNote = issues.some((iss) => iss.kind === "needs_teacher_check");
+  const hasReviewNote = issues.some(
+    (iss) =>
+      iss.kind === "needs_teacher_check" ||
+      iss.kind === "missing_diagram" ||
+      iss.kind === "missing_table",
+  );
 
   const status = hasHardFailure
     ? "incomplete_draft"
@@ -371,6 +579,9 @@ export function reconcileDocument(
     actualPoints,
     issues,
     advisories,
+    ...(singleQGate.unreadyQuestionIds.length > 0
+      ? { unreadyQuestionIds: singleQGate.unreadyQuestionIds }
+      : {}),
     ...(hasHardFailure ? { attributionHint: externalAiAttributionHint(issues.length) } : {}),
   };
 }

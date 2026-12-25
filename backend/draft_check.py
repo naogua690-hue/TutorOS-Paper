@@ -258,8 +258,8 @@ def check_math_syntax(text: str) -> list[str]:
         if depth > 0:
             errors.append("公式中存在未闭合的左花括号 '{'")
 
-        # Check commands
-        for m in re.finditer(r"\\([A-Za-z]+)", seg):
+        # Check commands (ignore LaTeX row break '\\' immediately before a variable like '\\x')
+        for m in re.finditer(r"(?<!\\)\\([A-Za-z]+)", seg):
             cmd = m.group(1)
             if cmd in _FORBIDDEN_TEX_MACROS:
                 errors.append(f"禁止执行的宏命令 \\{cmd}")
@@ -520,14 +520,36 @@ def check_paper(
             item["group_id"] = group_id
         issues.append(item)
 
+    subject_id = str((doc.get("meta") or {}).get("subject_id") or "").strip().lower()
+    is_humanities = subject_id in {"chinese", "english", "social", "zj_social", "history", "politics", "morality"}
+
+    def _check_math_for_subject(text: str) -> list[str]:
+        if not text:
+            return []
+        if is_humanities:
+            # Humanities papers may contain plain currency signs ($5) without LaTeX; only check explicit LaTeX spans.
+            if "$$" not in text and not re.search(r"\\[A-Za-z]+", text):
+                return []
+        return check_math_syntax(text)
+
     if doc.get("unparsed_blocks"):
         for idx, ub in enumerate(doc["unparsed_blocks"]):
+            ub_reason = str(ub.get("reason") or "未识别")
+            ub_target = ub.get("after_id") or f"unparsed_{idx}"
+            if "冲突选项" in ub_reason or "选项冲突" in ub_reason:
+                add_issue(
+                    "error",
+                    "option_conflict",
+                    ub_target,
+                    "options",
+                    f"{ub_reason}（已阻断静默覆盖，请人工核对）",
+                )
             add_issue(
                 "warning",
                 "unparsed_block",
-                ub.get("after_id") or f"unparsed_{idx}",
+                ub_target,
                 "unparsed_blocks",
-                f"存在未归位原文（{ub.get('reason', '未识别')}），不会进入正式试卷。",
+                f"存在未归位原文（{ub_reason}），不会进入正式试卷。",
             )
 
     seen_sections: dict[tuple[str, str], tuple[str, str]] = {}
@@ -591,7 +613,7 @@ def check_paper(
                             f"大题“{sec_title}”短文仅检测到 {len(blank_nums)} 个内联空位，少于小题数（{len(grp_questions)}），可能存在未挖空泄答，请补齐 (1)____…({len(grp_questions)})____。",
                             group_id=grp_id,
                         )
-            for err_msg in check_math_syntax(passage):
+            for err_msg in _check_math_for_subject(passage):
                 add_issue("error", "broken_math", grp_id, "passage_body", f"共享材料公式异常：{err_msg}", group_id=grp_id)
 
             for m_idx, media in enumerate(grp.get("media", [])):
@@ -636,7 +658,7 @@ def check_paper(
                     for o in options:
                         if not (o.get("text") or "").strip():
                             add_issue("error", "empty_option", qid, "options", f"第 {q_no} 题选项 {o['key']} 内容为空", q_no, grp_id)
-                        for err_msg in check_math_syntax(o.get("text") or ""):
+                        for err_msg in _check_math_for_subject(o.get("text") or ""):
                             add_issue("error", "broken_math", qid, "options", f"第 {q_no} 题选项 {o['key']} 公式异常：{err_msg}", q_no, grp_id)
                     if answers:
                         valid_keys = set(keys)
@@ -663,12 +685,12 @@ def check_paper(
                     add_issue("error", "missing_options", qid, "options", f"第 {q_no} 题为选择题但缺少选项", q_no, grp_id)
 
                 # Math checks on stem, answers, explanation, subparts
-                for err_msg in check_math_syntax(stem):
+                for err_msg in _check_math_for_subject(stem):
                     add_issue("error", "broken_math", qid, "stem", f"第 {q_no} 题题干公式异常：{err_msg}", q_no, grp_id)
                 for ans in answers:
-                    for err_msg in check_math_syntax(ans):
+                    for err_msg in _check_math_for_subject(ans):
                         add_issue("error", "broken_math", qid, "answers", f"第 {q_no} 题答案公式异常：{err_msg}", q_no, grp_id)
-                for err_msg in check_math_syntax(q.get("explanation") or ""):
+                for err_msg in _check_math_for_subject(q.get("explanation") or ""):
                     add_issue("warning", "broken_math", qid, "explanation", f"第 {q_no} 题解析公式异常：{err_msg}", q_no, grp_id)
                 if (
                     options
@@ -689,7 +711,7 @@ def check_paper(
                             grp_id,
                         )
                 for p in subparts:
-                    for err_msg in check_math_syntax(p.get("stem") or ""):
+                    for err_msg in _check_math_for_subject(p.get("stem") or ""):
                         add_issue("error", "broken_math", p["id"], "stem", f"第 {q_no} 题分问公式异常：{err_msg}", q_no, grp_id)
                     for m_idx, media in enumerate(p.get("media", [])):
                         if media.get("type") == "image" and has_asset is not None and not has_asset(media.get("asset_id", "")):
@@ -1131,23 +1153,39 @@ def check_paper(
                 qm["grp_id"],
             )
 
-    # Dangling figure reference check (warning so teachers can still attach images manually).
-    _FIG_REF_RE = re.compile(r"(?:下图(?:为|示|所示)?|如图所示|右图|左图|见下图|根据下?图|如图\s*\d|如图(?=[，,。：:、\s]|$))")
+    # Dangling figure & table reference checks (respecting explicit negation like "无须配图").
+    from backend.stem_verifier import (
+        _has_bound_table,
+        _stem_requires_diagram,
+        _stem_requires_table,
+    )
     for qm in all_questions_meta:
+        sub_text = " ".join(str(sp.get("stem") or "") for sp in (qm.get("subparts") or []))
+        q_text = f"{qm.get('stem') or ''}\n{sub_text}".strip()
+        raw_p = raw_passage_by_grp.get(qm["grp_id"], "")
         has_img = any(
             isinstance(m, dict) and m.get("type") == "image"
             for m in (*(qm.get("media") or []), *(qm.get("grp_media") or []))
         )
-        if has_img:
-            continue
-        raw_p = raw_passage_by_grp.get(qm["grp_id"], "")
-        if _FIG_REF_RE.search(qm.get("stem") or "") or _FIG_REF_RE.search(raw_p):
+        if not has_img and (_stem_requires_diagram(q_text) or _stem_requires_diagram(raw_p)):
             add_issue(
                 "warning",
                 "dangling_figure_ref",
                 qm["id"],
                 "media",
                 f"第 {qm['q_no']} 题提及图示/下图，但本题与共享材料均未附图片，请补图或改为纯文字情境。",
+                qm["q_no"],
+                qm["grp_id"],
+            )
+        q_shim = {"stem": qm.get("stem") or "", "subparts": qm.get("subparts") or [], "media": qm.get("media") or []}
+        g_shim = {"passage_body": raw_p, "media": qm.get("grp_media") or []}
+        if (_stem_requires_table(q_text) or _stem_requires_table(raw_p)) and not _has_bound_table(q_shim, g_shim):
+            add_issue(
+                "warning",
+                "dangling_table_ref",
+                qm["id"],
+                "media",
+                f"第 {qm['q_no']} 题提及表格/如下表，但本题与共享材料均未附表格数据，请补表或改写。",
                 qm["q_no"],
                 qm["grp_id"],
             )

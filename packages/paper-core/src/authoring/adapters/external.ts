@@ -64,6 +64,38 @@ function formatGroupSpecLine(
   return lines;
 }
 
+function buildExternalDiagramHint(subject: string): string {
+  const s = (subject || "").trim().toLowerCase();
+  if (s === "math") {
+    return "（配图软引导：本系统内置 11 种黑白矢量图，含几何 triangle/quadrilateral/circle/solid_geometry、函数数轴 number_line/function/conic 及统计 bar/line/pie；纯文本模式无法直出图片时，请补全点坐标、边长或数据表格使题干自洽，严禁出现悬空“如图所示”。）";
+  }
+  if (s === "science" || s === "zj_science" || s === "physics" || s === "chemistry") {
+    return "（配图软引导：系统内置受力图 force_diagram 与统计折线/柱状/饼图等 11 类矢量图，不支持电路图/光路装置图/化学装置图；纯文本模式严禁写出悬空“如图所示/下图为”，请用清晰文字条件或纯文本数据行表达。）";
+  }
+  if (s === "social" || s === "zj_social" || s === "geography") {
+    return "（配图软引导：系统支持柱状/折线/饼图等统计矢量图，不支持地图/洋流/气压带图；纯文本模式严禁写出悬空“如图所示/读图”，请用文字或数据行完整给出条件。）";
+  }
+  return "";
+}
+
+function formatExternalSocialMixLines(spec: PaperSpec): string[] {
+  const s = (spec.subject || "").trim().toLowerCase();
+  if (s !== "social" && s !== "zj_social") return [];
+  const mix = spec.scope?.socialMix;
+  const out: string[] = [];
+  if (mix) {
+    const segs: string[] = [];
+    if (typeof mix.historyRatio === "number") segs.push(`历史 ${mix.historyRatio}%`);
+    if (typeof mix.geographyRatio === "number") segs.push(`地理 ${mix.geographyRatio}%`);
+    if (typeof mix.moralityRatio === "number") segs.push(`道德与法治 ${mix.moralityRatio}%`);
+    if (segs.length) out.push(`史/地/道法分值比例配置：${segs.join(" ｜ ")}`);
+    if (mix.scopeNote?.trim()) out.push(`史/地/道法考查范围配置：${mix.scopeNote.trim()}`);
+  } else {
+    out.push("史/地/道法分值比例：按本校进度与考查单元灵活均衡配置（支持教师自定义比例与范围，不写死固定配比）");
+  }
+  return out;
+}
+
 function buildExternalPlainProtocol(subject: string): string {
   const isStemFormulaSubject =
     subject === "math" ||
@@ -72,6 +104,7 @@ function buildExternalPlainProtocol(subject: string): string {
     subject === "physics" ||
     subject === "chemistry";
   const mathFormulaHint = isStemFormulaSubject ? "，数学公式用 $ 包围" : "";
+  const diagHint = buildExternalDiagramHint(subject);
   return [
     "【四、纯文本输出格式（严禁输出 JSON、Markdown 表格或代码围栏）】",
     "1. 直接输出纯文本试卷，不要开场白，不要解释你的出题思路，不要使用 ``` 代码围栏。",
@@ -80,6 +113,7 @@ function buildExternalPlainProtocol(subject: string): string {
     `4. 共享短文或语篇填空用单独的「材料：」「材料结束」包住原文，该篇小题全部结束后另起一行写「组结束」。多空答案用 | 分隔${mathFormulaHint}。`,
     "5. 全卷最后一题写完后，单独另起一行输出：试卷结束",
     "6. 在「试卷结束」之后，另起一行只附这一句操作提示：提示：请复制「标题：」到「试卷结束」之间的全部纯文本，粘贴回 TutorOS Paper 即可自动排版生成可打印 Word/PDF 学生卷与教师卷。",
+    ...(diagHint ? [diagHint] : []),
   ].join("\n");
 }
 
@@ -121,6 +155,11 @@ export function renderExternalPrompt(
   if (spec.scope?.focusNote?.trim()) {
     lockLines.push(`重点考查备注：${spec.scope.focusNote.trim()}`);
   }
+  const templateNote = spec.scope?.templateNote || spec.blueprintSource?.templateNote;
+  if (templateNote) {
+    lockLines.push(`参考模板说明：${templateNote}`);
+  }
+  lockLines.push(...formatExternalSocialMixLines(spec));
   if (spec.referenceMaterial) {
     lockLines.push("【参考原题 / 素材】\n" + spec.referenceMaterial);
   }

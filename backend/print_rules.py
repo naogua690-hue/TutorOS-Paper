@@ -287,6 +287,68 @@ def is_true_false_question(q: dict, section_type: str = "") -> bool:
     )
 
 
+_INLINE_BLANK_RE = re.compile(r"_{2,}|＿{2,}")
+_OPEN_DEMAND_RE = re.compile(
+    r"(?:简述|说明|分析|论述|证明|推导|计算|求(?:出|解|值|证)?|回答|谈谈|概括|解释|为什么|怎么|如何|理由|依据|建议|措施|步骤|过程|画出|作图|[？?])"
+)
+_TAIL_OPEN_DEMAND_RE = re.compile(
+    r"(?:[？?]|为什么|(?:并|请|试)\s*(?:说明|分析|解释|简述|写出|计算|证明|推导)|说明理由|解释原因)"
+)
+_CALC_WORKING_RE = re.compile(
+    r"(?:计算|求(?:出|解|值|证|得)?|证明|推导|解方程|列式|多大|多少|是多少|为几|需要多少|至少需要|最多能)"
+)
+
+
+def is_inline_blank_only_text(text: str) -> bool:
+    """Return True iff text contains inline blanks and no separate open-ended demand without a blank."""
+    s = str(text or "").strip()
+    if not s or not _INLINE_BLANK_RE.search(s):
+        return False
+    # Split into sentence-like clauses; keep a '?' attached when immediately followed by an inline blank.
+    segments = re.split(r"[。；;！!\n]+|[？?](?!\s*(?:_{2,}|＿{2,}))", s)
+    for seg in segments:
+        seg = seg.strip()
+        if not seg:
+            continue
+        if _INLINE_BLANK_RE.search(seg):
+            # Check if a separate open question/action trails after the final blank in the same sentence.
+            matches = list(_INLINE_BLANK_RE.finditer(seg))
+            tail = seg[matches[-1].end():].strip()
+            if tail and _TAIL_OPEN_DEMAND_RE.search(tail):
+                return False
+            continue
+        # A sentence without any blank that asks an open-ended question/calculation means it is NOT inline-blank-only.
+        if _OPEN_DEMAND_RE.search(seg):
+            return False
+    return True
+
+
+def needs_working_prefix(q: dict, kind: str, profile: dict, *, parts: list | None = None, part_text: str | None = None) -> bool:
+    """Only emit '解：' working blocks for math/physics calculation/proof solutions, never pure fills or non-calc prompts."""
+    if not profile.get("working"):
+        return False
+    if kind not in ("solution", "calculation"):
+        return False
+    section_title = str(q.get("section_title") or "")
+    if any(k in section_title for k in ("实验", "探究", "简答", "填空", "阅读", "材料")):
+        return False
+    if profile.get("chemistry"):
+        # Integrated science / chemistry: only use '解：' when the prompt/part genuinely involves calculation/proof.
+        if "计算" in section_title:
+            return True
+        if part_text is not None:
+            return bool(_CALC_WORKING_RE.search(str(part_text)))
+        if parts is not None:
+            combined = " ".join(str(p.get("text") or "") for p in parts)
+        else:
+            payload = q.get("payload") or {}
+            combined = f"{q.get('stem') or ''} " + " ".join(
+                str(p.get("text") or "") for p in (payload.get("subparts") or [])
+            )
+        return bool(_CALC_WORKING_RE.search(combined))
+    return True
+
+
 def answer_area(q, kind, profile):
     """Resolve (kind, rows) once, before the native document and its PDF projection."""
     payload = q.get("payload") or {}
@@ -310,18 +372,40 @@ def answer_area(q, kind, profile):
         ans = "".join(str(a).strip() for a in (q.get("answers") or []))
         if not ans or (len(ans) == 1 and ans.upper() in "ABCDE"):
             return "none", 0
-    if kind in ("short_answer", "task_reading", "solution"):
-        working = profile.get("working") and "实验" not in q.get("section_title", "")
+    if kind in ("short_answer", "task_reading", "solution", "calculation"):
         parts = payload.get("subparts") or []
-        score = q.get("points_value") or sum(p.get("points") or 0 for p in parts)
-        actions = stem + "".join(p.get("text", "") for p in parts)
+        if parts:
+            open_parts = [p for p in parts if not is_inline_blank_only_text(p.get("text") or "")]
+            if not open_parts:
+                return "none", 0
+        else:
+            if is_inline_blank_only_text(stem):
+                return "none", 0
+            open_parts = []
+        working = needs_working_prefix(q, kind, profile, parts=open_parts if parts else None)
+        if parts:
+            open_score = sum(p.get("points") or 0 for p in open_parts)
+            if not open_score and q.get("points_value"):
+                open_score = ceil((q.get("points_value") or 0) * len(open_parts) / max(1, len(parts)))
+            score = open_score
+            actions = "".join(p.get("text", "") for p in open_parts)
+            open_count = len(open_parts)
+        else:
+            score = q.get("points_value") or 0
+            actions = stem
+            open_count = 0
         extra = 2 if re.search("分析|论述|证明|推导|说明理由|解释原因", actions) else 0
         if profile.get("compact"):
             min_rows = 4 if score >= 8 else 3
-            compact_rows = max(min_rows, min(5, len(parts) + 1)) if parts else min_rows
+            compact_rows = max(min_rows, min(5, open_count + 1)) if open_count else min_rows
             return ("working" if working else "lines"), compact_rows
-        return ("working" if working else "lines"), max(profile["solution_lines"], len(parts) * 2,
-            min(30, ceil(score * 0.8) + extra), (payload.get("work_lines") or 0) if working else 0)
+        base_rows = profile["solution_lines"] if (not parts or len(open_parts) == len(parts)) else max(2, len(open_parts) * 2)
+        return ("working" if working else "lines"), max(
+            base_rows,
+            open_count * 2,
+            min(30, ceil(score * 0.8) + extra),
+            (payload.get("work_lines") or 0) if working else 0,
+        )
     if kind == "reading" and not options and not is_tf:
         parts = payload.get("subparts") or []
         score = q.get("points_value") or sum(p.get("points") or 0 for p in parts)
@@ -370,12 +454,17 @@ def answer_area(q, kind, profile):
 def part_lines(parts, lines):
     if not parts:
         return []
-    weights = [(part.get("points") or 1) * (1.5 if re.search("分析|论述|证明|解释", part["text"]) else 1)
-               for part in parts]
+    open_indices = [i for i, p in enumerate(parts) if not is_inline_blank_only_text(p.get("text") or "")]
     counts = [0] * len(parts)
+    if not open_indices or lines <= 0:
+        return counts
+    weights = [
+        (parts[i].get("points") or 1) * (1.5 if re.search("分析|论述|证明|解释", parts[i].get("text") or "") else 1)
+        for i in open_indices
+    ]
     for _ in range(lines):
-        index = max(range(len(parts)), key=lambda i: (counts[i] == 0, weights[i] / (1 + counts[i])))
-        counts[index] += 1
+        pos = max(range(len(open_indices)), key=lambda k: (counts[open_indices[k]] == 0, weights[k] / (1 + counts[open_indices[k]])))
+        counts[open_indices[pos]] += 1
     return counts
 
 

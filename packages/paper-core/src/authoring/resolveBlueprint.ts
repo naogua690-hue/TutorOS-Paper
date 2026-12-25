@@ -173,6 +173,7 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
           name: picked.name,
           status: picked.sourceStatus,
           ...(picked.applicableYear ? { applicableYear: picked.applicableYear } : {}),
+          ...(picked.templateNote ? { templateNote: picked.templateNote } : {}),
         },
         unresolvedNotes: adjusted.unresolvedNotes,
       };
@@ -232,6 +233,7 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
           name: verifiedMatch.name,
           status: "verified",
           ...(verifiedMatch.applicableYear ? { applicableYear: verifiedMatch.applicableYear } : {}),
+          ...(verifiedMatch.templateNote ? { templateNote: verifiedMatch.templateNote } : {}),
         },
         unresolvedNotes: adjusted.unresolvedNotes,
       };

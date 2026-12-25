@@ -434,13 +434,13 @@ test("M3 P1: all 5 subjects (incl. aliases) emit grade-locked scope & forbiddenT
     {
       subjectId: "science",
       mustForbid: ["酸碱盐", "电功电功率", "功与机械能", "遗传与进化"],
-      mustUnit: "电路探秘",
+      mustUnit: "对环境的察觉",
       mustNote: "八年级上册",
     },
     {
       subjectId: "zj_science",
       mustForbid: ["酸碱盐", "电功电功率", "功与机械能", "遗传与进化"],
-      mustUnit: "水和水的溶液",
+      mustUnit: "力与空间探索",
       mustNote: "八年级上册",
     },
     {

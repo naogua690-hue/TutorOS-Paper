@@ -41,6 +41,17 @@ export interface ScopeOverride {
   focusNote?: string;
 }
 
+export interface SocialSubjectMix {
+  /** Configurable score weight/percentage for History (e.g. 40, 50). Never hardcoded. */
+  historyRatio?: number;
+  /** Configurable score weight/percentage for Geography (e.g. 20, 30). Never hardcoded. */
+  geographyRatio?: number;
+  /** Configurable score weight/percentage for Morality & Rule of Law (e.g. 30, 40). Never hardcoded. */
+  moralityRatio?: number;
+  /** Optional custom per-discipline scope note (e.g. "历史仅考中国近代史前两单元；地理考中国疆域与地形"). */
+  scopeNote?: string;
+}
+
 export interface PaperSpecScope {
   stage?: "primary" | "junior" | "senior";
   edition?: string;
@@ -49,6 +60,10 @@ export interface PaperSpecScope {
   customForbiddenTopics?: string[];
   focusNote?: string;
   notes?: string[];
+  /** Explicit disclaimer for preset scope templates not yet verified item-by-item against official syllabus. */
+  templateNote?: string;
+  /** Configurable History / Geography / Morality score ratios and scope for Social Studies. */
+  socialMix?: SocialSubjectMix;
 }
 
 export interface PaperSpecGroup {
@@ -78,6 +93,7 @@ export interface PaperSpecBlueprintRef {
   name: string;
   status: BlueprintSourceStatus;
   applicableYear?: string;
+  templateNote?: string;
 }
 
 export interface PaperSpec {
@@ -130,6 +146,7 @@ export interface RegionSpecV2 {
   source?: string;
   verifiedAt?: string;
   sourceStatus: "verified" | "custom" | "general";
+  templateNote?: string;
   edition?: string;
   specText?: string;
   sections: RegionSpecBlueprintSection[];
@@ -192,6 +209,8 @@ export interface AuthoringInput {
   units?: string[];
   /** Optional teacher fine-tuning overrides (L3): selected units, extra forbidden topics, and focus note. */
   scopeOverride?: ScopeOverride;
+  /** Optional configurable History/Geography/Morality score ratios and scope for Social Studies. */
+  socialMix?: SocialSubjectMix;
   targetTotal?: number;
   /** Teacher-confirmed explicit sections (highest precedence). */
   explicitSections?: PaperSpecSection[];
@@ -218,9 +237,14 @@ export interface QualityAdvisory {
     | "choice_streak"
     | "suspected_out_of_scope"
     | "essay_word_count"
-    | "cross_question_answer_leak";
+    | "cross_question_answer_leak"
+    | "missing_diagram"
+    | "missing_table"
+    | "option_conflict";
   level: "info" | "warning";
   sectionId?: string;
+  questionId?: string;
+  questionNo?: number;
   message: string;
 }
 
@@ -241,13 +265,19 @@ export type ReconcileIssueKind =
   | "passage_blank_mismatch"
   | "numbering_anomaly"
   | "writing_split_error"
+  | "missing_diagram"
+  | "missing_table"
+  | "option_conflict"
   | "needs_teacher_check";
 
 export interface ReconcileIssue {
   id: string;
   kind: ReconcileIssueKind;
+  severity?: "P0" | "P1";
   sectionId?: string;
   groupId?: string;
+  questionId?: string;
+  questionNo?: number;
   sectionTitle?: string;
   expectedCount?: number;
   actualCount?: number;
@@ -268,6 +298,7 @@ export interface ReconcileResult {
   actualPoints: number;
   issues: ReconcileIssue[];
   advisories?: QualityAdvisory[];
+  unreadyQuestionIds?: string[];
   attributionHint?: string;
 }
 

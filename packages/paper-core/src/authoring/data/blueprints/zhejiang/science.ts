@@ -10,6 +10,7 @@ export const ZHEJIANG_SCIENCE_BLUEPRINTS: RegionSpecV2[] = [
     applicableYear: "2025-2026",
     source: "浙江省初中科学统考常规笔试结构（选择45+填空35+实验探究40+综合应用40=160分）",
     sourceStatus: "verified",
+    templateNote: "默认参考模板（可按本校进度调整）",
     sections: [
       {
         id: "s_sci_choice",

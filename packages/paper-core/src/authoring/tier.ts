@@ -1,6 +1,83 @@
-import type { PaperDocument } from "../types.ts";
+import type { MediaItem, PaperDocument, Question, QuestionGroup } from "../types.ts";
 import { normalizeAuthoringSubject } from "./resolveBlueprint.ts";
 import type { PaperSpec, PaperSpecSummary, QualityAdvisory, TaskTierInfo } from "./types.ts";
+
+const FIG_REF_RE =
+  /(?:如图所示|如图\s*\d+|如图\s*[（(]\s*\d+\s*[）)]|如图(?:中|[甲乙丙丁])|如图(?=[，,。：:、\s]|$)|如下图(?:为|示|所示)?|下图(?:为|示|所示)?|见下图|根据下?图|右图|左图|图\s*[甲乙丙丁\d]+\s*(?:所示|中|为))/;
+
+const NO_DIAGRAM_NEGATION_RE =
+  /(?:无[须需](?:额外)?(?:配图|插图|附图|画图|看图|参考图)|不需要(?:额外)?(?:配图|插图|附图|画图)|不(?:用|必)?配图|文字描述无[须需](?:额外)?配图|纯文字(?:描述)?(?:无[须需]|不)配图|不依赖(?:配图|图示))/;
+
+const TABLE_REF_RE =
+  /(?:按表中(?:条件|数据|信息|内容)?|如下表(?:所示|数据)?|下表(?!面)(?:为|中|是|记录|给出|所示)?|见下表(?!面)|表格中|表格(?:数据|如下|所示)|据表(?!面)(?:中|可知|数据)?|根据(?:上|下|左|右)?表(?!面)(?:中|数据|信息)?|表中(?:数据|条件|信息|记录|所示))/;
+
+const NO_TABLE_NEGATION_RE =
+  /(?:无[须需](?:额外)?(?:配表|附表|列表|表格)|不需要(?:额外)?(?:配表|附表|表格)|不(?:用|必)?配表|不依赖(?:表格|附表))/;
+
+const MD_TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$/m;
+const MD_TABLE_ROW_RE = /^\s*\|[^|\n]+\|[^|\n]*$/gm;
+
+export function stemRequiresDiagram(text: string): boolean {
+  const s = String(text || "");
+  if (!s || NO_DIAGRAM_NEGATION_RE.test(s)) return false;
+  return FIG_REF_RE.test(s);
+}
+
+export function stemRequiresTable(text: string): boolean {
+  const s = String(text || "");
+  if (!s || NO_TABLE_NEGATION_RE.test(s)) return false;
+  return TABLE_REF_RE.test(s);
+}
+
+function mediaHasVisual(media?: MediaItem[]): boolean {
+  if (!Array.isArray(media)) return false;
+  return media.some((m) => m && m.type === "image" && Boolean(m.asset_id));
+}
+
+function mediaHasTable(media?: MediaItem[]): boolean {
+  if (!Array.isArray(media)) return false;
+  return media.some((m) => m && m.type === "table" && Array.isArray(m.rows) && m.rows.length > 0);
+}
+
+function textHasTablePayload(text: string): boolean {
+  const s = String(text || "");
+  if (!s) return false;
+  if (MD_TABLE_SEP_RE.test(s)) return true;
+  const pipeRows = s.match(MD_TABLE_ROW_RE);
+  if (pipeRows && pipeRows.length >= 2) return true;
+  if (/<table/i.test(s)) return true;
+  let tabRun = 0;
+  for (const ln of s.split(/\r?\n/)) {
+    const st = ln.trim();
+    if (!st) {
+      tabRun = 0;
+      continue;
+    }
+    const cols = st.split(/\t+|\u3000+/).filter((c) => c.trim().length > 0);
+    if (cols.length >= 2 && (/[\t\u3000]/.test(st))) {
+      tabRun += 1;
+      if (tabRun >= 3) return true;
+    } else {
+      tabRun = 0;
+    }
+  }
+  return false;
+}
+
+export function hasBoundDiagram(q: Question, grp: QuestionGroup): boolean {
+  if (mediaHasVisual(q.media) || mediaHasVisual(grp.media)) return true;
+  if (q.subparts.some((sp) => mediaHasVisual(sp.media))) return true;
+  const combined = `${q.stem || ""} ${grp.passage_body || ""}`;
+  return /<svg/i.test(combined);
+}
+
+export function hasBoundTable(q: Question, grp: QuestionGroup): boolean {
+  if (mediaHasTable(q.media) || mediaHasTable(grp.media)) return true;
+  if (q.subparts.some((sp) => mediaHasTable(sp.media) || textHasTablePayload(sp.stem || ""))) {
+    return true;
+  }
+  return textHasTablePayload(q.stem || "") || textHasTablePayload(grp.passage_body || "");
+}
 
 /**
  * Compute lightweight vs. strong-reasoning task tier purely from PaperSpec constraint density.
@@ -255,6 +332,29 @@ export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | nu
 
       for (const q of grp.questions) {
         qIndex += 1;
+        const qStemWithSub = [q.stem, ...q.subparts.map((sp) => sp.stem)].filter(Boolean).join("\n");
+        if (stemRequiresDiagram(qStemWithSub) && !hasBoundDiagram(q, grp)) {
+          advisories.push({
+            id: `adv_missing_diagram_${q.id}`,
+            code: "missing_diagram",
+            level: "warning",
+            sectionId: sec.id,
+            questionId: q.id,
+            questionNo: qIndex,
+            message: `第 ${qIndex} 题题干引用了图形（如图/如图所示等）但未附题图，该题未就绪（请补图或改为纯文字）。`,
+          });
+        }
+        if (stemRequiresTable(qStemWithSub) && !hasBoundTable(q, grp)) {
+          advisories.push({
+            id: `adv_missing_table_${q.id}`,
+            code: "missing_table",
+            level: "warning",
+            sectionId: sec.id,
+            questionId: q.id,
+            questionNo: qIndex,
+            message: `第 ${qIndex} 题题干引用了表格（如下表/按表中条件等）但未附表格数据，该题未就绪（请补表或改写）。`,
+          });
+        }
         if (q.options.length >= 3 && q.answers.length === 1) {
           const ans = q.answers[0].trim().toUpperCase();
           if (/^[A-D]$/.test(ans)) {

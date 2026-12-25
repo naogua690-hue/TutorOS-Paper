@@ -395,12 +395,233 @@ def parse_paste_text(
             last_entity_id = current_section["id"]
         return current_section
 
+    _NON_SUBPART_SECTION_TYPES = {"choice", "true_false", "cloze", "grammar", "word_bank", "writing"}
+    _NUM_SUBPART_START_RE = re.compile(r"^[（(]\s*\d{1,2}\s*[）)]")
+    _OPT_NORM_PREFIX_RE = re.compile(r"^\s*[A-H]\s*[.．、:：]\s*")
+    _EMBEDDED_OPT_LINE_RE = re.compile(r"^\s*([A-H])\s*[.．、:：]\s*(.+?)\s*$")
+    _INLINE_OPT_SEQ_RE = re.compile(r"(?:^|(?<=[\s）)？?。：:]))([A-H])\s*[.．、:：]\s*")
+
+    def _norm_opt_cmp(text: str) -> str:
+        import unicodedata
+        s = unicodedata.normalize("NFKC", str(text or "")).strip()
+        s = _OPT_NORM_PREFIX_RE.sub("", s).strip()
+        return re.sub(r"\s+", "", s).lower()
+
+    def _extract_stem_embedded_opts(stem: str) -> tuple[str, list[tuple[str, str]]]:
+        raw = str(stem or "").replace("\r", "").strip()
+        if not raw:
+            return raw, []
+        raw_lines = raw.splitlines()
+        found: list[tuple[str, str]] = []
+        cut = len(raw_lines)
+        for idx in range(len(raw_lines) - 1, -1, -1):
+            st = raw_lines[idx].strip()
+            if not st:
+                if found:
+                    cut = idx
+                continue
+            mm = _EMBEDDED_OPT_LINE_RE.match(st)
+            if mm:
+                found.append((mm.group(1), mm.group(2).strip()))
+                cut = idx
+            else:
+                break
+        if len(found) >= 2:
+            found.reverse()
+            if [k for k, _ in found] == [chr(65 + k) for k in range(len(found))]:
+                return "\n".join(raw_lines[:cut]).rstrip(), found
+        matches = list(_INLINE_OPT_SEQ_RE.finditer(raw))
+        if len(matches) >= 3:
+            for start_i in range(len(matches) - 2, -1, -1):
+                if matches[start_i].group(1) != "A":
+                    continue
+                seq = [matches[start_i]]
+                for j in range(start_i + 1, len(matches)):
+                    if matches[j].group(1) == chr(65 + len(seq)):
+                        seq.append(matches[j])
+                    else:
+                        break
+                if len(seq) >= 3:
+                    prefix = raw[: seq[0].start()].rstrip()
+                    parsed = [
+                        (
+                            m_item.group(1),
+                            raw[m_item.end() : (seq[k + 1].start() if k + 1 < len(seq) else len(raw))].strip(),
+                        )
+                        for k, m_item in enumerate(seq)
+                    ]
+                    if all(t for _, t in parsed):
+                        return prefix, parsed
+        return raw, []
+
+    def _remap_q_choice_refs(q_obj: dict[str, Any], mapping: dict[str, str]) -> None:
+        if not mapping or all(k == v for k, v in mapping.items()):
+            return
+        new_answers = []
+        for a in q_obj.get("answers") or []:
+            s = str(a).strip()
+            up = s.upper()
+            if up in mapping:
+                new_answers.append(mapping[up])
+            elif up and all(ch in mapping for ch in up):
+                new_answers.append("".join(sorted({mapping[ch] for ch in up})))
+            else:
+                new_answers.append(s)
+        q_obj["answers"] = new_answers
+        expl = q_obj.get("explanation") or ""
+        if expl:
+            from backend.print_rules import _remap_explanation_letters
+            abcd_map = {k: v for k, v in mapping.items() if k in "ABCD"}
+            if set(mapping.keys()) <= set("ABCD") and len(abcd_map) == 4 and all(v in "ABCD" for v in abcd_map.values()):
+                q_obj["explanation"] = _remap_explanation_letters(expl, abcd_map)
+            else:
+                expl = re.sub(
+                    r"((?:选项|故选|应选|所以选|因此选|本题选|正确答案[是为]|答案[是为]|排除|选择)\s*)([A-H])(?![A-Za-z0-9])",
+                    lambda m: m.group(1) + mapping.get(m.group(2), m.group(2)),
+                    expl,
+                )
+                expl = re.sub(
+                    r"(?<![A-Za-z0-9])([A-H])(\s*(?:项|选项|正确|错误|不符|符合))",
+                    lambda m: mapping.get(m.group(1), m.group(1)) + m.group(2),
+                    expl,
+                )
+                q_obj["explanation"] = expl
+
+    _INLINE_SUBPART_SPLIT_RE = re.compile(r"(?:^|(?<=[\s。：:；;？?！!\n]))[（(]\s*([1-9]\d?)\s*[）)]\s*")
+
+    def _split_inline_subparts(stem: str) -> tuple[str, list[str]]:
+        s = str(stem or "").strip()
+        if not s:
+            return s, []
+        matches = list(_INLINE_SUBPART_SPLIT_RE.finditer(s))
+        if len(matches) < 2:
+            return s, []
+        # Locate a contiguous sequence starting at (1), (2), ...
+        for start_i in range(len(matches) - 1):
+            if int(matches[start_i].group(1)) != 1:
+                continue
+            seq = [matches[start_i]]
+            for j in range(start_i + 1, len(matches)):
+                if int(matches[j].group(1)) == len(seq) + 1:
+                    seq.append(matches[j])
+                else:
+                    break
+            if len(seq) >= 2:
+                lead = s[: seq[0].start()].rstrip()
+                parts_out: list[str] = []
+                for idx, m_item in enumerate(seq):
+                    seg_end = seq[idx + 1].start() if idx + 1 < len(seq) else len(s)
+                    body = s[m_item.end() : seg_end].strip()
+                    if body:
+                        parts_out.append(body)
+                if len(parts_out) >= 2:
+                    return lead, parts_out
+        return s, []
+
     def finalize_question() -> None:
-        nonlocal current_question, current_q_fields, active_target
+        nonlocal current_question, current_q_fields, active_target, part_seq
         if current_question is not None:
             from backend.print_rules import is_binary_tf_options, map_tf_answer_from_options
             sec_type = current_section["section_type"] if current_section else "general"
             opts = current_question["options"]
+            # Reconcile embedded options in stem vs options list (dedup identical, Fail-Closed on conflict)
+            if sec_type != "true_false" and current_question.get("stem"):
+                stripped_stem, stem_opts = _extract_stem_embedded_opts(current_question["stem"])
+                if stem_opts:
+                    if not opts:
+                        current_question["stem"] = stripped_stem
+                        current_question["options"] = [{"key": k, "text": t} for k, t in stem_opts]
+                        opts = current_question["options"]
+                    else:
+                        opt_map = {o["key"]: o["text"] for o in opts}
+                        diffs = []
+                        if len(stem_opts) != len(opts):
+                            diffs.append("项数不一致")
+                        for sk, st in stem_opts:
+                            if sk not in opt_map or _norm_opt_cmp(st) != _norm_opt_cmp(opt_map[sk]):
+                                diffs.append(sk)
+                        if not diffs:
+                            current_question["stem"] = stripped_stem
+                            parse_warnings.append(
+                                {
+                                    "level": "warning",
+                                    "code": "option_deduped",
+                                    "entity_id": current_question["id"],
+                                    "field": "options",
+                                    "message": f"题目 {current_question['id']} 题干重复内嵌了与选项列表一致的选项，已自动去重。",
+                                }
+                            )
+                        else:
+                            q_span = current_question.get("span") or {"source_id": source_id, "start": 0, "end": 1}
+                            reason = f"题目 {current_question['id']} 存在冲突选项（题干内嵌选项与选项列表冲突：{'/'.join(diffs[:4])}）"
+                            unparsed_blocks.append(
+                                {
+                                    "span": dict(q_span),
+                                    "raw": current_question["stem"],
+                                    "after_id": current_question["id"],
+                                    "reason": reason,
+                                }
+                            )
+                            parse_warnings.append(
+                                {
+                                    "level": "error",
+                                    "code": "option_conflict",
+                                    "entity_id": current_question["id"],
+                                    "field": "options",
+                                    "message": f"{reason}，已阻断静默覆盖，请人工核对。",
+                                }
+                            )
+            # Deduplicate extra duplicate-text options (e.g. >4 options containing duplicates) & remap answers/explanation
+            if len(opts) > 4:
+                norm_seen: dict[str, str] = {}
+                deduped: list[dict[str, str]] = []
+                key_map: dict[str, str] = {}
+                for o in opts:
+                    nt = _norm_opt_cmp(o["text"])
+                    if nt and nt in norm_seen:
+                        key_map[o["key"]] = norm_seen[nt]
+                        continue
+                    new_k = chr(65 + len(deduped))
+                    deduped.append({"key": new_k, "text": o["text"]})
+                    key_map[o["key"]] = new_k
+                    if nt:
+                        norm_seen[nt] = new_k
+                if 2 <= len(deduped) < len(opts):
+                    current_question["options"] = deduped
+                    opts = deduped
+                    _remap_q_choice_refs(current_question, key_map)
+                    parse_warnings.append(
+                        {
+                            "level": "warning",
+                            "code": "option_deduped",
+                            "entity_id": current_question["id"],
+                            "field": "options",
+                            "message": f"题目 {current_question['id']} 存在重复选项，已自动去重并重映射答案与解析。",
+                        }
+                    )
+
+            if (
+                not current_question["subparts"]
+                and not opts
+                and sec_type not in _NON_SUBPART_SECTION_TYPES
+                and current_question.get("stem")
+            ):
+                lead_stem, inline_parts = _split_inline_subparts(current_question["stem"])
+                if inline_parts:
+                    current_question["stem"] = lead_stem
+                    for raw_pt in inline_parts:
+                        part_seq += 1
+                        p_clean, p_pts = _extract_inline_score(raw_pt)
+                        p_obj: dict[str, Any] = {
+                            "id": f"part_{part_seq}",
+                            "stem": p_clean,
+                            "answers": [],
+                            "media": [],
+                        }
+                        if p_pts is not None:
+                            p_obj["points_value"] = p_pts
+                        current_question["subparts"].append(p_obj)
+
             if sec_type == "true_false" or is_binary_tf_options(opts):
                 if is_binary_tf_options(opts):
                     current_question["answers"] = [
@@ -423,7 +644,19 @@ def parse_paste_text(
                     and current_question["stem"].lstrip().startswith(("—", "–"))
                     and line.lstrip().startswith(("—", "–"))
                     and any(c.isalnum() for c in line))
-        if (line.startswith("  ") or dialogue) and active_target is not None:
+        sec_type_now = current_section["section_type"] if current_section else "general"
+        indented_subpart = (
+            line.startswith("  ")
+            and active_target in ("stem", "subpart")
+            and current_question is not None
+            and sec_type_now not in _NON_SUBPART_SECTION_TYPES
+            and "answer" not in current_q_fields
+            and "explanation" not in current_q_fields
+            and not current_question["rubric"]
+            and not current_question["options"]
+            and bool(_NUM_SUBPART_START_RE.match(line[2:].strip()))
+        )
+        if (line.startswith("  ") or dialogue) and active_target is not None and not indented_subpart:
             cont = line[2:] if line.startswith("  ") else line
             if active_target == "stem" and current_question is not None:
                 current_question["stem"] = (
@@ -746,9 +979,32 @@ def parse_paste_text(
             else:
                 opt_key = m.group(1)
                 opt_text = m.group(2).strip()
-                existing_keys = {o["key"] for o in current_question["options"]}
-                if opt_key in existing_keys:
-                    add_unparsed(start, end, f"题目 {current_question['id']} 存在重复选项 {opt_key}")
+                existing_opt = next((o for o in current_question["options"] if o["key"] == opt_key), None)
+                if existing_opt is not None:
+                    if _norm_opt_cmp(existing_opt["text"]) == _norm_opt_cmp(opt_text):
+                        # Identical duplicate option copy: deduplicate cleanly
+                        parse_warnings.append(
+                            {
+                                "level": "warning",
+                                "code": "option_deduped",
+                                "entity_id": current_question["id"],
+                                "field": "options",
+                                "message": f"题目 {current_question['id']} 存在重复且内容一致的选项 {opt_key}，已自动去重。",
+                            }
+                        )
+                    else:
+                        # Substantive conflict -> Fail-Closed
+                        reason = f"题目 {current_question['id']} 存在冲突选项 {opt_key}（已有「{existing_opt['text'][:24]}」 vs 冲突「{opt_text[:24]}」）"
+                        add_unparsed(start, end, reason)
+                        parse_warnings.append(
+                            {
+                                "level": "error",
+                                "code": "option_conflict",
+                                "entity_id": current_question["id"],
+                                "field": "options",
+                                "message": f"{reason}，已阻断静默覆盖，请人工核对。",
+                            }
+                        )
                     active_target = None
                 else:
                     current_question["options"].append({"key": opt_key, "text": opt_text})

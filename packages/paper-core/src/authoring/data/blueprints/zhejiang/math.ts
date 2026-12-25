@@ -10,6 +10,7 @@ export const ZHEJIANG_MATH_BLUEPRINTS: RegionSpecV2[] = [
     applicableYear: "2025-2026",
     source: "浙江省初中数学统考常规笔试结构（选择题30+填空题18+解答题72=120分）",
     sourceStatus: "verified",
+    templateNote: "默认参考模板（可按本校进度调整）",
     sections: [
       {
         id: "s_math_choice",

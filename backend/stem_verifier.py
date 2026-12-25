@@ -23,6 +23,7 @@ _FIG_REF_RE = re.compile(
     r"|如图(?:中|[甲乙丙丁])"
     r"|如图(?=[，,。：:、\s]|$)"
     r"|如下图(?:为|示|所示)?"
+    r"|下图(?:为|示|所示)?"
     r"|见下图"
     r"|根据下?图"
     r"|右图|左图"
@@ -44,6 +45,93 @@ def _stem_requires_diagram(text: str) -> bool:
     if not s or _NO_DIAGRAM_NEGATION_RE.search(s):
         return False
     return bool(_FIG_REF_RE.search(s))
+
+
+_TABLE_REF_RE = re.compile(
+    r"(?:按表中(?:条件|数据|信息|内容)?"
+    r"|如下表(?:所示|数据)?"
+    r"|下表(?!面)(?:为|中|是|记录|给出|所示)?"
+    r"|见下表(?!面)"
+    r"|表格中"
+    r"|表格(?:数据|如下|所示)"
+    r"|据表(?!面)(?:中|可知|数据)?"
+    r"|根据(?:上|下|左|右)?表(?!面)(?:中|数据|信息)?"
+    r"|表中(?:数据|条件|信息|记录|所示))"
+)
+_NO_TABLE_NEGATION_RE = re.compile(
+    r"(?:无[须需](?:额外)?(?:配表|附表|列表|表格)"
+    r"|不需要(?:额外)?(?:配表|附表|表格)"
+    r"|不(?:用|必)?配表"
+    r"|不依赖(?:表格|附表))"
+)
+_MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$", re.MULTILINE)
+_MD_TABLE_ROW_RE = re.compile(r"^\s*\|[^|\n]+\|[^|\n]*$", re.MULTILINE)
+_HUMANITIES_GATE_SUBJECTS = frozenset(
+    {"chinese", "english", "social", "zj_social", "history", "politics", "morality"}
+)
+
+
+def _stem_requires_table(text: str) -> bool:
+    """Return True iff text references a table without an explicit no-table negation."""
+    s = str(text or "")
+    if not s or _NO_TABLE_NEGATION_RE.search(s):
+        return False
+    return bool(_TABLE_REF_RE.search(s))
+
+
+def _media_has_table(media_list: Any) -> bool:
+    if not isinstance(media_list, list):
+        return False
+    for m in media_list:
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("type") or "").strip().lower() == "table":
+            rows = m.get("rows")
+            if isinstance(rows, list) and len(rows) > 0:
+                return True
+    return False
+
+
+def _text_has_table_payload(text: str) -> bool:
+    s = str(text or "")
+    if not s:
+        return False
+    if _MD_TABLE_SEP_RE.search(s) or len(_MD_TABLE_ROW_RE.findall(s)) >= 2:
+        return True
+    if "<table" in s.lower():
+        return True
+    # Tab or fullwidth-space tabular blocks (>=2 consecutive structured data rows)
+    tab_run = 0
+    for ln in s.splitlines():
+        st = ln.strip()
+        if not st:
+            tab_run = 0
+            continue
+        cols = [c for c in re.split(r"\t+|\u3000+", st) if c.strip()]
+        if len(cols) >= 2 and ("\t" in st or "\u3000" in st):
+            tab_run += 1
+            if tab_run >= 3:
+                return True
+        else:
+            tab_run = 0
+    return False
+
+
+def _has_bound_table(q: dict[str, Any], grp: dict[str, Any]) -> bool:
+    if _media_has_table(q.get("media")) or _media_has_table(grp.get("media")):
+        return True
+    payload = q.get("payload") or {}
+    if isinstance(payload, dict) and _media_has_table(payload.get("content")):
+        return True
+    for sp in (q.get("subparts") or []):
+        if isinstance(sp, dict):
+            if _media_has_table(sp.get("media")):
+                return True
+            if _text_has_table_payload(str(sp.get("stem") or sp.get("text") or "")):
+                return True
+    if _text_has_table_payload(str(q.get("stem") or "")) or _text_has_table_payload(str(grp.get("passage_body") or "")):
+        return True
+    return False
 _DECLARED_TOTAL_RE = re.compile(r"(?:满分|总分|共)\s*(\d+(?:\.\d+)?)\s*分|[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[)）]")
 _LEADING_QNO_RE = re.compile(r"^\s*(\d+)\s*[.．、)）]")
 _CHOICE_SECTION_TYPES = frozenset({"choice", "reading", "cloze"})
@@ -184,6 +272,11 @@ def _iter_questions(paper_doc: dict[str, Any]):
                 }
 
 
+_FORBIDDEN_ASCII_STOPWORDS = frozenset(
+    {"have", "has", "had", "be", "been", "being", "is", "are", "was", "were", "do", "does", "did", "done", "would", "will", "that", "which", "who", "if"}
+)
+
+
 def _expand_forbidden_terms(raw_topics: list[str]) -> list[tuple[str, str]]:
     """Expand forbidden topic descriptors into (display_topic, search_term) pairs."""
     pairs: list[tuple[str, str]] = []
@@ -209,6 +302,8 @@ def _expand_forbidden_terms(raw_topics: list[str]) -> list[tuple[str, str]]:
             if len(part) >= 2:
                 candidates.append(part)
         for cand in candidates:
+            if cand.lower() in _FORBIDDEN_ASCII_STOPWORDS:
+                continue
             key = (topic, cand.lower())
             if key not in seen:
                 seen.add(key)
@@ -330,6 +425,17 @@ def verify_deterministic_gates(
     items = list(_iter_questions(paper_doc))
     all_forbidden = _collect_forbidden_topics(paper_doc, forbidden_topics)
     forbidden_pairs = _expand_forbidden_terms(all_forbidden)
+    subject_id = str((paper_doc.get("meta") or {}).get("subject_id") or "").strip().lower()
+    is_humanities = subject_id in _HUMANITIES_GATE_SUBJECTS
+    conflict_unparsed_by_qid: dict[str, list[str]] = {}
+    for ub in (paper_doc.get("unparsed_blocks") or []):
+        if not isinstance(ub, dict):
+            continue
+        reason = str(ub.get("reason") or "")
+        if "冲突选项" in reason or "选项冲突" in reason:
+            aid = str(ub.get("after_id") or "")
+            if aid:
+                conflict_unparsed_by_qid.setdefault(aid, []).append(reason)
 
     computed_total = Decimal("0")
     explicit_numbers: list[int] = []
@@ -351,12 +457,34 @@ def verify_deterministic_gates(
         subpart_text = " ".join(str(sp.get("stem") or sp.get("text") or "") for sp in subparts)
         stem_with_sub = f"{stem}\n{subpart_text}".strip()
 
-        # 1. P0: Stem references figure ("如图/如图所示" etc.) without bound image/SVG
+        # 1. P0 (single-question): Stem references figure ("如图/如图所示" etc.) without bound image/SVG
         if _stem_requires_diagram(stem_with_sub) and not _has_bound_diagram(q, grp):
             add_issue(
                 "P0",
                 "missing_diagram",
-                f"第 {q_no} 题题干引用了图形（如图/如图所示等），但未绑定图片或 SVG 题图。",
+                f"第 {q_no} 题题干引用了图形（如图/如图所示等），但未绑定图片或 SVG 题图（单题未就绪）。",
+                question_no=q_no,
+                question_id=qid,
+                section_id=sec_id,
+            )
+
+        # 1b. P0 (single-question): Stem references table ("如下表/按表中条件" etc.) without table payload
+        if _stem_requires_table(stem_with_sub) and not _has_bound_table(q, grp):
+            add_issue(
+                "P0",
+                "missing_table",
+                f"第 {q_no} 题题干引用了表格（如下表/按表中条件等），但未附表格数据（单题未就绪）。",
+                question_no=q_no,
+                question_id=qid,
+                section_id=sec_id,
+            )
+
+        # 1c. P0 (single-question Fail-Closed): Conflicting option sets recorded on this question
+        if qid in conflict_unparsed_by_qid:
+            add_issue(
+                "P0",
+                "option_conflict",
+                f"第 {q_no} 题存在两套冲突选项（{conflict_unparsed_by_qid[qid][0]}），已阻断静默覆盖，请人工核对。",
                 question_no=q_no,
                 question_id=qid,
                 section_id=sec_id,
@@ -406,14 +534,13 @@ def verify_deterministic_gates(
                     section_id=sec_id,
                 )
             else:
-                valid_set = set(keys) & _VALID_CHOICE_LETTERS if keys else _VALID_CHOICE_LETTERS
-                if not valid_set:
-                    valid_set = _VALID_CHOICE_LETTERS
+                valid_set = set(keys) if keys else set(_VALID_CHOICE_LETTERS)
+                allowed_universe = valid_set | _VALID_CHOICE_LETTERS
                 bad_ans: list[str] = []
                 for ans in answers:
                     cleaned = re.sub(r"[\s.．、,，;；]+", "", ans)
-                    # Allow single A-D or multi-choice combinations of A-D (each char in A-D and valid_set)
-                    if not cleaned or any(ch not in _VALID_CHOICE_LETTERS or ch not in valid_set for ch in cleaned):
+                    # Allow single or multi-choice combinations within the question's actual option keys
+                    if not cleaned or any(ch not in allowed_universe or ch not in valid_set for ch in cleaned):
                         bad_ans.append(ans)
                 if bad_ans:
                     add_issue(
@@ -463,8 +590,8 @@ def verify_deterministic_gates(
                         section_id=sec_id,
                     )
 
-        # 5. Reuse deterministic equation solver sanity check when applicable
-        if not _is_choice_question(q, sec_type):
+        # 5. Reuse deterministic equation solver sanity check for STEM subjects only (never misfire on humanities)
+        if not is_humanities and not _is_choice_question(q, sec_type):
             eq_err = equation_answer_error(stem, [str(a or "") for a in (q.get("answers") or [])])
             if eq_err:
                 add_issue(
@@ -542,6 +669,12 @@ def verify_deterministic_gates(
 
     p0_count = sum(1 for i in issues if i["severity"] == "P0")
     p1_count = sum(1 for i in issues if i["severity"] == "P1")
+    unready_question_ids = sorted(
+        {str(i["question_id"]) for i in issues if i["severity"] == "P0" and i.get("question_id")}
+    )
+    unready_question_nos = sorted(
+        {int(i["question_no"]) for i in issues if i["severity"] == "P0" and isinstance(i.get("question_no"), int)}
+    )
     return {
         "passed": p0_count == 0,
         "p0_count": p0_count,
@@ -551,6 +684,9 @@ def verify_deterministic_gates(
             "question_count": len(items),
             "computed_total_score": _num(computed_total),
             "declared_total_score": _num(declared_total) if declared_total is not None else None,
+            "unready_question_ids": unready_question_ids,
+            "unready_question_nos": unready_question_nos,
+            "gate_profile": "humanities" if is_humanities else "stem",
         },
     }
 

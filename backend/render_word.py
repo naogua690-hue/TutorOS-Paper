@@ -37,6 +37,7 @@ from backend.print_rules import (
     essay_cell_mm,
     is_binary_tf_options,
     is_true_false_question,
+    needs_working_prefix,
     normalize_true_false_stem,
     part_lines,
     print_profile,
@@ -689,10 +690,14 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         rich_text(p, _native(body, profile))
         if part.get("points") and len(parts) > 1:
             p.add_run(f"（{part['points']:g}\u00a0分）").bold = True
+        part_rows = allocations[i - 1] if short else 0
         p.paragraph_format.keep_together = len(body) <= 360
-        p.paragraph_format.keep_with_next = True
-        if short:
-            _space(doc, allocations[i - 1], working=area == "working", follow=(compact or keep_whole_parts) and i < len(parts))
+        p.paragraph_format.keep_with_next = bool(part_rows > 0 or ((compact or keep_whole_parts) and i < len(parts)))
+        if short and part_rows > 0:
+            part_working = (area == "working") and needs_working_prefix(
+                q, eff_kind, profile, part_text=part.get("text") or ""
+            )
+            _space(doc, part_rows, working=part_working, follow=(compact or keep_whole_parts) and i < len(parts))
     if area == "essay_grid":
         if chain:
             chain[-1].paragraph_format.space_after = Pt(max(8, profile.get("gap_pt", 4)))
