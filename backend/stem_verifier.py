@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
+import html
 import json
 import re
 from typing import Any
@@ -1681,6 +1682,181 @@ _REASON_LABELS: dict[str, str] = {
 }
 
 
+_RAW_SCRIPT_KV_RE = re.compile(
+    r"\b(?:assertions_passed|counterexample_found|script_status)\s*=\s*[A-Za-z0-9_]+\b"
+)
+
+
+def _format_expected_answers_text(expected_answers: Any) -> str:
+    if isinstance(expected_answers, list):
+        return " | ".join(str(a or "").strip() for a in expected_answers if str(a or "").strip())
+    return str(expected_answers or "").strip()
+
+
+def _split_and_clean_reason(raw_reason: str) -> tuple[str, str]:
+    """Split trailing '; 脚本证据：...' into (clean_chinese_summary, raw_evidence)."""
+    text = str(raw_reason or "").strip()
+    evidence = ""
+    if "；脚本证据：" in text:
+        text, evidence = text.split("；脚本证据：", 1)
+        evidence = evidence.strip().rstrip("。")
+    elif "脚本证据：" in text:
+        text, evidence = text.split("脚本证据：", 1)
+        evidence = evidence.strip().rstrip("。")
+    # Remove raw English key=value debug tokens if any leaked into fallback reason text
+    text = re.sub(r"（\s*script_status\s*=\s*[A-Za-z0-9_]+\s*[；;]\s*", "（", text)
+    text = re.sub(r"[；;]\s*script_status\s*=\s*[A-Za-z0-9_]+", "", text)
+    text = _RAW_SCRIPT_KV_RE.sub("", text)
+    text = re.sub(r"【代码实算强制拦截】[\s,，、；;]*", "【代码实算拦截】", text)
+    text = re.sub(r"[,，]\s*[,，]+", "，", text).strip(" ；;，,")
+    return text, evidence
+
+
+def _describe_script_block_reasons(b_status: str, script_ver: dict[str, Any]) -> str:
+    parts: list[str] = []
+    s_passed = script_ver.get("assertions_passed")
+    s_counter = bool(script_ver.get("counterexample_found"))
+    s_status = str(script_ver.get("script_status") or "").strip().upper()
+    s_unsolvable = bool(script_ver.get("unsolvable"))
+
+    if s_passed is False:
+        parts.append("代码实算校验未通过")
+    if s_counter:
+        parts.append("发现反例")
+    if s_unsolvable or s_status in _SCRIPT_UNSOLVABLE_STATUSES:
+        parts.append("条件不足/原命题不成立")
+    elif s_status in _SCRIPT_FAIL_STATUSES and not parts:
+        parts.append("代码实算校验失败")
+
+    if not parts:
+        if b_status == "UNSOLVABLE":
+            parts.append("实算判定条件不足或无解")
+        else:
+            parts.append("实算结论与参考答案矛盾")
+    return "、".join(parts)
+
+
+def _format_blind_spot_check_notes(b_item: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Build teacher-readable Chinese check_notes and separate compact technical_notes."""
+    b_status = str(b_item.get("status") or "").strip().upper()
+    exp_txt = _format_expected_answers_text(b_item.get("expected_answers"))
+    blind_ans = str(b_item.get("blind_answer") or "").strip()
+    raw_reason = str(b_item.get("reason") or "").strip()
+    script_ver = (
+        b_item.get("script_verification")
+        if isinstance(b_item.get("script_verification"), dict)
+        else None
+    )
+    script_override = bool(b_item.get("script_override"))
+
+    notes: list[str] = []
+    tech_notes: list[str] = []
+
+    def _add_tech(val: str) -> None:
+        cleaned = re.sub(r"\s*\r?\n\s*", " ; ", str(val or "").strip())
+        if cleaned and cleaned not in tech_notes:
+            tech_notes.append(cleaned)
+
+    is_script_failure = False
+    if script_ver is not None:
+        s_status_chk = str(script_ver.get("script_status") or "").strip().upper()
+        is_script_failure = bool(
+            script_override
+            or script_ver.get("assertions_passed") is False
+            or script_ver.get("counterexample_found")
+            or script_ver.get("unsolvable")
+            or s_status_chk in _SCRIPT_UNSOLVABLE_STATUSES
+            or s_status_chk in _SCRIPT_FAIL_STATUSES
+        )
+
+    if b_status in ("MISMATCH", "UNSOLVABLE"):
+        if script_ver is not None and is_script_failure:
+            block_reason = _describe_script_block_reasons(b_status, script_ver)
+            if b_status == "UNSOLVABLE" and "条件不足" not in block_reason and "无解" not in block_reason:
+                notes.append(f"【代码实算拦截】拦截原因：{block_reason}（原题条件不足或命题不成立，需必改）。")
+            else:
+                notes.append(f"【代码实算拦截】拦截原因：{block_reason}。")
+            s_ans = str(script_ver.get("computed_answer") or "").strip()
+            if s_ans:
+                notes.append(
+                    f"结论对比：脚本实算结论「{s_ans}」 vs 参考答案「{exp_txt or '（空）'}」"
+                )
+            elif exp_txt:
+                if blind_ans and blind_ans != exp_txt:
+                    notes.append(f"结论对比：参考答案「{exp_txt}」 vs 盲解答案「{blind_ans}」")
+                else:
+                    notes.append(f"参考答案：「{exp_txt}」（脚本实算校验未通过，请复核题干与答案）")
+            s_ev = str(script_ver.get("evidence") or "").strip()
+            if s_ev:
+                _add_tech(s_ev)
+        elif script_override or "【代码实算强制拦截】" in raw_reason:
+            fallback_flags: list[str] = []
+            if "assertions_passed=False" in raw_reason:
+                fallback_flags.append("代码实算校验未通过")
+            if "counterexample_found=True" in raw_reason:
+                fallback_flags.append("发现反例")
+            if "矛盾" in raw_reason:
+                fallback_flags.append("实算结论与参考答案矛盾")
+            block_reason = "、".join(fallback_flags) or (
+                "原题条件不足或命题不成立" if b_status == "UNSOLVABLE" else "实算结论与参考答案矛盾"
+            )
+            notes.append(f"【代码实算拦截】拦截原因：{block_reason}。")
+            if exp_txt or blind_ans:
+                notes.append(
+                    f"结论对比：脚本实算结论「{blind_ans or '（未提供）'}」 vs 参考答案「{exp_txt or '（空）'}」"
+                )
+            _, ev_part = _split_and_clean_reason(raw_reason)
+            if ev_part:
+                _add_tech(ev_part)
+        elif b_status == "MISMATCH":
+            notes.append(f"答案分歧：参考答案「{exp_txt or '（空）'}」 vs 盲解答案「{blind_ans or '（空）'}」")
+        else:
+            clean_r, ev_part = _split_and_clean_reason(raw_reason)
+            notes.append(clean_r or "盲解判定条件不足或无解")
+            if ev_part:
+                _add_tech(ev_part)
+    elif b_status == "NEEDS_HUMAN":
+        if script_ver is not None:
+            s_status = str(script_ver.get("script_status") or "").strip().upper()
+            s_passed = script_ver.get("assertions_passed")
+            s_ans = str(script_ver.get("computed_answer") or "").strip()
+            s_ev = str(script_ver.get("evidence") or "").strip()
+            if s_status in _QUALITATIVE_SCRIPT_STATUSES:
+                notes.append("定性/开放题建议人工抽检：核对表述等价性与采分要点。")
+            elif s_status == "VERIFIED" and s_passed is True:
+                notes.append("数值校验已通过，因含证明或定性表述差异建议人工抽检。")
+            else:
+                clean_r, _ = _split_and_clean_reason(raw_reason)
+                notes.append(clean_r or "盲解标记待人工复核。")
+            cmp_ans = blind_ans or s_ans
+            if cmp_ans and exp_txt:
+                cmp_label = "盲解答案" if blind_ans else "脚本摘要"
+                notes.append(f"答案对照：参考答案「{exp_txt}」 ｜ {cmp_label}「{cmp_ans}」")
+            elif cmp_ans:
+                cmp_label = "盲解答案" if blind_ans else "脚本摘要"
+                notes.append(f"{cmp_label}：「{cmp_ans}」")
+            tech_parts: list[str] = []
+            if blind_ans and s_ans and s_ans != blind_ans:
+                tech_parts.append(f"脚本摘要：{s_ans}")
+            if s_ev:
+                tech_parts.append(f"证据：{s_ev}" if tech_parts else s_ev)
+            if tech_parts:
+                _add_tech(" ｜ ".join(tech_parts))
+        else:
+            clean_r, ev_part = _split_and_clean_reason(raw_reason or "盲解标记待人工复核")
+            if blind_ans and exp_txt:
+                if "参考答案" in clean_r:
+                    notes.append(f"{clean_r}（盲解={blind_ans}）" if blind_ans not in clean_r else clean_r)
+                else:
+                    notes.append(f"{clean_r}（参考答案「{exp_txt}」 ｜ 盲解答案「{blind_ans}」）")
+            else:
+                notes.append(clean_r or "盲解标记待人工复核")
+            if ev_part:
+                _add_tech(ev_part)
+
+    return notes, tech_notes
+
+
 def generate_human_spot_check(
     paper_doc: dict[str, Any],
     *,
@@ -1757,34 +1933,22 @@ def generate_human_spot_check(
 
         reasons: list[str] = []
         notes: list[str] = []
+        tech_notes: list[str] = []
 
         # 1. Blind solve divergence / unsolvable / needs human review
         b_item = blind_by_qid.get(qid) or blind_by_qno.get(q_no)
         if b_item:
             b_status = b_item.get("status")
-            if b_status == "MISMATCH":
-                reasons.append("blind_mismatch")
-                if b_item.get("script_override"):
-                    notes.append(str(b_item.get("reason") or f"参考答案={b_item.get('expected_answers')} vs 盲解={b_item.get('blind_answer')}"))
+            if b_status in ("MISMATCH", "UNSOLVABLE", "NEEDS_HUMAN"):
+                if b_status == "MISMATCH":
+                    reasons.append("blind_mismatch")
+                elif b_status == "UNSOLVABLE":
+                    reasons.append("blind_unsolvable")
                 else:
-                    notes.append(
-                        f"参考答案={b_item.get('expected_answers')} vs 盲解={b_item.get('blind_answer')}"
-                    )
-            elif b_status == "UNSOLVABLE":
-                reasons.append("blind_unsolvable")
-                notes.append(str(b_item.get("reason") or "盲解判定条件不足或无解"))
-            elif b_status == "NEEDS_HUMAN":
-                reasons.append("blind_needs_human")
-                b_reason = str(b_item.get("reason") or "盲解标记待人工复核").strip()
-                b_ans = str(b_item.get("blind_answer") or "").strip()
-                exp_ans = b_item.get("expected_answers")
-                if b_ans and exp_ans:
-                    if "参考答案=" in b_reason:
-                        notes.append(f"{b_reason}（盲解={b_ans}）" if b_ans not in b_reason else b_reason)
-                    else:
-                        notes.append(f"{b_reason}（参考答案={exp_ans} vs 盲解={b_ans}）")
-                else:
-                    notes.append(b_reason)
+                    reasons.append("blind_needs_human")
+                b_notes, b_tech = _format_blind_spot_check_notes(b_item)
+                notes.extend(b_notes)
+                tech_notes.extend(b_tech)
 
         # 2. Gate failures
         q_gates = gate_by_qid.get(qid) or gate_by_qno.get(q_no) or []
@@ -1814,19 +1978,22 @@ def generate_human_spot_check(
                 summary_by_reason[r] = summary_by_reason.get(r, 0) + 1
             priority = "P0" if any(r in ("blind_mismatch", "blind_unsolvable", "gate_failure") for r in reasons) else "P1"
             stem_preview = re.sub(r"\s+", " ", str(q.get("stem") or "")).strip()[:80]
-            flagged.append(
-                {
-                    "question_no": q_no,
-                    "question_id": qid,
-                    "section_title": it["section_title"],
-                    "points": pts_val,
-                    "priority": priority,
-                    "reasons": reasons,
-                    "reason_labels": [_REASON_LABELS[r] for r in reasons],
-                    "stem_preview": stem_preview,
-                    "check_notes": notes,
-                }
-            )
+            flagged_entry: dict[str, Any] = {
+                "question_no": q_no,
+                "question_id": qid,
+                "section_title": it["section_title"],
+                "points": pts_val,
+                "priority": priority,
+                "reasons": reasons,
+                "reason_labels": [_REASON_LABELS[r] for r in reasons],
+                "stem_preview": stem_preview,
+                "check_notes": notes,
+            }
+            if tech_notes:
+                flagged_entry["technical_notes"] = tech_notes
+            if b_item and isinstance(b_item.get("script_verification"), dict):
+                flagged_entry["script_verification"] = b_item["script_verification"]
+            flagged.append(flagged_entry)
 
     # Sort P0 before P1, then by question number
     flagged.sort(key=lambda x: (0 if x["priority"] == "P0" else 1, x["question_no"]))
@@ -1869,6 +2036,12 @@ def generate_human_spot_check(
                 md_lines.append(f"  - 题干预览：{f['stem_preview']}")
             for note in f["check_notes"]:
                 md_lines.append(f"  - 核查要点：{note}")
+            if f.get("technical_notes"):
+                tech_joined = "；".join(str(t) for t in f["technical_notes"] if str(t).strip())
+                if tech_joined:
+                    md_lines.append(
+                        f"  - <details><summary>技术附注（原始脚本验证证据）</summary><code>{html.escape(tech_joined)}</code></details>"
+                    )
 
     md_lines.append("")
     if not flagged:

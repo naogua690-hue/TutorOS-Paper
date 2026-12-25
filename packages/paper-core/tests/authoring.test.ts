@@ -691,3 +691,23 @@ test("Attempt 7 P1-2: apiPrompt declares per-question question.points and questi
     assert.doesNotMatch(bundle.externalPrompt, /question\.points \?\? section\.points/);
   }
 });
+
+test("Attempt 8 P2: all-subject apiPrompt uses subject-agnostic JSON string quote rule without 英文引语", () => {
+  const subjects = ["english", "math", "science", "zj_science", "chinese", "social", "zj_social"] as const;
+  for (const subjectId of subjects) {
+    const bundle = buildAuthoringBundle({
+      subjectId,
+      grade: "八年级上",
+      region: "浙江温州",
+      mode: "综合试卷",
+      examType: "综合试卷",
+      requirement: "",
+    });
+    assert.doesNotMatch(bundle.apiPrompt, /英文引语/, `${subjectId} apiPrompt must not contain 英文引语`);
+    assert.match(
+      bundle.apiPrompt,
+      /JSON 字符串内引语使用单引号或转义 \\"/,
+      `${subjectId} apiPrompt must contain generic JSON string quote rule`,
+    );
+  }
+});

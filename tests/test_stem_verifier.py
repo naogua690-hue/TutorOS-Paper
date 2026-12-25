@@ -1059,4 +1059,162 @@ def test_attempt7_non_uniform_question_points_e2e_unpack_to_verifier():
     assert sci_gate["summary"]["computed_total_score"] == 160
 
 
+def test_attempt8_spot_check_markdown_is_teacher_readable_chinese_and_json_stays_auditable():
+    """Attempt 8 P2: Teacher-facing Markdown spot-check uses clean Chinese summaries,
+    hides raw English key=value dumps and collapses long evidence into <details>,
+    while JSON retains full auditable script_verification."""
+    doc = {
+        "meta": {"id": "a8_spot_zh", "title": "Attempt 8 老师抽检单中文可读化测试", "subject_id": "math", "declared_total_score": 28},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "解答题",
+                "section_type": "solution",
+                "score_each": 10,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {
+                                "id": "q23",
+                                "number": 23,
+                                "qtype": "solution",
+                                "stem": r"在 $\triangle ABC$ 中，$\angle ACB = 90^\circ$，$AC = BC = 4$，求证：$\triangle ACF \cong \triangle CBE$。",
+                                "options": [],
+                                "answers": [r"(1) 见解析（AAS证明全等）；(2) $AD = 5$，$CF = \frac{12}{5}$；(3) $AF = CF + EF$"],
+                                "explanation": "",
+                                "points_value": 12,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                            {
+                                "id": "q22",
+                                "number": 22,
+                                "qtype": "solution",
+                                "stem": "某商店销售商品，求最大利润。",
+                                "options": [],
+                                "answers": ["最大利润 200 元"],
+                                "explanation": "",
+                                "points_value": 10,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                            {
+                                "id": "q16",
+                                "number": 16,
+                                "qtype": "fill",
+                                "stem": "净水过程中加入明矾的作用是 ____。",
+                                "options": [],
+                                "answers": ["吸附悬浮杂质使其沉降"],
+                                "explanation": "",
+                                "points_value": 6,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+    long_eng_evidence = (
+        "Subpart (1) CLAIM '△ACF ≅ △CBE' FAILS! Model C(0,0), A(0,4), B(4,0), D(t,0) (0<t<4). "
+        "At t=3: AF=16/5=3.2000, CF=12/5=2.4000, BE=4/5=0.8000, CE=12*sqrt(2)/5=3.3941. "
+        "Unordered sides differ at t=3 and t=2."
+    )
+    blind = [
+        {
+            "question_no": 23,
+            "answer": "(1) 命题错误（反例 CD=3）；(2) AD=5, CF=12/5；(3) EF=CF",
+            "status": "UNSOLVABLE",
+            "script_output": {
+                "computed_answer": "(1) FALSE: △ACF ≇ △CBE; (2) AD=5, CF=12/5; (3) EF = CF",
+                "assertions_passed": False,
+                "counterexample_found": True,
+                "script_status": "FAILED",
+                "evidence": long_eng_evidence,
+            },
+        },
+        {
+            "question_no": 22,
+            "answer": "最大利润 200 元",
+            "status": "SOLVED",
+            "script_output": {
+                "computed_answer": "max profit = 240 yuan",
+                "assertions_passed": True,
+                "counterexample_found": False,
+                "script_status": "VERIFIED",
+                "evidence": "SymPy check: max profit at x=0 is 240 yuan != 200 yuan.",
+            },
+        },
+        {
+            "question_no": 16,
+            "answer": "吸附悬浮杂质并加速沉降",
+            "status": "SOLVED",
+            "script_output": {
+                "computed_answer": "吸附沉降(凝聚悬浮杂质)",
+                "assertions_passed": None,
+                "counterexample_found": False,
+                "script_status": "QUALITATIVE",
+                "evidence": "Standard water purification stage: coagulation/sedimentation (alum).",
+            },
+        },
+    ]
+
+    full = verify_stem_paper(doc, blind_results=blind, declared_total_score=28)
+    cmp_by_no = {it["question_no"]: it for it in full["layer1_blind_solve"]["comparison"]["items"]}
+    assert cmp_by_no[23]["status"] == "UNSOLVABLE"
+    assert cmp_by_no[23]["script_override"] is True
+    assert cmp_by_no[23]["script_verification"]["assertions_passed"] is False
+    assert cmp_by_no[23]["script_verification"]["counterexample_found"] is True
+    assert cmp_by_no[23]["script_verification"]["script_status"] == "FAILED"
+    assert cmp_by_no[22]["status"] == "MISMATCH"
+    assert cmp_by_no[22]["script_override"] is True
+    assert cmp_by_no[16]["status"] == "NEEDS_HUMAN"
+
+    spot_json = full["layer3_spot_check"]["json"]
+    spot_md = full["layer3_spot_check"]["markdown"]
+    by_no = {it["question_no"]: it for it in spot_json["items"]}
+
+    # JSON retains full auditable script_verification + technical_notes
+    assert by_no[23]["priority"] == "P0"
+    assert by_no[23]["script_verification"]["evidence"] == long_eng_evidence
+    assert by_no[23]["technical_notes"] == [long_eng_evidence]
+    assert by_no[22]["priority"] == "P0"
+    assert by_no[16]["priority"] == "P1"
+
+    # Markdown primary check_notes must NEVER dump raw English key=value flags or long English proof
+    primary_note_lines = [line for line in spot_md.splitlines() if "核查要点：" in line]
+    primary_joined = "\n".join(primary_note_lines)
+    for forbidden in (
+        "assertions_passed=False",
+        "counterexample_found=True",
+        "script_status=FAILED",
+        "script_status=QUALITATIVE",
+        "Model C(0,0)",
+        "Standard water purification stage",
+    ):
+        assert forbidden not in primary_joined
+        if "=" in forbidden and "script_" in forbidden or "assertions_" in forbidden or "counterexample_" in forbidden:
+            assert forbidden not in spot_md
+
+    # Chinese interception reason + conclusion contrast must be clearly visible
+    assert "拦截原因：代码实算校验未通过、发现反例" in primary_joined
+    assert "拦截原因：实算结论与参考答案矛盾" in primary_joined
+    assert "脚本实算结论「" in primary_joined
+    assert "参考答案「" in primary_joined
+    assert "定性/开放题建议人工抽检" in primary_joined
+
+    # Long raw English evidence is folded inside collapsible <details>
+    assert "<details><summary>技术附注（原始脚本验证证据）</summary>" in spot_md
+    assert "Model C(0,0)" in spot_md
+
+
+
 

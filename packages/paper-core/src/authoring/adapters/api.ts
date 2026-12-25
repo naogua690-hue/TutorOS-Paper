@@ -16,7 +16,7 @@ const API_JSON_CONTRACT = [
   "1. 仅返回一个合法 JSON 对象，顶层包含 target（{count, points, minutes}）、title、sections。",
   "2. 每个 section 含 name（不含序号）、type（英文题型代码）、points（本大题默认单小题分值；非均匀分值大题填第一问或默认分值，严禁填整大题总分）、instruction（作答要求）、questions（小题数组）；共享短文的大题每篇独立成 section 并附 passage 字符串。",
   "3. 每道 question 含 stem（不含题号）、answer（唯一最终答案，多空用 | 分隔）、explanation（解析依据），并支持可选数值字段 points（同一大题内各小题分值不等时必填，如解答题 [6, 6, 8, 8, 10, 10, 12, 12]）；选择题另附 options 字符串数组（不带 A./B. 前缀），写作与主观大题另附 rubric 字符串数组。",
-  "4. 严格核对 target.count 等于全卷小题总数，且按逐题 question.points ?? section.points 累加的总分严格等于 target.points；JSON 内英文引语使用单引号或转义 \\\"。",
+  "4. 严格核对 target.count 等于全卷小题总数，且按逐题 question.points ?? section.points 累加的总分严格等于 target.points；JSON 字符串内引语使用单引号或转义 \\\"。",
 ].join("\n");
 
 /**

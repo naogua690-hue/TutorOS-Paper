@@ -20,8 +20,9 @@ def test_system_base_v2_is_free_of_legacy_subject_rules():
     assert "diagram" in SYSTEM_BASE_V2
     assert "true_false" in SYSTEM_BASE_V2
     # Subject-specific authoring rules must be stripped out of backend base system
-    for legacy_leak in ("语文病句", "轻绳只能承受拉力", "完形填空（cloze）", "高一语文", "市舶"):
+    for legacy_leak in ("语文病句", "轻绳只能承受拉力", "完形填空（cloze）", "高一语文", "市舶", "英文引语"):
         assert legacy_leak not in SYSTEM_BASE_V2, f"SYSTEM_BASE_V2 should not contain legacy rule: {legacy_leak}"
+    assert "JSON 字符串内引语使用单引号或转义" in SYSTEM_BASE_V2
     assert len(SYSTEM_BASE_V2) < len(SYSTEM) // 2
 
 
