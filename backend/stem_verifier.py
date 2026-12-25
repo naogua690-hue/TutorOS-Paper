@@ -540,8 +540,14 @@ _ANSWER_KEYS_TO_STRIP = (
 
 
 def strip_answers_for_blind_solve(paper_doc: dict[str, Any]) -> dict[str, Any]:
-    """Strip all answers, explanations, and rubrics from paper_doc for independent blind solving."""
+    """Strip all answers, explanations, rubrics, raw sources, and unparsed blocks from paper_doc for independent blind solving."""
     stripped = deepcopy(paper_doc)
+    if isinstance(stripped.get("raw_source"), str):
+        stripped["raw_source"] = ""
+    for src in stripped.get("sources") or []:
+        if isinstance(src, dict):
+            src["raw_source"] = ""
+    stripped["unparsed_blocks"] = []
     questions_out: list[dict[str, Any]] = []
     prompt_lines: list[str] = [
         "请作为独立阅卷专家，严格仅依据以下剥离答案/解析/评分后的纯题干独立作答每一题，严禁参考或猜测原卷参考答案。",

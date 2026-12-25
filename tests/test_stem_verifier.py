@@ -1216,5 +1216,67 @@ def test_attempt8_spot_check_markdown_is_teacher_readable_chinese_and_json_stays
     assert "Model C(0,0)" in spot_md
 
 
+def test_strip_answers_for_blind_solve_clears_raw_source_and_unparsed_blocks():
+    """Security regression: stripped paper_without_answers must contain ZERO non-empty
+    answers/explanation/rubric/raw_source and empty unparsed_blocks."""
+    doc = _sample_clean_math_paper()
+    doc["sources"] = [
+        {
+            "id": "src_1",
+            "entry": "paste",
+            "raw_source": "1. 题干\n答案：SECRET_RAW_ANSWER_B\n解析：SECRET_RAW_EXPLANATION_5+5+6=16\n评分：SECRET_RAW_RUBRIC",
+        },
+        {
+            "id": "src_2",
+            "entry": "ai",
+            "raw_source": "答案：ANOTHER_SECRET_ANSWER",
+        },
+    ]
+    doc["unparsed_blocks"] = [
+        {"after_id": "q1", "raw": "解析：SECRET_UNPARSED_EXPLANATION"},
+    ]
+
+    stripped_pack = strip_answers_for_blind_solve(doc)
+    stripped_doc = stripped_pack["paper_without_answers"]
+
+    # Original doc remains untouched
+    assert "SECRET_RAW_ANSWER_B" in doc["sources"][0]["raw_source"]
+    assert len(doc["unparsed_blocks"]) == 1
+
+    # Explicit structural assertions
+    assert stripped_doc["unparsed_blocks"] == []
+    assert len(stripped_doc["sources"]) == 2
+    for src in stripped_doc["sources"]:
+        assert src["raw_source"] == ""
+
+    # Recursive walk: NO non-empty answers / explanation / rubric / raw_source anywhere in stripped JSON
+    def _assert_no_leaked_fields(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k in ("answers", "explanation", "rubric", "raw_source"):
+                    assert not v, f"Leaked non-empty field {k!r}: {v!r}"
+                _assert_no_leaked_fields(v)
+        elif isinstance(node, list):
+            for item in node:
+                _assert_no_leaked_fields(item)
+
+    _assert_no_leaked_fields(stripped_doc)
+
+    serialized = json.dumps(stripped_doc, ensure_ascii=False)
+    for secret in (
+        "SECRET_RAW_ANSWER_B",
+        "SECRET_RAW_EXPLANATION_5+5+6=16",
+        "SECRET_RAW_RUBRIC",
+        "ANOTHER_SECRET_ANSWER",
+        "SECRET_UNPARSED_EXPLANATION",
+        "5+5+6=16",
+        "SAS 判定定理",
+        "列出对应相等三条件",
+    ):
+        assert secret not in serialized
+        assert secret not in stripped_pack["blind_solve_prompt"]
+
+
+
 
 
