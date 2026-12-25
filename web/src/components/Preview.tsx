@@ -261,9 +261,24 @@ export function PaperSheet({
             >
               <div className="preview-section-title">
                 {sections[sIdx].displayHeading}
-                {typeof sec.score_each === "number" && sec.score_each > 0
-                  ? `（每小题 ${sec.score_each} 分）`
-                  : ""}
+                {(() => {
+                  const secScores = sec.groups.flatMap((g) =>
+                    g.questions.map((q) => resolveQuestionScore(q, sec))
+                  );
+                  const isUniform =
+                    secScores.length > 1 &&
+                    secScores.every((s) => s === secScores[0]) &&
+                    secScores[0] > 0;
+                  if (isUniform) {
+                    return `（每小题 ${secScores[0]} 分，共 ${sections[sIdx].totalScore} 分）`;
+                  }
+                  if (sections[sIdx].totalScore > 0) {
+                    return `（共 ${sections[sIdx].totalScore} 分）`;
+                  }
+                  return typeof sec.score_each === "number" && sec.score_each > 0
+                    ? `（每小题 ${sec.score_each} 分）`
+                    : "";
+                })()}
               </div>
               {sec.student_direction && (
                 <div className="preview-direction">

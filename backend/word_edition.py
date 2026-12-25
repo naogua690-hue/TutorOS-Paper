@@ -5,6 +5,7 @@ from io import BytesIO
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
@@ -234,12 +235,20 @@ def read_edition(raw,assets,title=""):
         else:
             essay_cells_cursor = 0
         if element.tag == qn("w:tbl") and printed and getattr(Table(element, doc).style, "style_id", "") == "TOSWordBank":
-            cell_para = Table(element, doc).rows[0].cells[0].paragraphs[0]
-            inlines = adapter._inlines(
-                [node.model_dump(mode="json") for node in reader.read(cell_para)]
-            )
+            cell_paras = Table(element, doc).rows[0].cells[0].paragraphs
+            inlines = []
+            for p_idx, cell_para in enumerate(cell_paras):
+                if p_idx:
+                    inlines.append(schema.LineBreak())
+                inlines.extend(
+                    adapter._inlines(
+                        [node.model_dump(mode="json") for node in reader.read(cell_para)]
+                    )
+                )
+            first_align = cell_paras[0].alignment if cell_paras else None
+            box_align = "left" if first_align == WD_ALIGN_PARAGRAPH.LEFT else "center"
             child = schema.TableBlock(
-                rows=[[schema.TableCell(align="center", inlines=inlines)]],
+                rows=[[schema.TableCell(align=box_align, inlines=inlines)]],
                 repeat_header=False,
             )
             children.append(child)

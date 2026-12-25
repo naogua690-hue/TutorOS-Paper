@@ -560,6 +560,7 @@ export function Start(p:Props){
     setReviewing(true)
   }
   function start(direct:boolean){
+    if(busy||lock.current)return
     if(scene==="错题变式"&&!source.trim()){setError("请先粘贴原题，或放入原题截图。");originalQuestion.current?.focus();return}
     if(conflict){area.current?.focus();return}
     if(!allowed){setError("再写一个考点，例如一般过去时。");area.current?.focus();return}
@@ -898,11 +899,11 @@ export function Start(p:Props){
         {aiProgressCard}
         {!aiProgressCard&&(error||busy||conflict)&&<div className="entryFeedback" role="status">{busy||error||"文字和快捷选项不一致，请修改要求或取消冲突的年级、时长。"}</div>}
         <div className="entryPaths">
-          <div><button className={model ? "entrySecondaryBtn" : "stamp"} disabled={review} onClick={()=>start(false)}>生成外部 AI 提示词</button>
+          <div><button className={model ? "entrySecondaryBtn" : "stamp"} disabled={review||!!busy} onClick={()=>start(false)}>生成外部 AI 提示词</button>
             <small>复制给豆包/Kimi/DeepSeek 等，拿到纯文本贴回来自动排版</small></div>
-          <div><button className={model ? "stamp" : "entrySecondaryBtn"} disabled={review||!model} onClick={()=>start(true)}>AI 直接出题</button>
+          <div><button className={model ? "stamp" : "entrySecondaryBtn"} disabled={review||!model||!!busy} onClick={()=>start(true)}>AI 直接出题</button>
             <small>{model?"使用已连接的 AI 接口":"连接 AI 后可用"}</small></div>
-          <div><button className="entrySecondaryBtn" onClick={()=>{setPaste(true);setError("")}}>粘贴已有试题</button>
+          <div><button className="entrySecondaryBtn" disabled={!!busy} onClick={()=>{if(busy)return;setPaste(true);setError("")}}>粘贴已有试题</button>
             <small>自动整理成卷</small></div>
         </div>
         <div className="padChipsWrap">

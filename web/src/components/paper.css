@@ -23,12 +23,12 @@
 .tools,.shortcuts,.sceneRow,.editTools,.reader-nav,.fileAnchor {display:flex;align-items:center;flex-wrap:wrap;gap:6px;justify-content:center}
 .tools {margin:22px 0 0 20px;justify-content:flex-start}
 .desk button:not(.btn),.tools select,.fileAnchor>button,.homeBack,.editTools button,.reader-nav button,.topbar .stamp {padding:9px 13px;color:#3c5353;cursor:pointer;border:0;background:transparent;border-radius:6px;white-space:nowrap}
-.desk button:not(.btn):hover,.tools select:hover,.fileAnchor>button:hover,.homeBack:hover,.editTools button:hover,.reader-nav button:hover,.desk button[aria-pressed=true] {background:#36565313;color:#143d43}
-.desk button.stamp,.topbar .stamp,.desk button.stamp:hover {color:white;background:var(--primary);padding:12px 22px;box-shadow:0 2px 3px #18372d2b,inset 0 1px #ffffff33;letter-spacing:.04em}
+.desk button:not(.btn):not(:disabled):hover,.tools select:hover,.fileAnchor>button:hover,.homeBack:hover,.editTools button:not(:disabled):hover,.reader-nav button:not(:disabled):hover,.desk button[aria-pressed=true] {background:#36565313;color:#143d43}
+.desk button.stamp,.topbar .stamp,.desk button.stamp:not(:disabled):hover {color:white;background:var(--primary);padding:12px 22px;box-shadow:0 2px 3px #18372d2b,inset 0 1px #ffffff33;letter-spacing:.04em}
 .tools .stamp {margin-left:auto}
 .topbar .stamp {padding:9px 16px}
-.desk button.stamp:hover,.topbar .stamp:hover {background:var(--primary-hover)}
-.desk button:disabled,.reader-nav button:disabled,.topbar button:disabled {opacity:.48;cursor:default}
+.desk button.stamp:not(:disabled):hover,.topbar .stamp:not(:disabled):hover {background:var(--primary-hover)}
+.desk button:disabled,.reader-nav button:disabled,.topbar button:disabled {opacity:.46;cursor:not-allowed}
 .sceneRow {margin:28px 0 4px;gap:12px}
 .sceneRow button:not(.btn) {border-radius:2px;padding:6px 10px;border-bottom:2px solid #af8b5c52;color:#605b4e}
 .sceneRow button[aria-pressed=true]:not(.btn) {background:#f8e6ba;border-color:#ac633e;color:#723e21}
@@ -386,7 +386,7 @@
   .entryPaths small {display:block;color:#6a5d42;line-height:1.5;margin-top:5px}
   .entryPaths>div+div {border-left:1px solid #93753d47}
   .desk .entryPaths button:not(.btn) {font-size:15px;padding:11px 15px;font-weight:600}
-  .desk .entryPaths button:disabled {opacity:.72}
+  .desk .entryPaths button:disabled {opacity:.46;cursor:not-allowed}
   .briefEdit,.fullPrompt {display:block;text-align:left;margin:16px auto 8px}
   .guide .briefEdit textarea {display:block;margin:6px 0;height:84px;min-height:70px;line-height:1.6}
   .fullPrompt {border-block:1px solid var(--border);padding:12px 0;color:var(--primary)}
@@ -582,7 +582,10 @@
 .desk .reconcileGlobalBar button.reconcileExitBtn:not(.btn):hover,.desk .reviewActions button.reconcileExitBtn:not(.btn):hover {background:#f5efe0;border-color:#bfa97a;color:#3d3121}
 .desk .reconcileGlobalBar button.reconcileSecondaryBtn:not(.btn) {font-size:12.5px;padding:7px 12px;border:1px solid #d5c59c;background:#fffdf6;color:#433826;border-radius:6px;white-space:normal}
 .desk .entryPaths button.entrySecondaryBtn:not(.btn) {border:1px solid #c9be9d;background:#fffef8;color:#214e55;font-weight:600;padding:10px 16px;box-shadow:0 1px 2px #5c442318}
-.desk .entryPaths button.entrySecondaryBtn:not(.btn):hover {background:#e5efed;border-color:#8fb1a7;color:#103c41}
+.desk .entryPaths button.entrySecondaryBtn:not(.btn):not(:disabled):hover {background:#e5efed;border-color:#8fb1a7;color:#103c41}
+.desk .entryPaths button:not(.btn):disabled,.desk .entryPaths button.stamp:disabled,.desk .entryPaths button.entrySecondaryBtn:not(.btn):disabled {opacity:.46;cursor:not-allowed;filter:grayscale(40%);box-shadow:none}
+.desk .entryPaths button.entrySecondaryBtn:not(.btn):disabled,.desk .entryPaths button.entrySecondaryBtn:not(.btn):disabled:hover {background:#f1eee4;border-color:#d6cfc0;color:#7a7669}
+.desk .entryPaths button.stamp:disabled,.desk .entryPaths button.stamp:disabled:hover {background:#5b726b;color:#eef2f0}
 .reconcileIssues {display:grid;gap:8px}
 .reconcileIssue {border-top:1px dashed #d8caa2;padding-top:8px;display:flex;flex-direction:column;gap:6px}
 .reconcileIssueText p {margin:0;font-size:13px;color:#3d3121;line-height:1.5;overflow-wrap:anywhere}

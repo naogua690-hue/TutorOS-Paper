@@ -876,6 +876,39 @@ _INLINE_BLANK_WITH_CLUE_STEM_RE = re.compile(
     r"^[（(\[]\s*(\d+)\s*[)）\]]\s*(?:_{2,}|＿{2,})?\s*\(?([A-Za-z][A-Za-z'’\s\-/]{0,30})\)?$"
 )
 
+_LEADING_STEM_NO_RE = re.compile(r"^\s*(?:第\s*\d+\s*题[：:、.．\s]*|\d+\s*[.．、)）]\s*)")
+
+_INLINE_BLANK_INSTRUCTION_STEM_RE = re.compile(
+    r"^(?:"
+    r"(?:用方框中所给词(?:的适当形式)?|根据(?:短文内容(?:和|与)?)?(?:中文|汉语|括号(?:内|中)?(?:所给词)?|首字母|所给词|语境|上下文|句意)?提示|请?在空白处)"
+    r"[^。？！?!]{0,24}(?:填空|填写(?:单词|词语|适当(?:的)?词)?|写出(?:单词|正确形式)?|填入(?:适当(?:的)?词)?|补全)"
+    r"|(?:语法填空|选词填空|完形填空|短文填空|词汇运用|单词拼写|首字母填空|方框选词|综合填空|语篇填空)"
+    r"|(?:fill\s+in\s+(?:the\s+)?blank|complete\s+(?:the\s+)?blank|write\s+the\s+(?:correct\s+)?word\s+for\s+(?:the\s+)?blank)"
+    r")"
+    r"(?:\s*(?:第\s*)?[（(\[]?\s*(\d{1,3})\s*[)）\]]?\s*(?:空|题)?)?"
+    r"(?:\s*[（(]\s*([^()（）\n]{1,36}?)\s*[)）])?"
+    r"\s*[。．.!！?？]*$",
+    re.I,
+)
+
+_SHARED_OPTION_BLANK_STEM_RE = re.compile(
+    r"^(?:"
+    r"(?:which\s+(?:sentence|option|choice|heading|title|one)\s+(?:can\s+be\s+put|best\s+fits?|fits?|goes?)\s+(?:in|into)\s*(?:the\s+)?(?:blank\s*)?[（(\[]?\s*(\d{1,3})\s*[)）\]]?)"
+    r"|(?:choose\s+the\s+best\s+(?:sentence|option|choice|word|answer)\s+for\s+(?:the\s+)?(?:blank\s*)?[（(\[]?\s*(\d{1,3})\s*[)）\]]?)"
+    r"|(?:[（(\[]\s*(\d{1,3})\s*[)）\]]\s*(?:_{2,}|＿{2,})?)"
+    r"|(?:第?\s*(\d{1,3})\s*(?:空|题)\s*[.．、]?)"
+    r"|(?:(?:选择|选出)(?:填入|放入|适合)?\s*(?:第\s*)?[（(\[]?\s*(\d{1,3})\s*[)）\]]?\s*(?:空|处)?(?:的)?(?:最佳)?(?:句子|选项|标题|一项)?)"
+    r")\s*[?？。．.!！]*$",
+    re.I,
+)
+
+_INLINE_OPTIONS_LINE_RE = re.compile(
+    r"^(?:options?|choices?|备选项|选项)\s*[:：]\s*(.+)$",
+    re.I,
+)
+
+_EMBEDDED_OPTION_LINE_RE = re.compile(r"^[A-H]\s*[.．、:：)）]\s*(.+)$")
+
 
 def _passage_has_inline_blank_clue(passage: str, blank_num: str, clue: str) -> bool:
     """Return True when passage already displays an inline blank followed by the same parenthetical clue."""
@@ -909,7 +942,131 @@ def _is_passage_inline_blank_only(q: dict, passage: str = "") -> bool:
         m = _INLINE_BLANK_WITH_CLUE_STEM_RE.match(stem)
         if m and _passage_has_inline_blank_clue(passage, m.group(1), m.group(2)):
             return True
+        if _passage_has_inline_blank(passage):
+            cleaned_stem = _LEADING_STEM_NO_RE.sub("", stem).strip()
+            mi = _INLINE_BLANK_INSTRUCTION_STEM_RE.match(cleaned_stem)
+            if mi:
+                blank_num, clue = mi.group(1), mi.group(2)
+                if clue:
+                    return bool(blank_num and _passage_has_inline_blank_clue(passage, blank_num, clue))
+                return True
     return False
+
+
+def _detect_shared_option_blanks(questions: list[dict], passage: str) -> tuple[list[str], set[int]]:
+    """Detect passage-blank questions sharing an identical option pool (e.g. task_reading 5-choose-4)."""
+    if not passage or not _passage_has_inline_blank(passage):
+        return [], set()
+    buckets: dict[tuple[str, ...], list[int]] = {}
+    for qi, q in enumerate(questions):
+        opts = q.get("options") or []
+        payload = q.get("payload") or {}
+        if len(opts) < 3 or payload.get("subparts") or payload.get("content"):
+            continue
+        stem = _LEADING_STEM_NO_RE.sub("", (q.get("stem") or "").strip()).strip()
+        if stem and not (_INLINE_BLANK_ONLY_STEM_RE.match(stem) or _SHARED_OPTION_BLANK_STEM_RE.match(stem)):
+            continue
+        key = tuple(_norm_dup(re.sub(r"^[A-H]\s*[.．、)）]\s*", "", paper_text(o))) for o in opts)
+        if not any(key):
+            continue
+        buckets.setdefault(key, []).append(qi)
+    best_indices: list[int] = []
+    for indices in buckets.values():
+        if len(indices) >= 2 and len(indices) > len(best_indices):
+            best_indices = indices
+    if not best_indices:
+        return [], set()
+    return list(questions[best_indices[0]].get("options") or []), set(best_indices)
+
+
+def _strip_embedded_shared_lines(passage: str, shared_opts: list[str], remaining_questions: list[dict]) -> str:
+    """Remove raw embedded 'Options: A. ...' lines and trailing duplicated open-question lines from passage."""
+    if not passage or not shared_opts:
+        return passage
+    norm_opts = [
+        _norm_dup(re.sub(r"^[A-H]\s*[.．、)）]\s*", "", paper_text(o)))
+        for o in shared_opts
+    ]
+    norm_opts = [n for n in norm_opts if n]
+    rem_stems = {
+        _norm_dup(_LEADING_STEM_NO_RE.sub("", paper_text(rq.get("stem") or "")))
+        for rq in remaining_questions
+        if len(_norm_dup(_LEADING_STEM_NO_RE.sub("", paper_text(rq.get("stem") or "")))) >= 10
+    }
+    raw_lines = unescape_literal_newlines(passage).splitlines()
+    matched_opt_lines = 0
+    for ln in raw_lines:
+        mo = _EMBEDDED_OPTION_LINE_RE.match(ln.strip())
+        if mo and _norm_dup(mo.group(1)) in norm_opts:
+            matched_opt_lines += 1
+    strip_standalone_opt_lines = matched_opt_lines >= 2
+
+    kept: list[str] = []
+    for ln in raw_lines:
+        s = ln.strip()
+        if not s:
+            kept.append(ln)
+            continue
+        m_inline = _INLINE_OPTIONS_LINE_RE.match(s)
+        if m_inline:
+            norm_line = _norm_dup(m_inline.group(1))
+            if sum(1 for no_opt in norm_opts if no_opt in norm_line) >= 2:
+                continue
+        if strip_standalone_opt_lines:
+            mo = _EMBEDDED_OPTION_LINE_RE.match(s)
+            if mo and _norm_dup(mo.group(1)) in norm_opts:
+                continue
+        if rem_stems:
+            stripped_q = re.sub(r"^[（(\[]?\s*\d{1,3}\s*[)）\].．、]?\s*", "", s).strip()
+            if _norm_dup(stripped_q) in rem_stems:
+                continue
+        kept.append(ln)
+    return "\n".join(kept).strip()
+
+
+def _shared_options_box(doc, options: list[str], profile: dict) -> None:
+    """Render shared passage-blank options (e.g. task_reading A-E) once in a clean bordered box."""
+    if not options:
+        return
+    grid = doc.add_table(rows=1, cols=1, style="TOSWordBank")
+    grid.alignment = WD_TABLE_ALIGNMENT.CENTER
+    grid.autofit = False
+    section = doc.sections[0]
+    width = section.page_width - section.left_margin - section.right_margin
+    grid.columns[0].width = width
+    tblPr = grid._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right"):
+        edge = OxmlElement("w:" + side)
+        for key, value in {"val": "single", "sz": "6", "color": "444444"}.items():
+            edge.set(qn("w:" + key), value)
+        borders.append(edge)
+    tblPr.append(borders)
+    cell_mar = OxmlElement("w:tblCellMar")
+    for side, val in (("top", "60"), ("bottom", "60"), ("left", "140"), ("right", "140")):
+        edge = OxmlElement("w:" + side)
+        edge.set(qn("w:w"), val)
+        edge.set(qn("w:type"), "dxa")
+        cell_mar.append(edge)
+    tblPr.append(cell_mar)
+    row = grid.rows[0]
+    row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+    cell = row.cells[0]
+    cell.width = width
+    cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    for idx, opt in enumerate(options):
+        p = cell.paragraphs[0] if idx == 0 else cell.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(1 if idx < len(options) - 1 else 0)
+        p.paragraph_format.line_spacing = Pt(max(13.0, profile["line_pt"] * 0.9))
+        p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
+        p.paragraph_format.keep_together = True
+        p.paragraph_format.keep_with_next = idx < len(options) - 1
+        letter = chr(65 + idx)
+        opt_text = re.sub(rf"^{letter}\s*[.．、)）]\s*", "", paper_text(opt)).strip()
+        p.add_run(f"{letter}.\u00a0").bold = True
+        rich_text(p, _native(opt_text, profile))
 
 
 def render_word_bytes(
@@ -1051,6 +1208,10 @@ def render_word_bytes(
             passage = group.get("passage_body")
             group_choice_cols = _group_choice_columns(questions) if (kind == "reading" or passage) else section_choice_cols
             shared = passage_payload(questions[0])
+            shared_opts: list[str] = []
+            shared_blank_idxs: set[int] = set()
+            if student and passage and kind != "cloze":
+                shared_opts, shared_blank_idxs = _detect_shared_option_blanks(questions, passage)
             keep_reading_group = bool(
                 student
                 and kind == "reading"
@@ -1059,9 +1220,17 @@ def render_word_bytes(
                 and 1 <= len(questions) <= 2
             )
             if student and passage:
+                render_passage = passage
+                if shared_opts:
+                    remaining_qs = [
+                        q
+                        for qi, q in enumerate(questions)
+                        if qi not in shared_blank_idxs and not _is_passage_inline_blank_only(q, passage)
+                    ]
+                    render_passage = _strip_embedded_shared_lines(passage, shared_opts, remaining_qs)
                 _passage(
                     doc,
-                    passage,
+                    render_passage,
                     section["title"],
                     kind,
                     index,
@@ -1075,6 +1244,8 @@ def render_word_bytes(
                 for block in shared.get("content", []):
                     if block.get("type") == "image":
                         _picture(doc.add_paragraph(style="TOSStem"), image_resolver, block, compact=bool(compact) or not student, ultra_compact=bool(ultra_compact))
+            if student and shared_opts:
+                _shared_options_box(doc, shared_opts, profile)
             if (
                 student
                 and kind == "cloze"
@@ -1099,6 +1270,8 @@ def render_word_bytes(
                     if len(solution) <= 9 and sum(len(p.text) for p in solution) <= 450:
                         for p in solution[:-1]:
                             p.paragraph_format.keep_with_next = True
+                elif qi in shared_blank_idxs:
+                    continue
                 elif not (
                     passage
                     and (kind in {"translation", "grammar", "word_bank"} or _passage_has_inline_blank(passage))

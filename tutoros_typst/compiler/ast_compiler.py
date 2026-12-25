@@ -450,8 +450,9 @@ class _Writer:
             cell = n.rows[0][0]
             above = "3pt" if self.profile.compact else "5pt"
             below = "3pt" if self.profile.compact else "5pt"
+            sticky = "true" if cell.align == "center" else "false"
             return (
-                f"#block(width: 100%, breakable: false, sticky: true, stroke: 0.55pt + luma(90), "
+                f"#block(width: 100%, breakable: false, sticky: {sticky}, stroke: 0.55pt + luma(90), "
                 f"inset: (x: 8pt, y: 5pt), above: {above}, below: {below})["
                 f"#align({cell.align})[{self.inlines(cell.inlines)}]]"
             )
