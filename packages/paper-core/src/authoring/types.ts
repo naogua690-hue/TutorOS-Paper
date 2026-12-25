@@ -214,7 +214,11 @@ export interface TaskTierInfo {
 
 export interface QualityAdvisory {
   id: string;
-  code: "choice_streak" | "suspected_out_of_scope" | "essay_word_count";
+  code:
+    | "choice_streak"
+    | "suspected_out_of_scope"
+    | "essay_word_count"
+    | "cross_question_answer_leak";
   level: "info" | "warning";
   sectionId?: string;
   message: string;
@@ -235,6 +239,8 @@ export type ReconcileIssueKind =
   | "structural_overflow"
   | "score_mismatch"
   | "passage_blank_mismatch"
+  | "numbering_anomaly"
+  | "writing_split_error"
   | "needs_teacher_check";
 
 export interface ReconcileIssue {

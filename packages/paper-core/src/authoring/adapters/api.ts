@@ -115,6 +115,11 @@ export function renderApiPrompt(
   }
 
   const hardRules: string[] = [];
+  if (spec.sections.length >= 2) {
+    hardRules.push(
+      "[全卷通用] 主题隔离硬约束：当教师仅为某一特定大题或篇章指定主题（如某篇阅读为科技类）时，其余未指定主题的大题必须各自切换不同日常、校园、人文、自然或生活话题，严禁全卷重复单一主题或高频复用同一批主题词汇；后文词汇/填空题答案词严禁在前文阅读或完形材料中提前原词泄露。",
+    );
+  }
   const methodInstructions: string[] = [];
   for (const card of methods) {
     const tag = cardScopeTag(card);

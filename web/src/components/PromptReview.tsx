@@ -41,6 +41,7 @@ export function PromptReview({draft,change,paste,back,taskTier,onOpenSettings}:{
     }
   }
   const ready=!!full.trim()
+  const isCopied=ready&&copied===full
   return <>
     <div className="reviewAlerts" role="status">
       {!ready&&<p>当前提示词为空，请填写出题要求后再复制。</p>}
@@ -62,8 +63,8 @@ export function PromptReview({draft,change,paste,back,taskTier,onOpenSettings}:{
         onChange={e=>edit(requirement.update(e.target.value))}/>
     </label>
     <div className="promptActions">
-      <button disabled={!ready} className={copied===full?"":"stamp"} onClick={copy}>{ready&&copied===full?"已复制完整提示词":"复制完整提示词"}</button>
-      <button className={ready&&copied===full?"stamp":""} onClick={paste}>粘贴 AI 回答</button>
+      <button disabled={!ready} className={isCopied?"promptSecondaryBtn":"stamp"} onClick={copy}>{isCopied?"已复制完整提示词":"复制完整提示词"}</button>
+      <button className={isCopied?"stamp":"promptSecondaryBtn"} onClick={paste}>{isCopied?"下一步：粘贴 AI 回答 →":"粘贴 AI 回答"}</button>
     </div>
     {activeTier&&<p className="taskTierDisclaimer">{activeTier.disclaimer}</p>}
     <details ref={details} className="fullPrompt">

@@ -16,6 +16,8 @@ import {
   RECONCILE_STATUS_LABELS,
   recommendRepairScope,
   reconcileDocument,
+  renderApiPrompt,
+  renderExternalPrompt,
 } from "../src/authoring/index.ts";
 import { mergeFollowupRequirement, promptRequirement } from "../src/prompt.ts";
 import { parsePasteTextOffline } from "../src/parser.ts";
@@ -916,4 +918,177 @@ test("Attempt 10: TS parser restores variable-points （本题N分） paste-back
   );
   assert.doesNotMatch(modernQs[0].stem, /本题3分/);
   assert.doesNotMatch(wenyanQs[0].stem, /本题4分/);
+});
+
+test("Attempt 11 Module A1: zero-token cross-question answer leak catches English singular/plural & Chinese leaks without stopword noise", () => {
+  const { spec } = compilePaperSpec({
+    subjectId: "english",
+    grade: "八年级上",
+    requirement: "阅读加词汇",
+    explicitSections: [
+      { id: "s_reading", type: "reading", title: "阅读理解", groups: [{ id: "g_r1", count: 1, points: 2, hasPassage: true }] },
+      { id: "s_vocab", type: "fill", title: "词汇运用（单词拼写）", groups: [{ id: "g_v1", count: 4, points: 1 }] },
+    ],
+  });
+
+  const text = [
+    "标题：跨题泄答扫描测试卷",
+    "大题：阅读理解 | 阅读理解 | 2",
+    "材料：",
+    "Modern Technology helps robots work safely in smart factories. We should protect our environment.",
+    "材料结束",
+    "1. What helps robots work safely?",
+    "A. Technology",
+    "B. Music",
+    "C. Weather",
+    "D. Sports",
+    "答案：A",
+    "解析：原文直接提及。",
+    "组结束",
+    "大题：词汇运用（单词拼写） | 填空题 | 1",
+    "2. My uncle works in a big ____ (工厂).",
+    "答案：factory",
+    "解析：单数形式，与前文 factories 同词根。",
+    "3. Smart ____ (机器人) can clean rooms.",
+    "答案：robot",
+    "解析：与前文 robots 同词根。",
+    "4. They went there ____ (和) their friends.",
+    "答案：with",
+    "解析：常见介词停用词不应误报。",
+    "5. She likes playing ____ (吉他).",
+    "答案：guitar",
+    "解析：前文未出现，不应误报。",
+    "试卷结束",
+  ].join("\n");
+
+  const parsed = parsePasteTextOffline(text, { subject_id: "english" });
+  const rec = reconcileDocument(parsed.draft, spec, { originalNumbers: parsed.summary.original_numbers });
+  const leaks = (rec.advisories ?? []).filter((a) => a.code === "cross_question_answer_leak");
+  assert.equal(leaks.length, 2, `expected 2 leaks (factory & robot), got: ${JSON.stringify(leaks)}`);
+  assert.ok(leaks.every((a) => a.level === "warning"));
+  assert.ok(leaks.some((a) => a.message.includes("factory") && a.message.includes("阅读理解")));
+  assert.ok(leaks.some((a) => a.message.includes("robot") && a.message.includes("阅读理解")));
+  assert.equal(leaks.some((a) => a.message.includes("with")), false);
+  assert.equal(leaks.some((a) => a.message.includes("guitar")), false);
+
+  // Chinese cross-question answer leak check
+  const zhText = [
+    "标题：中文跨题泄答测试",
+    "大题：现代文阅读 | 阅读理解 | 3",
+    "材料：",
+    "温州推进古建修缮与环境保护工作，因为市民可以共同参与。",
+    "材料结束",
+    "1. 材料提到的重点工作是什么？",
+    "答案：古建修缮",
+    "解析：略。",
+    "组结束",
+    "大题：字词填空 | 填空题 | 2",
+    "2. 填出核心短语：____。",
+    "答案：环境保护",
+    "解析：前文已原词出现。",
+    "3. 填出关联词：____。",
+    "答案：因为",
+    "解析：停用词不应误报。",
+    "试卷结束",
+  ].join("\n");
+  const zhParsed = parsePasteTextOffline(zhText, { subject_id: "chinese" });
+  const zhRec = reconcileDocument(zhParsed.draft, null);
+  const zhLeaks = (zhRec.advisories ?? []).filter((a) => a.code === "cross_question_answer_leak");
+  assert.equal(zhLeaks.length, 1);
+  assert.ok(zhLeaks[0].message.includes("环境保护"));
+});
+
+test("Attempt 11 Module A2: reconciler intercepts numbering hijacking (regression/jump) and writing bullet-point mis-split", () => {
+  const { spec } = compilePaperSpec({
+    subjectId: "english",
+    grade: "八年级上",
+    requirement: "选择加作文",
+    explicitSections: [
+      { id: "s_choice", type: "choice", title: "选择题", groups: [{ id: "g_c", count: 3, points: 2 }] },
+      { id: "s_writing", type: "writing", title: "书面表达", groups: [{ id: "g_w", count: 1, points: 20 }] },
+    ],
+  });
+
+  // Case 1: numbering hijacking (15 -> 5 regression, and 5 -> 21 large jump)
+  const hijackedText = [
+    "标题：题号劫持测试卷",
+    "大题：选择题 | 选择题 | 2",
+    "15. Question A?",
+    "A. a", "B. b", "C. c", "D. d",
+    "答案：A",
+    "5. Question B?",
+    "A. a", "B. b", "C. c", "D. d",
+    "答案：B",
+    "21. Question C?",
+    "A. a", "B. b", "C. c", "D. d",
+    "答案：C",
+    "大题：书面表达 | 书面表达 | 20",
+    "22. Write an essay about your school.",
+    "答案：My school is great and I love studying here with my classmates every day.",
+    "试卷结束",
+  ].join("\n");
+  const hijackedParsed = parsePasteTextOffline(hijackedText, { subject_id: "english" });
+  const hijackedRec = reconcileDocument(hijackedParsed.draft, spec, {
+    originalNumbers: hijackedParsed.summary.original_numbers,
+  });
+  assert.equal(hijackedRec.status, "incomplete_draft");
+  const numIssue = hijackedRec.issues.find((i) => i.kind === "numbering_anomaly");
+  assert.ok(numIssue, "should report numbering_anomaly");
+  assert.match(numIssue.message, /15 → 5/);
+  assert.match(numIssue.message, /5 → 21/);
+
+  // Case 2: writing bullet points mis-split into 61-64
+  const splitWritingText = [
+    "标题：写作要点误拆测试卷",
+    "大题：选择题 | 选择题 | 2",
+    "1. Q1", "A. a", "B. b", "C. c", "D. d", "答案：A",
+    "2. Q2", "A. a", "B. b", "C. c", "D. d", "答案：B",
+    "3. Q3", "A. a", "B. b", "C. c", "D. d", "答案：C",
+    "大题：书面表达 | 书面表达 | 20",
+    "61. 介绍活动时间与地点。", "答案：Last Sunday.",
+    "62. 描述活动主要过程。", "答案：We cleaned the park.",
+    "63. 谈谈你的个人感受。", "答案：I felt proud.",
+    "64. 发出环保倡议。", "答案：Let us protect nature.",
+    "试卷结束",
+  ].join("\n");
+  const splitParsed = parsePasteTextOffline(splitWritingText, { subject_id: "english" });
+  const splitRec = reconcileDocument(splitParsed.draft, spec, {
+    originalNumbers: splitParsed.summary.original_numbers,
+  });
+  assert.equal(splitRec.status, "incomplete_draft");
+  const writeSplitIssue = splitRec.issues.find((i) => i.kind === "writing_split_error");
+  assert.ok(writeSplitIssue, "should report writing_split_error");
+  assert.equal(writeSplitIssue.expectedCount, 1);
+  assert.equal(writeSplitIssue.actualCount, 4);
+  assert.match(writeSplitIssue.message, /拆成了 4 道/);
+});
+
+test("Attempt 11 Module A3: both external and API prompts inject topic isolation hard constraint whenever spec has >=2 sections, even with empty methods", () => {
+  // 1. All 5 Zhejiang subjects multi-section papers
+  for (const subjectId of ["english", "math", "science", "chinese", "zj_social"] as const) {
+    const bundle = buildAuthoringBundle({
+      subjectId,
+      grade: "八年级上",
+      region: "浙江温州",
+      mode: "综合试卷",
+      examType: "综合试卷",
+      requirement: "",
+    });
+    assert.match(bundle.externalPrompt, /主题隔离硬约束/, `${subjectId} externalPrompt missing topic isolation`);
+    assert.match(bundle.apiPrompt, /主题隔离硬约束/, `${subjectId} apiPrompt missing topic isolation`);
+  }
+
+  // 2. Direct render with empty methods array still injects topic isolation whenever spec.sections.length >= 2
+  const customBundle = buildAuthoringBundle({
+    subjectId: "custom_subject_no_methods",
+    requirement: "两道自定义大题",
+    explicitSections: [
+      { id: "s1", type: "custom_type_a", title: "模块一", groups: [{ id: "g1", count: 2, points: 5 }] },
+      { id: "s2", type: "custom_type_b", title: "模块二", groups: [{ id: "g2", count: 2, points: 5 }] },
+    ],
+  });
+  const emptyMethodExternal = renderExternalPrompt(customBundle.spec, customBundle.summary, []);
+  const emptyMethodApi = renderApiPrompt(customBundle.spec, customBundle.summary, []);
+  assert.match(emptyMethodExternal, /主题隔离硬约束/);
+  assert.match(emptyMethodApi, /主题隔离硬约束/);
 });

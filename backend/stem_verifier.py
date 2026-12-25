@@ -681,16 +681,32 @@ def strip_answers_for_blind_solve(paper_doc: dict[str, Any]) -> dict[str, Any]:
 
 _LATEX_TEXT_CMD_RE = re.compile(r"\\(?:text|mathrm|operatorname|mathbf)\{([^{}]*)\}")
 _LATEX_SIZE_CMD_RE = re.compile(r"\\(?:left|right|(?:[Bb]igg?)[lr]?)(?![A-Za-z])")
-_SUBPART_ANS_SPLIT_RE = re.compile(r"(?:^|[;；\n])\s*[（(]\s*(\d{1,2})\s*[）)]\s*")
+_SCRIPT_STATUS_LEAD_RE = re.compile(
+    r"^(?:PROVED|VERIFIED|PROOF|命题(?:恒)?成立|证明(?:恒)?成立)\s*[:：]\s*",
+    re.IGNORECASE,
+)
+_SUBPART_ANS_SPLIT_RE = re.compile(r"(?:^|[;；。\n])\s*[（(]\s*(\d{1,2})\s*[）)]\s*")
 _CN_ANSWER_LEAD_RE = re.compile(
     r"^(?:"
     r"(?:原|该)?不等式(?:组)?的?解集"
     r"|解集"
     r"|(?:直线|函数|一次函数|正比例函数|反比例函数|二次函数|抛物线)(?:\s*[A-Za-z0-9_]{1,6})?\s*的?(?:函数)?解析式"
     r"|(?:函数)?(?:解析式|关系式|表达式)"
+    r"|(?:与\s*[xyXY]\s*轴的?)?交点(?:坐标)?"
     r"|(?:所有)?(?:满足条件的?|符合条件的?|所求的?)?(?:点|顶点|交点|动点)(?:\s*[A-Za-z](?:_?\d)?)?\s*的?坐标"
     r"|(?:所有)?(?:满足条件的?|符合条件的?|所求的?)?坐标"
-    r")\s*(?:为|是|[:：])\s*"
+    r"|(?:[△∠⊙]?\s*[A-Za-z0-9_']{1,6}\s*的)(?:面积|周长|长度|长|高|底|半径|直径|度数|体积)"
+    r")\s*(?:为|是|等于|[:：])\s*"
+)
+_EXPLANATORY_PAREN_REMARK_RE = re.compile(
+    r"\s*[（(]\s*(?:其中|注\s*[:：]|此时|与点)[^()（）]*(?:\([^()]*\)[^()（）]*)*[)）]\s*$"
+)
+_EXPLANATORY_REJECT_RE = re.compile(
+    r"(?:舍去|不合题意|不成立|矛盾|无解|反例|除外|不能|不满足|错误|false|fail)",
+    re.IGNORECASE,
+)
+_ONE_SIDED_DOMAIN_NOTE_RE = re.compile(
+    r"(?<=[\dA-Za-z])(?:\s*[（(]\s*[^()（）]*[<>]=?[^()（）]*[)）])"
 )
 _PROOF_PLACEHOLDER_RE = re.compile(
     r"^(?:见解析|略|证明略|证明见解析|详见解析|见解答|解答见解析|过程略|过程见解析)"
@@ -745,7 +761,7 @@ _VAR_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _CN_QUANTITY_PREFIX_RE = re.compile(
-    r"^(?:此时|最大|最小|最多|最少|总共|一共|共|约|约为|大约|需要|还需|需|购进|装载|所受|受到|浸入|排开|自动停止加热时|电压表示数为?|电流表示数为?|水温为?|深度为?|压强为?|浮力为?|质量为?|体积为?|电阻为?|电流为?|电压为?|长度为?|面积为?|周长为?|高度为?|时间为?|温度为?|最多装载|最大浮力|所有整数解为|整数解为|解为|答案为)[\s:：为是]*"
+    r"^(?:此时|最大|最小|最多|最少|总共|一共|共有|共|约|约为|大约|需要|还需|需|购进|装载|所受|受到|浸入|排开|自动停止加热时|电压表示数为?|电流表示数为?|水温为?|深度为?|压强为?|浮力为?|质量为?|体积为?|电阻为?|电流为?|电压为?|长度为?|面积为?|周长为?|高度为?|时间为?|温度为?|最多装载|最大浮力|所有整数解为|整数解为|解为|答案为)[\s:：为是]*"
 )
 _CN_QUANTITY_SUFFIX_RE = re.compile(r"[\s]*(?:物资|元|本|个|溶液|水|左右)$")
 _POLARITY_CONFLICT_GROUPS: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
@@ -754,7 +770,7 @@ _POLARITY_CONFLICT_GROUPS: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] =
     (re.compile(r"(?:变小|减小|降低|下降|减少|偏小|小于)"), re.compile(r"(?:变大|增大|升高|上升|增加|偏大|大于|不变)")),
     (re.compile(r"不变"), re.compile(r"(?:变大|增大|变小|减小|升高|降低|上升|下降)")),
 )
-_FALSIFICATION_RE = re.compile(r"(?:\bFALSE\b|\bFAIL(?:ED)?\b|不成立|命题错误|反例|≇|≠|!=|无解|不存在)", re.I)
+_FALSIFICATION_RE = re.compile(r"(?:\bFALSE\b|\bFAIL(?:ED)?\b|不成立|命题错误|反例|≇|≠|!=|无解|不存在|舍去|不合题意|不符合题意)", re.I)
 
 
 def _replace_unicode_sup(m: re.Match[str]) -> str:
@@ -782,8 +798,15 @@ def _clean_latex_text(val: str) -> str:
     s = s.replace(r"\ge", ">=").replace(r"\geq", ">=").replace("≥", ">=")
     s = s.replace(r"\times", "*").replace(r"\cdot", "*").replace("×", "*")
     s = s.replace(r"\Omega", "Ω").replace(r"\angle", "∠")
+    s = re.sub(r"\\(?:triangle|bigtriangleup)(?![A-Za-z])", "△", s)
+    s = re.sub(r"\\cong(?![A-Za-z])", "≌", s)
+    s = re.sub(r"\\parallel(?![A-Za-z])", "∥", s)
+    s = re.sub(r"\\perp(?![A-Za-z])", "⊥", s)
     while True:
         updated = re.sub(r"\\(?:frac|dfrac|tfrac)\{([^{}]+)\}\{([^{}]+)\}", r"(\1)/(\2)", s)
+        updated = re.sub(r"\\(?:frac|dfrac|tfrac)\{([^{}]+)\}\s*([0-9A-Za-z])", r"(\1)/(\2)", updated)
+        updated = re.sub(r"\\(?:frac|dfrac|tfrac)\s*([0-9A-Za-z])\{([^{}]+)\}", r"(\1)/(\2)", updated)
+        updated = re.sub(r"\\(?:frac|dfrac|tfrac)\s*([0-9A-Za-z])\s*([0-9A-Za-z])", r"(\1)/(\2)", updated)
         if updated == s:
             break
         s = updated
@@ -1049,10 +1072,41 @@ def _strip_cn_answer_lead(val: str) -> str:
     return cur
 
 
+def _strip_explanatory_paren_remark(val: str) -> str:
+    """Strip non-contradictory trailing Chinese explanatory notes like '（其中(6, 0)与点C重合）'.
+    Never strips remarks containing rejection/contradiction markers such as '舍去'/'不合题意'.
+    """
+    s = _clean_latex_text(val)
+    m = _EXPLANATORY_PAREN_REMARK_RE.search(s)
+    if not m:
+        return s
+    remark = m.group(0)
+    if _EXPLANATORY_REJECT_RE.search(remark):
+        return s
+    trimmed = s[: m.start()].strip()
+    return trimmed if trimmed else s
+
+
+def _strip_one_sided_domain_note(ev: str, sv: str) -> tuple[str, str]:
+    """Strip a parenthetical domain annotation attached to a formula (e.g. 'w=2x+300（20≤x≤30，x为整数）')
+    only when present on one side and absent on the other, so domain contradictions are never hidden.
+    """
+    e = _clean_latex_text(ev)
+    s = _clean_latex_text(sv)
+    has_e_ineq = bool(re.search(r"[<>]=?", e))
+    has_s_ineq = bool(re.search(r"[<>]=?", s))
+    if has_s_ineq and not has_e_ineq and "=" in s and _ONE_SIDED_DOMAIN_NOTE_RE.search(s):
+        s = _ONE_SIDED_DOMAIN_NOTE_RE.sub("", s).strip()
+    elif has_e_ineq and not has_s_ineq and "=" in e and _ONE_SIDED_DOMAIN_NOTE_RE.search(e):
+        e = _ONE_SIDED_DOMAIN_NOTE_RE.sub("", e).strip()
+    return e, s
+
+
 def _strip_subpart_lead_markers(exp: str, blind: str) -> tuple[str, str]:
     """Strip harmless leading list/existence/descriptive markers when neither side negates."""
-    e = _clean_latex_text(exp)
-    b = _clean_latex_text(blind)
+    e = _strip_explanatory_paren_remark(exp)
+    b = _strip_explanatory_paren_remark(blind)
+    e, b = _strip_one_sided_domain_note(e, b)
     has_neg = bool(
         re.search(r"(?:不存在|无解|没有|不能)", e)
         or re.search(r"(?:不存在|无解|没有|不能)", b)
@@ -1073,16 +1127,29 @@ def _strip_subpart_lead_markers(exp: str, blind: str) -> tuple[str, str]:
 
 
 def _split_numbered_subpart_answers(text: str) -> list[tuple[int, str]]:
-    """Split '(1) ...；(2) ...' answer string into ordered [(1, ...), (2, ...)] pairs."""
-    s = str(text or "").strip()
+    """Split '(1) ...；(2) ...' or 'PROVED: (1) ...; (2) ...' into ordered [(1, ...), (2, ...)] pairs."""
+    s = _SCRIPT_STATUS_LEAD_RE.sub("", str(text or "").strip()).strip()
     matches = list(_SUBPART_ANS_SPLIT_RE.finditer(s))
     if len(matches) < 2:
         return []
+    ordered: list[re.Match[str]] = []
+    expected_num = 1
+    for m in matches:
+        num = int(m.group(1))
+        if not ordered:
+            if num == 1:
+                ordered.append(m)
+                expected_num = 2
+        elif num == expected_num:
+            ordered.append(m)
+            expected_num += 1
+    if len(ordered) < 2:
+        ordered = matches
     out: list[tuple[int, str]] = []
-    for idx, m in enumerate(matches):
+    for idx, m in enumerate(ordered):
         num = int(m.group(1))
         start = m.end()
-        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(s)
+        end = ordered[idx + 1].start() if idx + 1 < len(ordered) else len(s)
         body = s[start:end].strip().strip("；;。.")
         out.append((num, body))
     return out
@@ -1333,13 +1400,28 @@ def _reconcile_verified_script_summary(
         ev_lead, sv_lead = _strip_subpart_lead_markers(ev, sv)
         if _is_pure_math_or_formula_clause(ev_lead) and _is_pure_math_or_formula_clause(sv_lead):
             return None, "数值或代数表达式实算不一致"
-        # Algebraic equation/inequality on a single-item clause must match algebraically
-        if _ALGEBRAIC_INEQ_RE.search(ev_lead) and _ALGEBRAIC_INEQ_RE.search(sv_lead) and not re.search(r"[\u4e00-\u9fff]{3,}", ev_lead):
+        # Algebraic equation/inequality on a single-item non-prose clause must match algebraically
+        is_proof_prose = bool(
+            re.search(r"(?:由\s*[（(]?\d+[）)]?\s*得|因为|所以|故|因此|综上|求证|证明|全等|相似)", ev_lead)
+            or (_SCRIPT_STATUS_LEAD_RE.match(s_ans) and not _extract_numeric_tokens(sv_lead))
+        )
+        if (
+            _ALGEBRAIC_INEQ_RE.search(ev_lead)
+            and _ALGEBRAIC_INEQ_RE.search(sv_lead)
+            and len(re.findall(r"[\u4e00-\u9fff]", ev_lead)) < 3
+            and not is_proof_prose
+        ):
             return None, "方程或不等式实算不一致"
 
+        # If both sides carry inequality operators, verify inequality directions match (prevents x>=20 vs x<=20 bypass)
+        ev_ineqs = re.findall(r"<=|>=|<|>", ev_lead)
+        sv_ineqs = re.findall(r"<=|>=|<|>", sv_lead)
+        if ev_ineqs and sv_ineqs and sorted(ev_ineqs) != sorted(sv_ineqs):
+            return None, f"第({sub_no})问不等号方向不一致" if sub_no else "不等号方向不一致"
+
         # Strict numeric-value consistency: EVERY numeric value in script computed_answer MUST appear in expected!
-        sv_nums = _extract_numeric_tokens(sv)
-        ev_nums = _extract_numeric_tokens(ev)
+        sv_nums = _extract_numeric_tokens(sv_lead)
+        ev_nums = _extract_numeric_tokens(ev_lead)
         if sv_nums:
             if not ev_nums:
                 return None, "脚本含实算数值但参考答案无对应数值"

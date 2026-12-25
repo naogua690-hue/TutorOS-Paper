@@ -297,8 +297,9 @@ export function Start(p:Props){
     source,
     p.paper&&!p.variant?supplementContext(p.paper):"",
   ].filter(Boolean).join("\n\n")
-  const defaultScope=resolveDefaultScope(kind,selectedGrade,mergedRequirement)
-  const effectiveStage=defaultScope?.stage??resolveEducationStage(selectedGrade,mergedRequirement)??gradeStage
+  const scopeContext=[mergedRequirement,edition].filter(Boolean).join(" ")
+  const defaultScope=resolveDefaultScope(kind,selectedGrade,scopeContext)
+  const effectiveStage=defaultScope?.stage??resolveEducationStage(selectedGrade,scopeContext)??gradeStage
   const scopeStorageKey=`paper.scopeOverride.${effectiveStage}.${kind}.${selectedGrade||"default"}`
   const lastScopeStorageKey=useRef("")
   useEffect(()=>{
@@ -437,7 +438,17 @@ export function Start(p:Props){
         if(Number.isFinite(parsedTime)&&parsedTime>0)result.draft.meta.minutes=parsedTime
         else if(minutes)result.draft.meta.minutes=minutes
       }
-      if(p.current||warning||truncated||result.summary.unparsed_count){
+      const activeSpecForOrganize=!sample&&activeAuthoringSpec&&activeAuthoringSpec.sections.length>0?activeAuthoringSpec:null
+      const quickReconcile=reconcileDocument(result.draft,activeSpecForOrganize,{originalNumbers:result.summary.original_numbers})
+      const needsReviewCard=Boolean(
+        p.current
+        ||warning
+        ||truncated
+        ||result.summary.unparsed_count
+        ||activeSpecForOrganize
+        ||quickReconcile.issues.length>0
+      )
+      if(needsReviewCard){
         setPending(result)
         if(warning)setError(warning)
         else if(truncated)setError("回答可能不完整，请对照原文检查。")
@@ -535,8 +546,20 @@ export function Start(p:Props){
   const reviewIssues=pending?describeReviewIssues(pending.draft,pending.checks.issues):[]
   const activeAuthoringSpec=bundle.spec.sections.length>0?bundle.spec:savedAuthoringSpec
   const activeReviewSpec=pending&&!pendingIsSample&&activeAuthoringSpec&&activeAuthoringSpec.sections.length>0?activeAuthoringSpec:null
-  const reconcileResult=pending?reconcileDocument(pending.draft,activeReviewSpec):null
+  const reconcileResult=pending?reconcileDocument(pending.draft,activeReviewSpec,{originalNumbers:pending.summary.original_numbers}):null
   const visibleReconcileIssues=reconcileResult?reconcileResult.issues.filter(iss=>!ignoredIssueIds.includes(iss.id)):[]
+  const specSectionIds=new Set(activeReviewSpec?.sections.map(s=>s.id)??[])
+  const isRepairableIssue=(iss:ReconcileIssue)=>Boolean(
+    activeReviewSpec
+    &&iss.sectionId
+    &&specSectionIds.has(iss.sectionId)
+    &&(iss.kind==="structural_shortage"||iss.kind==="passage_blank_mismatch"||iss.kind==="writing_split_error"||iss.kind==="numbering_anomaly")
+  )
+  const hasBlockingReconcileIssues=Boolean(
+    reconcileResult
+    &&reconcileResult.status!=="complete"
+    &&visibleReconcileIssues.length>0
+  )
   function applyLocalWritingFix(issue:ReconcileIssue){
     if(!pending||!issue.sectionId)return
     const specSec=activeReviewSpec?.sections.find(s=>s.id===issue.sectionId)
@@ -580,11 +603,8 @@ export function Start(p:Props){
       setCopyFeedback("当前环境不支持自动复制，请手动复制提示词。")
     }
   }
-  const repairableSectionIds=Array.from(new Set(
-    visibleReconcileIssues
-      .filter(iss=>iss.sectionId&&(iss.kind==="structural_shortage"||iss.kind==="passage_blank_mismatch"))
-      .map(iss=>iss.sectionId!)
-  ))
+  const repairableIssues=visibleReconcileIssues.filter(isRepairableIssue)
+  const repairableSectionIds=Array.from(new Set(repairableIssues.map(iss=>iss.sectionId!)))
   async function copyAllMissingRepairs(){
     if(!activeReviewSpec||repairableSectionIds.length===0)return
     const summary=summarizePaperSpec(activeReviewSpec)
@@ -852,7 +872,7 @@ export function Start(p:Props){
                 e.preventDefault();void organize(value)}}/>
             <div className="tools">{!pending&&<button onClick={()=>{setGenerated(false);setPaste(false);setPending(undefined);setUsageNote("");setError("")}}>‹ 返回</button>}{select}
             <button onClick={()=>{setRaw("");setPending(undefined);setUsageNote("");setError("")}}>清空</button>
-            <button className="stamp" disabled={!raw.trim()} onClick={()=>organize(raw)}>整理试题</button></div>
+            <button className="stamp pasteSubmitBtn" disabled={!raw.trim()||!!busy} onClick={()=>organize(raw)}>{busy?"正在整理试题…":"整理并生成试卷"}</button></div>
           </div>
         </details>
         {pending&&<div className="guide reviewCard">
@@ -864,12 +884,21 @@ export function Start(p:Props){
               </span>}
             </div>
             <div className="reconcileGlobalBar" role="group" aria-label="全局操作入口">
-              {repairableSectionIds.length>=2&&<button type="button" className="stamp reconcileBtnPrimary" onClick={()=>void copyAllMissingRepairs()}>
-                {copiedIssueId==="__all__"?"已复制全部重做指令":`一键复制全部重做指令（${repairableSectionIds.length}个模块）`}
-              </button>}
-              <button type="button" className="reconcileExitBtn" onClick={()=>p.done(pending,p.current?"append":"new",usageNote,!appendSeparate)}>
-                {p.current?"忽略缺项，追加到当前试卷":"忽略缺项，直接进入编辑 / 导出"}
-              </button>
+              {hasBlockingReconcileIssues?<>
+                {repairableSectionIds.length>=2&&<button type="button" className="stamp reconcileBtnPrimary" onClick={()=>void copyAllMissingRepairs()}>
+                  {copiedIssueId==="__all__"?"已复制全部重做指令":`一键复制全部重做指令（${repairableSectionIds.length}个模块）`}
+                </button>}
+                {repairableSectionIds.length===1&&repairableIssues[0]&&<button type="button" className="stamp reconcileBtnPrimary" onClick={()=>void copyRepairInstruction(repairableIssues[0])}>
+                  {copiedIssueId===repairableIssues[0].id?"已复制重做指令":"一键复制重做指令"}
+                </button>}
+                <button type="button" className="reconcileExitBtn" onClick={()=>p.done(pending,p.current?"append":"new",usageNote,!appendSeparate)}>
+                  {p.current?"忽略缺项，仍追加到当前试卷":"忽略缺项，仍生成试卷"}
+                </button>
+              </>:<>
+                <button type="button" className="stamp reconcileBtnPrimary" onClick={()=>p.done(pending,p.current?"append":"new",usageNote,!appendSeparate)}>
+                  {p.current?"追加到当前试卷 →":"生成试卷并预览导出 →"}
+                </button>
+              </>}
               <button type="button" className="reconcileSecondaryBtn" onClick={focusReviewSource}>查看或修改原文</button>
             </div>
             {reconcileResult.attributionHint&&<p className="reconcileAttribution" role="note">{reconcileResult.attributionHint}</p>}
@@ -883,7 +912,7 @@ export function Start(p:Props){
               {visibleReconcileIssues.map(issue=>{
                 const specSec=activeReviewSpec?.sections.find(s=>s.id===issue.sectionId)
                 const scopeAdvice=specSec?recommendRepairScope(specSec.type):undefined
-                const canRepair=Boolean(activeReviewSpec&&issue.sectionId&&(issue.kind==="structural_shortage"||issue.kind==="passage_blank_mismatch"))
+                const canRepair=isRepairableIssue(issue)
                 return <div key={issue.id} className={`reconcileIssue is-${issue.kind}`}>
                   <div className="reconcileIssueText">
                     <p>{issue.message}</p>
@@ -891,8 +920,8 @@ export function Start(p:Props){
                   </div>
                   <div className="reconcileIssueActions">
                     {issue.kind==="format_fixable"&&issue.canLocalFix&&issue.sectionId&&<button type="button" className="reconcileBtnPrimary" onClick={()=>applyLocalWritingFix(issue)}>一键本地整理</button>}
-                    {issue.kind==="score_mismatch"&&<button type="button" onClick={focusReviewSource}>查看或修改原文</button>}
-                    {canRepair&&<button type="button" className={repairableSectionIds.length===1?"stamp reconcileBtnPrimary":"reconcileBtnPrimary"} onClick={()=>void copyRepairInstruction(issue)}>{copiedIssueId===issue.id?"已复制重做指令":"复制该模块重做指令"}</button>}
+                    {(issue.kind==="score_mismatch"||issue.kind==="numbering_anomaly"||issue.kind==="writing_split_error")&&<button type="button" onClick={focusReviewSource}>查看或修改原文</button>}
+                    {canRepair&&<button type="button" className={repairableSectionIds.length===1?"reconcileBtnPrimary":"reconcileBtnPrimary"} onClick={()=>void copyRepairInstruction(issue)}>{copiedIssueId===issue.id?"已复制重做指令":"复制该模块重做指令"}</button>}
                     <button type="button" onClick={()=>setIgnoredIssueIds(prev=>[...prev,issue.id])}>忽略并保留现有内容</button>
                   </div>
                 </div>
@@ -931,7 +960,7 @@ export function Start(p:Props){
                 作为独立新大题追加
               </label>
             </>}
-            <button className={p.current?"":"stamp"} onClick={()=>p.done(pending,"new",usageNote)}>{p.current?"新建独立试卷":"进入编辑"}</button>
+            <button className={p.current||hasBlockingReconcileIssues?"reconcileExitBtn":"stamp"} onClick={()=>p.done(pending,"new",usageNote)}>{p.current?"新建独立试卷":hasBlockingReconcileIssues?"忽略缺项，仍生成试卷":"生成试卷并预览导出 →"}</button>
           </div>
           {p.current&&<div className="replacePaper"><button onClick={()=>{if(confirm("替换整卷会移除当前所有题目，确认替换？"))p.done(pending,"replace",usageNote)}}>替换整卷</button></div>}
           <section ref={reviewSheetRef} className="reviewSheet" aria-label="试卷核对">

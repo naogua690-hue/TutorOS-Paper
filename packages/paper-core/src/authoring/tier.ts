@@ -74,12 +74,134 @@ function matchesCustomKeyword(haystack: string, keyword: string): boolean {
   return haystack.toLowerCase().includes(kw.toLowerCase());
 }
 
+const ENGLISH_LEAK_STOPWORDS = new Set([
+  "the", "and", "for", "but", "not", "nor", "yet", "you", "your", "yours",
+  "she", "her", "hers", "him", "his", "its", "our", "ours", "they", "them",
+  "their", "theirs", "this", "that", "these", "those", "who", "whom", "whose",
+  "which", "what", "where", "when", "why", "how", "all", "any", "both", "each",
+  "few", "many", "much", "more", "most", "some", "such", "one", "two", "are",
+  "was", "were", "been", "being", "have", "has", "had", "does", "did", "can",
+  "could", "may", "might", "must", "shall", "should", "will", "would", "with",
+  "from", "into", "onto", "upon", "over", "under", "after", "before", "about",
+  "above", "below", "between", "among", "through", "during", "without", "within",
+  "against", "across", "along", "around", "behind", "beside", "beyond", "near",
+  "off", "out", "down", "since", "until", "while", "than", "then", "there",
+  "here", "very", "too", "also", "just", "only", "even", "still", "well", "now",
+  "because", "although", "though", "unless", "whether", "either", "neither",
+  "else", "ever", "per", "via", "myself", "yourself", "himself", "herself",
+  "itself", "ourselves", "themselves", "other", "another", "every",
+]);
+
+const CHINESE_LEAK_STOPWORDS = new Set([
+  "因为", "所以", "但是", "而且", "如果", "虽然", "或者", "以及", "我们", "你们",
+  "他们", "它们", "她们", "这个", "那个", "这些", "那些", "什么", "怎么", "怎样",
+  "可以", "应该", "已经", "正在", "一起", "非常", "十分", "比较", "自己", "大家",
+  "没有", "不是", "就是", "也是", "都是", "还是", "只是", "并且", "然而", "不过",
+  "于是", "因此", "从而", "其中", "之一", "同时", "首先", "其次", "最后", "总之",
+]);
+
+const PASSAGE_SOURCE_TYPES = new Set(["reading", "cloze", "task_reading"]);
+const VOCAB_LEAK_TARGET_TYPES = new Set(["word_bank", "fill"]);
+
+function normalizeEnglishForms(word: string): string[] {
+  const lower = word.toLowerCase();
+  const forms = new Set<string>([lower]);
+  if (lower.length > 4 && lower.endsWith("ies")) {
+    forms.add(`${lower.slice(0, -3)}y`);
+  } else if (lower.length > 4 && lower.endsWith("ves")) {
+    forms.add(`${lower.slice(0, -3)}f`);
+    forms.add(`${lower.slice(0, -3)}fe`);
+  } else if (lower.length > 4 && /(?:s|x|z|ch|sh)es$/.test(lower)) {
+    forms.add(lower.slice(0, -2));
+  } else if (lower.length > 3 && lower.endsWith("s") && !/(?:ss|us|is)$/.test(lower)) {
+    forms.add(lower.slice(0, -1));
+  }
+  return [...forms].filter((f) => f.length >= 3);
+}
+
+interface PriorPassageIndex {
+  sectionIndex: number;
+  label: string;
+  rawText: string;
+  enForms: Set<string>;
+}
+
+function buildPriorPassageIndices(doc: PaperDocument): PriorPassageIndex[] {
+  const out: PriorPassageIndex[] = [];
+  for (let sIdx = 0; sIdx < doc.sections.length; sIdx++) {
+    const sec = doc.sections[sIdx];
+    const isReadingLike =
+      PASSAGE_SOURCE_TYPES.has(sec.section_type) || /阅读|完形/.test(sec.title);
+    if (!isReadingLike) continue;
+    const multiGroup = sec.groups.filter((g) => Boolean(g.passage_body?.trim())).length > 1;
+    let passageNo = 0;
+    for (const grp of sec.groups) {
+      const body = (grp.passage_body || "").trim();
+      if (!body) continue;
+      passageNo += 1;
+      const enForms = new Set<string>();
+      const enTokens = body.match(/[A-Za-z]{3,}/g) ?? [];
+      for (const tok of enTokens) {
+        for (const form of normalizeEnglishForms(tok)) {
+          enForms.add(form);
+        }
+      }
+      const label = multiGroup ? `「${sec.title}（第 ${passageNo} 篇）」` : `「${sec.title}」`;
+      out.push({ sectionIndex: sIdx, label, rawText: body, enForms });
+    }
+  }
+  return out;
+}
+
+function isVocabLeakTargetSection(sec: { section_type: string; title: string }): boolean {
+  return (
+    VOCAB_LEAK_TARGET_TYPES.has(sec.section_type) ||
+    /词汇|拼写|选词|字词|默写/.test(sec.title)
+  );
+}
+
+function extractAnswerLeakCandidates(answers: string[]): Array<{ key: string; display: string; kind: "en" | "zh"; forms: string[] }> {
+  const seen = new Set<string>();
+  const out: Array<{ key: string; display: string; kind: "en" | "zh"; forms: string[] }> = [];
+  for (const rawAns of answers) {
+    const pieces = String(rawAns || "")
+      .split(/[|｜/／;；,，\n]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    for (const piece of pieces) {
+      const enWords = piece.match(/[A-Za-z]{3,}/g) ?? [];
+      for (const w of enWords) {
+        const forms = normalizeEnglishForms(w);
+        if (forms.some((f) => ENGLISH_LEAK_STOPWORDS.has(f))) continue;
+        const canonical = forms[forms.length - 1] ?? w.toLowerCase();
+        const key = `en:${canonical}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ key, display: w, kind: "en", forms });
+      }
+      const cleanedZh = piece.replace(/[^\u4e00-\u9fff]+/g, " ").trim();
+      if (cleanedZh) {
+        const zhWords = cleanedZh.split(/\s+/).filter((w) => w.length >= 2 && w.length <= 8);
+        for (const zw of zhWords) {
+          if (CHINESE_LEAK_STOPWORDS.has(zw)) continue;
+          const key = `zh:${zw}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push({ key, display: zw, kind: "zh", forms: [zw] });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Zero-token deterministic quality advisories (non-blocking).
  * Surfaces practical teacher warnings without ever locking out edit/export.
  */
 export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | null): QualityAdvisory[] {
   const advisories: QualityAdvisory[] = [];
+  const priorPassages = buildPriorPassageIndices(doc);
   const forbiddenText = (spec?.scope?.forbiddenTopics ?? []).join(" ");
   const forbidPassive = /被动语态/.test(forbiddenText);
   const forbidPresentPerfect = /现在完成时/.test(forbiddenText);
@@ -89,7 +211,9 @@ export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | nu
   const customHits = new Map<string, { sectionId: string; places: string[] }>();
 
   let qIndex = 0;
-  for (const sec of doc.sections) {
+  for (let secIdx = 0; secIdx < doc.sections.length; secIdx++) {
+    const sec = doc.sections[secIdx];
+    const checkVocabLeak = isVocabLeakTargetSection(sec) && priorPassages.some((p) => p.sectionIndex < secIdx);
     // 1. Choice answer 3-in-a-row streak check within each section
     let streakLetter = "";
     let streakCount = 0;
@@ -182,6 +306,36 @@ export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | nu
               const label = `第 ${qIndex} 题`;
               if (!entry.places.includes(label)) entry.places.push(label);
               customHits.set(kw, entry);
+            }
+          }
+        }
+
+        if (checkVocabLeak && q.answers.length > 0) {
+          const candidates = extractAnswerLeakCandidates(q.answers);
+          for (const cand of candidates) {
+            const matchedLabels: string[] = [];
+            for (const passage of priorPassages) {
+              if (passage.sectionIndex >= secIdx) continue;
+              const hit =
+                cand.kind === "en"
+                  ? cand.forms.some((f) => passage.enForms.has(f))
+                  : passage.rawText.includes(cand.display);
+              if (hit && !matchedLabels.includes(passage.label)) {
+                matchedLabels.push(passage.label);
+              }
+            }
+            if (matchedLabels.length > 0) {
+              const where =
+                matchedLabels.length <= 2
+                  ? matchedLabels.join("、")
+                  : `${matchedLabels.slice(0, 2).join("、")}等 ${matchedLabels.length} 处`;
+              advisories.push({
+                id: `adv_leak_${sec.id}_${qIndex}_${cand.key}`,
+                code: "cross_question_answer_leak",
+                level: "warning",
+                sectionId: sec.id,
+                message: `第 ${qIndex} 题答案词「${cand.display}」在前文${where}材料中已原词出现，疑似跨题泄答，建议替换该题考点或改写前文表述。`,
+              });
             }
           }
         }

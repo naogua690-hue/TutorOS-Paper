@@ -1733,6 +1733,214 @@ def test_attempt10_variable_points_paste_back_python_parser_across_math_science_
     assert sum(q["points_value"] for q in math_qs) == 72
 
 
+def test_attempt11_iss_20261225_10_false_positives_resolved_and_anticheat_preserved():
+    """ISS-20261225-10: period-separated subparts, unbraced \\frac52, PROVED prefix with full Chinese proofs,
+    one-sided domain notes, Chinese quantity prefixes, and non-contradictory parenthetical notes resolve cleanly,
+    while real contradictions (Q24 falsification, rejection notes, wrong inequalities, wrong fractions) remain P0."""
+    doc = {
+        "schema_version": "1.0",
+        "meta": {"title": "八年级上册数学综合测试卷", "subject_id": "math"},
+        "sections": [
+            {
+                "id": "s_sol",
+                "title": "解答题",
+                "section_type": "solution",
+                "score_each": 8,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "questions": [
+                            {
+                                "id": "q_18",
+                                "number": 18,
+                                "qtype": "solution",
+                                "points_value": 6,
+                                "stem": r"在$\triangle ABC$中，$AB=AC$，$D$是$BC$边的中点。求证：(1)$\triangle ABD\cong\triangle ACD$；(2)$BE=CE$。",
+                                "answers": [
+                                    r"(1)在$\triangle ABD$和$\triangle ACD$中，$AB=AC$，$BD=CD$，$AD=AD$，所以$\triangle ABD\cong\triangle ACD$（SSS）。(2)由(1)得$\angle BAD=\angle CAD$，故$BE=CE$。"
+                                ],
+                            },
+                            {
+                                "id": "q_20",
+                                "number": 20,
+                                "qtype": "solution",
+                                "points_value": 8,
+                                "stem": "已知一次函数$y=2x+b$经过点$A(-1,3)$。(1)求$b$；(2)求交点；(3)求点$P$坐标。",
+                                "answers": [
+                                    r"(1)$b=5$。(2)与$x$轴交点为$(-\frac52,0)$，与$y$轴交点为$(0,5)$。(3)点$P$的坐标为$(0,5)$或$(-5,-5)$。"
+                                ],
+                            },
+                            {
+                                "id": "q_21",
+                                "number": 21,
+                                "qtype": "solution",
+                                "points_value": 10,
+                                "stem": "购买甲乙两种笔记本应用题。",
+                                "answers": [
+                                    r"(1)$x\ge20$，$8x+6(50-x)\le360$，解得$20\le x\le30$，且$x$为整数。(2)$w=2x+300$，最少总费用为$340$元。(3)共有$6$种购买方案。"
+                                ],
+                            },
+                            {
+                                "id": "q_22",
+                                "number": 22,
+                                "qtype": "solution",
+                                "points_value": 10,
+                                "stem": r"在等边$\triangle ABC$中作等边$\triangle BDE$，求证：(1)$\triangle ABD\cong\triangle CBE$；(2)$AD=CE$；(3)$CE\parallel AB$。",
+                                "answers": [
+                                    r"(1)因为$\triangle ABC$是等边三角形，所以$AB=BC$，$\angle ABC=60^\circ$。由SAS得$\triangle ABD\cong\triangle CBE$。(2)由(1)得$AD=CE$。(3)$CE\parallel AB$。理由：由(1)得$\angle BCE=\angle BAD=60^\circ$，故$CE\parallel AB$。"
+                                ],
+                            },
+                            {
+                                "id": "q_23",
+                                "number": 23,
+                                "qtype": "solution",
+                                "points_value": 12,
+                                "stem": "坐标系两直线交点与面积综合题。",
+                                "answers": [
+                                    r"(1)$A(-2,0)$，$B(0,2)$，$C(6,0)$，$D(0,6)$，$E(2,4)$。(2)$\triangle EBC$的面积为$8$。(3)点$P$的坐标为$(6,0)$或$(-10,0)$。"
+                                ],
+                            },
+                            {
+                                "id": "q_24",
+                                "number": 24,
+                                "qtype": "solution",
+                                "points_value": 12,
+                                "stem": r"在$\triangle ABC$中，$\angle ACB=90^\circ$，$AC=BC$，垂足$E,F$均在线段$CD$上，求证并计算。",
+                                "answers": [r"(1)见解析。(2)$EF=2$。(3)$S_{\triangle ABC}=5$。"],
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+    blind = [
+        {
+            "question_no": 18,
+            "question_id": "q_18",
+            "answer": "(1) 成立；(2) 成立",
+            "script_verification": {
+                "computed_answer": "PROVED: (1) △ABD≌△ACD (SSS); (2) BE=CE",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_no": 20,
+            "question_id": "q_20",
+            "answer": "(1) b=5; (2) 与x轴交点为(-5/2, 0)，与y轴交点为(0, 5); (3) P(0, 5) 或 P(-5, -5)",
+            "script_verification": {
+                "computed_answer": "(1) b=5; (2) 与x轴交点为(-5/2, 0)，与y轴交点为(0, 5); (3) P(0, 5) 或 P(-5, -5)",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_no": 21,
+            "question_id": "q_21",
+            "answer": "(1) x≥20 且 8x+6(50-x)≤360，解得 20≤x≤30（x为整数）; (2) w=2x+300（20≤x≤30，x为整数），最少总费用为340元; (3) 6种购买方案",
+            "script_verification": {
+                "computed_answer": "(1) x≥20 且 8x+6(50-x)≤360，解得 20≤x≤30（x为整数）; (2) w=2x+300（20≤x≤30，x为整数），最少总费用为340元; (3) 6种购买方案",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_no": 22,
+            "question_id": "q_22",
+            "answer": "(1) 成立；(2) 成立；(3) CE∥AB",
+            "script_verification": {
+                "computed_answer": "PROVED: (1) △ABD≌△CBE; (2) AD=CE; (3) CE∥AB",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_no": 23,
+            "question_id": "q_23",
+            "answer": "(1) A(-2, 0), B(0, 2), C(6, 0), D(0, 6), E(2, 4); (2) 8; (3) P(-10, 0) 或 P(6, 0)（其中(6, 0)与点C重合）",
+            "script_verification": {
+                "computed_answer": "(1) A(-2, 0), B(0, 2), C(6, 0), D(0, 6), E(2, 4); (2) 8; (3) P(-10, 0) 或 P(6, 0)（其中(6, 0)与点C重合）",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_no": 24,
+            "question_id": "q_24",
+            "answer": "UNSOLVABLE",
+            "status": "UNSOLVABLE",
+            "script_verification": {
+                "computed_answer": "UNSOLVABLE (contradiction: CF=3 > CD=2.5)",
+                "script_status": "FAILED",
+                "assertions_passed": False,
+                "counterexample_found": True,
+            },
+        },
+    ]
+
+    full = verify_stem_paper(doc, blind_results=blind)
+    by_id = {it["question_id"]: it for it in full["layer1_blind_solve"]["comparison"]["items"]}
+    assert by_id["q_18"]["status"] == "NEEDS_HUMAN"
+    assert by_id["q_20"]["status"] == "MATCH"
+    assert by_id["q_21"]["status"] == "MATCH"
+    assert by_id["q_22"]["status"] == "NEEDS_HUMAN"
+    assert by_id["q_23"]["status"] == "MATCH"
+    assert by_id["q_24"]["status"] == "UNSOLVABLE"
+
+    spot = full["layer3_spot_check"]["json"]
+    p0_qnos = [it["question_no"] for it in spot["items"] if it["priority"] == "P0"]
+    assert p0_qnos == [24]
+
+    # Anti-cheat negative checks: rejection remark, flipped inequality, wrong unbraced fraction -> P0 MISMATCH
+    bad_blind = [
+        {
+            "question_no": 20,
+            "question_id": "q_20",
+            "answer": "(1) b=5; (2) 与x轴交点为(-3/2, 0)，与y轴交点为(0, 5); (3) P(0, 5) 或 P(-5, -5)",
+            "script_verification": {
+                "computed_answer": "(1) b=5; (2) 与x轴交点为(-3/2, 0)，与y轴交点为(0, 5); (3) P(0, 5) 或 P(-5, -5)",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_no": 21,
+            "question_id": "q_21",
+            "answer": "(1) x≤20 且 8x+6(50-x)≤360，解得 20≤x≤30（x为整数）; (2) w=2x+300，最少总费用为340元; (3) 6种购买方案",
+            "script_verification": {
+                "computed_answer": "(1) x≤20 且 8x+6(50-x)≤360，解得 20≤x≤30（x为整数）; (2) w=2x+300，最少总费用为340元; (3) 6种购买方案",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_no": 23,
+            "question_id": "q_23",
+            "answer": "(1) A(-2, 0), B(0, 2), C(6, 0), D(0, 6), E(2, 4); (2) 8; (3) P(-10, 0) 或 P(6, 0)（其中(6, 0)应舍去，不合题意）",
+            "script_verification": {
+                "computed_answer": "(1) A(-2, 0), B(0, 2), C(6, 0), D(0, 6), E(2, 4); (2) 8; (3) P(-10, 0) 或 P(6, 0)（其中(6, 0)应舍去，不合题意）",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+    ]
+    bad_cmp = compare_blind_solve_results(doc, bad_blind)
+    bad_by_id = {it["question_id"]: it for it in bad_cmp["items"]}
+    assert bad_by_id["q_20"]["status"] == "MISMATCH"
+    assert bad_by_id["q_21"]["status"] == "MISMATCH"
+    assert bad_by_id["q_23"]["status"] == "MISMATCH"
+
+
 
 
 

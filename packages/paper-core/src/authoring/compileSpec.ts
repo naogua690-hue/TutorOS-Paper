@@ -108,8 +108,9 @@ function buildScope(input: AuthoringInput): PaperSpecScope | undefined {
   const scope: PaperSpecScope = {};
   if (input.edition?.trim()) scope.edition = input.edition.trim();
 
-  const defaultScope = resolveDefaultScope(input.subjectId, input.grade, input.requirement);
-  const stage = defaultScope?.stage ?? resolveEducationStage(input.grade, input.requirement);
+  const scopeContext = [input.requirement, input.edition].filter(Boolean).join(" ");
+  const defaultScope = resolveDefaultScope(input.subjectId, input.grade, scopeContext);
+  const stage = defaultScope?.stage ?? resolveEducationStage(input.grade, scopeContext);
   if (stage) scope.stage = stage;
 
   const override = input.scopeOverride;
