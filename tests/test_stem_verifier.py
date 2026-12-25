@@ -1590,6 +1590,150 @@ def test_attempt9_refactored_verifier_positive_and_anticheat_negative_cases():
     assert bad_res["layer3_spot_check"]["json"]["p0_count"] == 4
 
 
+def test_attempt10_variable_points_paste_back_python_parser_across_math_science_chinese():
+    """Attempt 10: Python parser restores exact per-question points for （本题N分） / 分值：N across math, science, and chinese."""
+    from backend.text_parser import parse_paste_text
+
+    # 1. Science: 综合应用题 [6, 6, 6, 6, 8, 8] = 40 分
+    science_text = "\n".join(
+        [
+            "标题：浙江八上科学综合应用变分回归",
+            "大题：综合应用题 | 解答题 | 6",
+            "说明：本题共6小题，共40分。",
+            "27. （本题6分）计算某液体密度（已知质量 $m=120\\text{g}$，体积 $V=100\\text{cm}^3$）。",
+            "答案：$1.2\\text{g/cm}^3$",
+            "解析：$\\rho = m/V = 1.2\\text{g/cm}^3$。",
+            "28. （本题6分）求浸没在水中的铁块所受浮力（$g=10\\text{N/kg}$）。",
+            "答案：$2\\text{N}$",
+            "解析：$F_\\text{浮} = \\rho_\\text{水} g V_\\text{排}$。",
+            "29. （本题6分）分析气压随海拔高度的变化规律。",
+            "答案：海拔越高气压越低",
+            "解析：海拔升高空气密度减小。",
+            "30. （本题6分）简述人体体温调节中枢位置及主要散热方式。",
+            "答案：下丘脑；汗液蒸发与皮肤血管舒张",
+            "解析：八上生命活动调节核心知识。",
+            "31. （本题8分）已知串联电路 $R_1=10\\Omega$，$R_2=20\\Omega$，电源电压 $6\\text{V}$，求总电流。",
+            "答案：$0.2\\text{A}$",
+            "解析：$I = U/(R_1+R_2) = 0.2\\text{A}$。",
+            "32. 求并联电路干路总电流。",
+            "分值：8",
+            "答案：$0.6\\text{A}$",
+            "解析：分别计算两支路电流后相加。",
+            "试卷结束",
+        ]
+    )
+    sci_parsed = parse_paste_text(science_text, subject_id="science")
+    assert sci_parsed["summary"]["unparsed_count"] == 0
+    assert sci_parsed["summary"]["question_count"] == 6
+    sci_qs = [q for g in sci_parsed["draft"]["sections"][0]["groups"] for q in g["questions"]]
+    assert [q.get("points_value") for q in sci_qs] == [6, 6, 6, 6, 8, 8]
+    assert "本题6分" not in sci_qs[0]["stem"]
+    assert "本题8分" not in sci_qs[4]["stem"]
+    sci_gates = verify_deterministic_gates(sci_parsed["draft"], declared_total_score=40)
+    assert sci_gates["passed"] is True
+    assert sci_gates["summary"]["computed_total_score"] == 40
+
+    # 2. Chinese: 非连续性文本 [3, 3, 4, 4] = 14 分 + 文言文 [4, 4, 3, 3] = 14 分 -> 28 分
+    chinese_text = "\n".join(
+        [
+            "标题：浙江八上语文阅读变分回归",
+            "大题：非连续性文本阅读 | 阅读理解 | 3",
+            "说明：阅读下面两则材料，完成第10—13题，共14分。",
+            "材料：",
+            "材料一：温州古建筑注重木雕工艺与防潮排水设计。",
+            "材料二：数字化建档正帮助传统村落留存建筑测绘数据。",
+            "材料结束",
+            "10. （本题3分）下列对材料内容理解正确的一项是（ ）",
+            "A. 古建筑只重视木雕装饰",
+            "B. 数字化建档有助于留存测绘数据",
+            "C. 传统村落无需排水设计",
+            "D. 材料二否定了木雕工艺价值",
+            "答案：B",
+            "解析：由材料二直接可得。",
+            "11. （本题3分）概括材料一中温州古建筑的两大特点。",
+            "答案：木雕工艺精湛；注重防潮排水设计。",
+            "解析：提取材料一关键短语。",
+            "12. （本题4分）结合材料二，说明数字化建档的现实意义。",
+            "答案：完整保存测绘数据，为保护修缮提供依据。",
+            "解析：紧扣材料二核心句作答。",
+            "13. 围绕“古建保护”提出两条具体建议。",
+            "分值：4",
+            "答案：建立数字化档案；加强日常防潮修缮。",
+            "解析：结合两则材料作答。",
+            "组结束",
+            "大题：文言文阅读 | 阅读理解 | 4",
+            "说明：阅读下面文言短文，完成第16—19题，共14分。",
+            "材料：",
+            "山川之美，古来共谈。高峰入云，清流见底。",
+            "材料结束",
+            "16. （本题4分）解释加点词语：古来共【谈】；清流【见】底。",
+            "答案：谈论；看见。",
+            "解析：依据统编八上教材注释。",
+            "17. （本题4分）翻译“高峰入云，清流见底”。",
+            "答案：巍峨的山峰耸入云端，明净的溪流清澈见底。",
+            "解析：落实关键词。",
+            "18. （本题3分）选文写景视角变化有何特点？",
+            "答案：先仰视后俯视，高低相映。",
+            "解析：由仰观到俯察。",
+            "19. （本题3分）两句话抒发了作者怎样的情感？",
+            "答案：表达了对自然山水的沉醉与赞美。",
+            "解析：紧扣首句。",
+            "组结束",
+            "试卷结束",
+        ]
+    )
+    chn_parsed = parse_paste_text(chinese_text, subject_id="chinese")
+    assert chn_parsed["summary"]["unparsed_count"] == 0
+    assert chn_parsed["summary"]["question_count"] == 8
+    modern_qs = [q for g in chn_parsed["draft"]["sections"][0]["groups"] for q in g["questions"]]
+    wenyan_qs = [q for g in chn_parsed["draft"]["sections"][1]["groups"] for q in g["questions"]]
+    assert [q.get("points_value") for q in modern_qs] == [3, 3, 4, 4]
+    assert [q.get("points_value") for q in wenyan_qs] == [4, 4, 3, 3]
+    assert "本题3分" not in modern_qs[0]["stem"]
+    assert "本题4分" not in wenyan_qs[0]["stem"]
+    chn_total = sum(q["points_value"] for q in modern_qs + wenyan_qs)
+    assert chn_total == 28
+
+    # 3. Math: 解答题 [6, 6, 8, 8, 10, 10, 12, 12] = 72 分 (re-verified alongside science & chinese)
+    math_text = "\n".join(
+        [
+            "标题：浙江八上数学解答题变分回归",
+            "大题：解答题 | 解答题 | 6",
+            "17. （本题6分）解不等式 $2x-1<3$。",
+            "答案：$x<2$",
+            "解析：移项得 $x<2$。",
+            "18. （本题6分）求证 $AB=CD$。",
+            "答案：见解析",
+            "解析：SAS。",
+            "19. （本题8分）求点 $P$ 坐标。",
+            "答案：$(0,1)$",
+            "解析：联立求解。",
+            "20. （本题8分）求 $DE$ 长。",
+            "答案：$5$",
+            "解析：等面积法。",
+            "21. （本题10分）求一次函数解析式。",
+            "答案：$y=2x+1$",
+            "解析：待定系数法。",
+            "22. （本题10分）求最大利润。",
+            "答案：$2280$",
+            "解析：一次函数增减性。",
+            "23. （本题12分）等边三角形综合。",
+            "答案：$8$",
+            "解析：旋转全等。",
+            "24. （本题12分）动点分类讨论。",
+            "答案：$(18,0)$",
+            "解析：分类讨论。",
+            "试卷结束",
+        ]
+    )
+    math_parsed = parse_paste_text(math_text, subject_id="math")
+    assert math_parsed["summary"]["unparsed_count"] == 0
+    math_qs = [q for g in math_parsed["draft"]["sections"][0]["groups"] for q in g["questions"]]
+    assert [q.get("points_value") for q in math_qs] == [6, 6, 8, 8, 10, 10, 12, 12]
+    assert sum(q["points_value"] for q in math_qs) == 72
+
+
+
 
 
 

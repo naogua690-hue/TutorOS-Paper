@@ -774,3 +774,146 @@ test("Attempt 9 Fix 2: externalPrompt includes variable-points plain-text contra
   assert.doesNotMatch(qs[0].stem, /本题6分/);
   assert.doesNotMatch(qs[7].stem, /本题12分/);
 });
+
+test("Attempt 10: all 5 subjects externalPrompt avoid cross-subject math examples and formula-hint leaks", () => {
+  const nonFormulaSubjects = ["english", "chinese", "zj_social", "social"] as const;
+  const formulaSubjects = ["math", "science", "zj_science"] as const;
+
+  for (const subjectId of [...nonFormulaSubjects, ...formulaSubjects]) {
+    const bundle = buildAuthoringBundle({
+      subjectId,
+      grade: "八年级上",
+      region: "浙江温州",
+      mode: "综合试卷",
+      examType: "综合试卷",
+      requirement: "",
+    });
+    assert.doesNotMatch(
+      bundle.externalPrompt,
+      /6\/6\/8\/8\/10\/10\/12\/12/,
+      `${subjectId} externalPrompt must not leak hardcoded math point tuple`,
+    );
+    assert.doesNotMatch(
+      bundle.externalPrompt,
+      /17\.\s*（本题6分）/,
+      `${subjectId} externalPrompt must not leak hardcoded math Q17 example`,
+    );
+    assert.match(bundle.externalPrompt, /（本题N分）/, `${subjectId} externalPrompt must keep generic （本题N分） syntax`);
+    assert.match(bundle.externalPrompt, /分值：N/, `${subjectId} externalPrompt must keep generic 分值：N syntax`);
+
+    if ((nonFormulaSubjects as readonly string[]).includes(subjectId)) {
+      assert.doesNotMatch(
+        bundle.externalPrompt,
+        /数学公式用 \$/,
+        `${subjectId} externalPrompt must not leak STEM LaTeX formula hint`,
+      );
+    } else {
+      assert.match(
+        bundle.externalPrompt,
+        /数学公式用 \$/,
+        `${subjectId} externalPrompt must retain STEM LaTeX formula hint`,
+      );
+    }
+  }
+});
+
+test("Attempt 10: TS parser restores variable-points （本题N分） paste-back across math, science, and chinese", () => {
+  const sciencePaste = [
+    "标题：浙江八上科学综合应用变分回归",
+    "大题：综合应用题 | 解答题 | 6",
+    "说明：本题共6小题，共40分。",
+    "27. （本题6分）计算某液体密度（已知质量 $m=120\\text{g}$，体积 $V=100\\text{cm}^3$）。",
+    "答案：$1.2\\text{g/cm}^3$",
+    "解析：$\\rho = m/V = 1.2\\text{g/cm}^3$。",
+    "28. （本题6分）求浸没在水中的铁块所受浮力（$g=10\\text{N/kg}$）。",
+    "答案：$2\\text{N}$",
+    "解析：$F_\\text{浮} = \\rho_\\text{水} g V_\\text{排}$。",
+    "29. （本题6分）分析气压随海拔变化规律。",
+    "答案：海拔越高气压越低",
+    "解析：大气层密度随高度减小。",
+    "30. （本题6分）简述体温调节中枢位置及散热方式。",
+    "答案：下丘脑；汗液蒸发与皮肤血管舒张",
+    "解析：教材八上生命活动调节。",
+    "31. （本题8分）已知串联电路中 $R_1=10\\Omega$，$R_2=20\\Omega$，电源电压 $6\\text{V}$，求总电流。",
+    "答案：$0.2\\text{A}$",
+    "解析：$I = U/(R_1+R_2) = 0.2\\text{A}$。",
+    "32. 求并联电路干路总电流与各支路电功率前导电流分配。",
+    "分值：8",
+    "答案：$0.6\\text{A}$",
+    "解析：分别计算两支路电流再求和。",
+    "试卷结束",
+  ].join("\n");
+
+  const sciParsed = parsePasteTextOffline(sciencePaste, { subject_id: "science" });
+  assert.equal(sciParsed.summary.unparsed_count, 0);
+  assert.equal(sciParsed.summary.question_count, 6);
+  const sciQs = sciParsed.draft.sections[0].groups.flatMap((g) => g.questions);
+  const sciPts = sciQs.map((q) => q.points_value ?? sciParsed.draft.sections[0].score_each);
+  assert.deepEqual(sciPts, [6, 6, 6, 6, 8, 8]);
+  assert.equal(sciPts.reduce((a, b) => a + (b ?? 0), 0), 40);
+  assert.doesNotMatch(sciQs[0].stem, /本题6分/);
+  assert.doesNotMatch(sciQs[4].stem, /本题8分/);
+
+  const chinesePaste = [
+    "标题：浙江八上语文阅读变分回归",
+    "大题：非连续性文本阅读 | 阅读理解 | 3",
+    "说明：阅读下面两则材料，完成第10—13题，共14分。",
+    "材料：",
+    "材料一：温州古建筑注重木雕工艺与防潮排水设计。",
+    "材料二：数字化建档正帮助传统村落留存建筑测绘数据。",
+    "材料结束",
+    "10. （本题3分）下列对材料内容理解正确的一项是（ ）",
+    "A. 古建筑只重视木雕装饰",
+    "B. 数字化建档有助于留存测绘数据",
+    "C. 传统村落无需排水设计",
+    "D. 材料二否定了木雕工艺价值",
+    "答案：B",
+    "解析：由材料二直接可得。",
+    "11. （本题3分）概括材料一中温州古建筑的两大特点。",
+    "答案：木雕工艺精湛；注重防潮排水设计。",
+    "解析：提取材料一关键短语。",
+    "12. （本题4分）结合材料二，说明数字化建档的现实意义。",
+    "答案：能够完整保存传统村落建筑测绘数据，为修缮与传承提供依据。",
+    "解析：紧扣材料二核心句作答。",
+    "13. 围绕“古建保护”提出两条具体可行的建议。",
+    "分值：4",
+    "答案：建立数字化档案；加强日常防潮修缮。",
+    "解析：结合两则材料分点作答。",
+    "组结束",
+    "大题：文言文阅读 | 阅读理解 | 4",
+    "说明：阅读下面文言短文，完成第16—19题，共14分。",
+    "材料：",
+    "山川之美，古来共谈。高峰入云，清流见底。",
+    "材料结束",
+    "16. （本题4分）解释加点词语：古来共【谈】；清流【见】底。",
+    "答案：谈论；看见（露出）。",
+    "解析：依据统编八上教材注释。",
+    "17. （本题4分）用现代汉语翻译“高峰入云，清流见底”。",
+    "答案：巍峨的山峰耸入云端，明净的溪流清澈见底。",
+    "解析：落实关键词“入”“见”。",
+    "18. （本题3分）选文写景的视角变化有何特点？",
+    "答案：先仰视高峰，再俯视清流，高低相映。",
+    "解析：由仰观到俯察。",
+    "19. （本题3分）两句话抒发了作者怎样的情感？",
+    "答案：表达了对自然山水的沉醉与赞美之情。",
+    "解析：紧扣“山川之美，古来共谈”。",
+    "组结束",
+    "试卷结束",
+  ].join("\n");
+
+  const chnParsed = parsePasteTextOffline(chinesePaste, { subject_id: "chinese" });
+  assert.equal(chnParsed.summary.unparsed_count, 0);
+  assert.equal(chnParsed.summary.question_count, 8);
+  const modernQs = chnParsed.draft.sections[0].groups.flatMap((g) => g.questions);
+  const wenyanQs = chnParsed.draft.sections[1].groups.flatMap((g) => g.questions);
+  assert.deepEqual(
+    modernQs.map((q) => q.points_value ?? chnParsed.draft.sections[0].score_each),
+    [3, 3, 4, 4],
+  );
+  assert.deepEqual(
+    wenyanQs.map((q) => q.points_value ?? chnParsed.draft.sections[1].score_each),
+    [4, 4, 3, 3],
+  );
+  assert.doesNotMatch(modernQs[0].stem, /本题3分/);
+  assert.doesNotMatch(wenyanQs[0].stem, /本题4分/);
+});
