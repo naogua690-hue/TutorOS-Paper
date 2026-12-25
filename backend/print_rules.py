@@ -381,7 +381,7 @@ def part_lines(parts, lines):
 
 def section_break(kind, first, profile, previous):
     area, lines = answer_area(first, kind, profile)
-    return previous and (kind == "cloze" or (area == "essay_grid" and lines >= 20) or
+    return previous and ((area == "essay_grid" and lines >= 20) or
                          (kind == "writing" and area == "lines" and lines >= 10))
 
 

@@ -9,6 +9,7 @@ import {
   buildBatchRepairPrompt,
   buildRepairPrompt,
   compilePaperSpec,
+  externalAiAttributionHint,
   fixUnnumberedWritingLocally,
   formatBlueprintChipLabel,
   planBatches,
@@ -413,4 +414,137 @@ test("M3: Zhejiang blueprints, method cards, and taskTier work across all 5 subj
     requirement: "出5道勾股定理基础计算题",
   });
   assert.equal(lightBundle.taskTier.tier, "light");
+});
+
+test("M3 P1: all 5 subjects (incl. aliases) emit grade-locked scope & forbiddenTopics into both prompts across 7a-9b", () => {
+  const g8aChecks = [
+    {
+      subjectId: "english",
+      mustForbid: ["现在完成时", "被动语态", "定语从句"],
+      mustNote: "八年级上",
+    },
+    {
+      subjectId: "math",
+      mustForbid: ["二次函数", "圆的性质", "锐角三角函数", "反比例函数", "相似三角形", "一元二次方程"],
+      mustUnit: "一次函数",
+      mustNote: "八年级上册",
+    },
+    {
+      subjectId: "science",
+      mustForbid: ["酸碱盐", "电功电功率", "功与机械能", "遗传与进化"],
+      mustUnit: "电路探秘",
+      mustNote: "八年级上册",
+    },
+    {
+      subjectId: "zj_science",
+      mustForbid: ["酸碱盐", "电功电功率", "功与机械能", "遗传与进化"],
+      mustUnit: "水和水的溶液",
+      mustNote: "八年级上册",
+    },
+    {
+      subjectId: "chinese",
+      mustForbid: ["八年级下册及九年级课内未学文言篇目", "议论文深度套路"],
+      mustUnit: "说明文阅读",
+      mustNote: "八年级上册",
+    },
+    {
+      subjectId: "social",
+      mustForbid: ["八下宪法专章", "九年级中国特色社会主义建设"],
+      mustUnit: "中国近代史",
+      mustNote: "八年级上册",
+    },
+    {
+      subjectId: "zj_social",
+      mustForbid: ["八下宪法专章", "九年级中国特色社会主义建设"],
+      mustUnit: "道德与法治八上",
+      mustNote: "八年级上册",
+    },
+  ];
+
+  for (const item of g8aChecks) {
+    const bundle = buildAuthoringBundle({
+      subjectId: item.subjectId,
+      grade: "八年级上",
+      region: "浙江温州",
+      mode: "综合试卷",
+      examType: "综合试卷",
+      requirement: "",
+    });
+    const forbidden = bundle.spec.scope?.forbiddenTopics ?? [];
+    const notes = bundle.spec.scope?.notes ?? [];
+    assert.ok(forbidden.length > 0, `${item.subjectId} 8a forbiddenTopics should be non-empty`);
+    assert.ok(notes.some((n) => n.includes(item.mustNote)), `${item.subjectId} 8a notes`);
+    if (item.mustUnit) {
+      assert.ok(
+        (bundle.spec.scope?.units ?? []).some((u) => u.includes(item.mustUnit!)),
+        `${item.subjectId} 8a units`,
+      );
+    }
+    for (const kw of item.mustForbid) {
+      assert.ok(
+        forbidden.some((t) => t.includes(kw)),
+        `${item.subjectId} 8a missing forbidden keyword: ${kw}`,
+      );
+      assert.ok(
+        bundle.externalPrompt.includes(kw),
+        `${item.subjectId} externalPrompt missing forbidden keyword: ${kw}`,
+      );
+      assert.ok(
+        bundle.apiPrompt.includes(kw),
+        `${item.subjectId} apiPrompt missing forbidden keyword: ${kw}`,
+      );
+    }
+    // Verify Section 1 injection in both prompts
+    const extSec1 = bundle.externalPrompt.split("【二、")[0];
+    const apiSec1 = bundle.apiPrompt.split("【二、")[0];
+    assert.match(extSec1, /学段边界：/, `${item.subjectId} externalPrompt sec1 missing 学段边界`);
+    assert.match(extSec1, /严禁超纲语法\/知识点：/, `${item.subjectId} externalPrompt sec1 missing 严禁超纲`);
+    assert.match(apiSec1, /学段边界：/, `${item.subjectId} apiPrompt sec1 missing 学段边界`);
+    assert.match(apiSec1, /严禁超纲语法\/知识点：/, `${item.subjectId} apiPrompt sec1 missing 严禁超纲`);
+  }
+
+  // Cover all 6 junior-high semesters across all 5 subjects (including aliases) with zero empty locks
+  const semesters = ["七年级上", "七年级下", "八年级上", "八年级下", "九年级上", "九年级下"];
+  const subjects = ["english", "math", "science", "zj_science", "chinese", "social", "zj_social"];
+  for (const subj of subjects) {
+    for (const grade of semesters) {
+      const { spec } = compilePaperSpec({
+        subjectId: subj,
+        grade,
+        requirement: "",
+      });
+      assert.ok(
+        (spec.scope?.forbiddenTopics?.length ?? 0) > 0,
+        `${subj} ${grade} must have non-empty forbiddenTopics`,
+      );
+      assert.ok(
+        (spec.scope?.notes?.length ?? 0) > 0,
+        `${subj} ${grade} must have non-empty scope.notes`,
+      );
+      if (subj !== "english") {
+        assert.ok(
+          (spec.scope?.units?.length ?? 0) > 0,
+          `${subj} ${grade} must have default learned units`,
+        );
+      }
+    }
+  }
+
+  // Explicit teacher units override defaults; forbidden grade mentioned in requirement does not override grade
+  const customMath = compilePaperSpec({
+    subjectId: "math",
+    grade: "八年级上",
+    units: ["一次函数基础"],
+    requirement: "严禁出现九年级下内容",
+  });
+  assert.deepEqual(customMath.spec.scope?.units, ["一次函数基础"]);
+  assert.ok(customMath.spec.scope?.forbiddenTopics?.some((t) => t.includes("二次函数")));
+});
+
+test("M3 P2-1: externalAiAttributionHint matches actual Start.tsx reconcile button names", () => {
+  const hint = externalAiAttributionHint(2);
+  assert.ok(hint.includes("复制该模块重做指令"));
+  assert.ok(hint.includes("一键复制全部重做指令"));
+  assert.equal(hint.includes("一键复制补全指令"), false);
+  assert.equal(externalAiAttributionHint(0), "");
 });

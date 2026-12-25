@@ -52,7 +52,7 @@ export function computeTaskTier(spec: PaperSpec, summary: PaperSpecSummary): Tas
 
 export function externalAiAttributionHint(issueCount: number): string {
   if (issueCount <= 0) return "";
-  return "检测到外部 AI 本次输出存在漏空、缺题或格式偏差（常见于普通快答模式）。可直接点上方「一键复制补全指令」让 AI 局部补齐，或切换「深度思考模式」重生成；也可随时忽略缺项直接编辑导出。";
+  return "检测到外部 AI 本次输出存在漏空、缺题或格式偏差（常见于普通快答模式）。可点击下方「复制该模块重做指令」（多处缺失时可点上方「一键复制全部重做指令」）让 AI 局部补齐，或切换「深度思考模式」重生成；也可直接忽略缺项进入编辑 / 导出。";
 }
 
 function countEnglishWords(text: string): number {

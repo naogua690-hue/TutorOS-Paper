@@ -271,12 +271,12 @@ class _Writer:
                         end += 1
                     else:
                         break
-                # Keep short passages and following questions together (including short answer lines) to avoid orphan tails.
-                if 0 < passage_chars <= 1200:
+                # Keep only compact mini-passages (<=420 chars, <=2 questions) bundled; longer passages flow naturally.
+                if 0 < passage_chars <= 420:
                     scan = end
                     valid = True
                     total_lines = 0
-                    while scan < len(nodes) and q_count < 4:
+                    while scan < len(nodes) and q_count < 2:
                         cur = nodes[scan]
                         if isinstance(cur, s.ParagraphBlock) and cur.print_role == "Stem":
                             q_count += 1

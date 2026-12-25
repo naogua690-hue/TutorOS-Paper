@@ -1,4 +1,5 @@
 import { getSectionTypeLabel } from "../constants.ts";
+import { resolveJuniorHighScope } from "./data/scopes/juniorHigh.ts";
 import { resolveBlueprint } from "./resolveBlueprint.ts";
 import type {
   AuthoringInput,
@@ -37,48 +38,26 @@ function groupCount(g: PaperSpecGroup): number | null {
 
 /**
  * Derive grade-appropriate scope guardrails without copying Zhongkao difficulty.
- * Example: Grade 8 English strictly forbids past perfect (had + done) and past future (would + do).
+ * Covers all 5 core junior-high subjects (english, math, science/zj_science, chinese, social/zj_social)
+ * across grades 7a–9b with explicit learned units/boundary notes and forbidden out-of-scope topics.
  */
 function buildScope(input: AuthoringInput): PaperSpecScope | undefined {
   const scope: PaperSpecScope = {};
   if (input.edition?.trim()) scope.edition = input.edition.trim();
-  if (input.units?.length) scope.units = input.units.filter((u) => u.trim());
+  const explicitUnits = input.units?.map((u) => u.trim()).filter(Boolean) ?? [];
+  if (explicitUnits.length > 0) scope.units = explicitUnits;
 
-  const subject = (input.subjectId || "general").trim().toLowerCase();
-  const gradeText = `${input.grade || ""} ${input.requirement || ""}`;
-  if (subject === "english" && /(?:初二上|八年级上|8年级上)/.test(gradeText)) {
-    scope.forbiddenTopics = [
-      "现在完成时（have/has + done）",
-      "过去完成时（had + done）",
-      "过去将来时（would + do）",
-      "被动语态（be + done）",
-      "定语从句",
-      "虚拟语气",
-    ];
-    scope.notes = [
-      "知识点、词汇与语法严格控制在八年级上已学范围内，严禁超纲引入八年级下及九年级核心语法（如现在完成时、被动语态、定语从句）。",
-    ];
-  } else if (subject === "english" && /(?:初二|八年级|8年级)/.test(gradeText)) {
-    scope.forbiddenTopics = [
-      "过去完成时（had + done）",
-      "过去将来时（would + do）",
-      "被动语态（be + done）",
-      "定语从句",
-      "虚拟语气",
-    ];
-    scope.notes = [
-      "知识点、词汇与语法严格控制在八年级已学范围内，严禁超纲引入九年级核心语法（如被动语态、定语从句）。",
-    ];
-  } else if (subject === "english" && /(?:初一|七年级|7年级)/.test(gradeText)) {
-    scope.forbiddenTopics = [
-      "现在完成时",
-      "过去完成时",
-      "过去将来时",
-      "被动语态",
-      "宾语从句",
-      "定语从句",
-    ];
-    scope.notes = ["知识点、词汇与语法严格控制在七年级已学范围内。"];
+  const gradeScope = resolveJuniorHighScope(input.subjectId, input.grade, input.requirement);
+  if (gradeScope) {
+    if (!scope.units?.length && gradeScope.units?.length) {
+      scope.units = gradeScope.units;
+    }
+    if (gradeScope.forbiddenTopics.length > 0) {
+      scope.forbiddenTopics = gradeScope.forbiddenTopics;
+    }
+    if (gradeScope.notes.length > 0) {
+      scope.notes = gradeScope.notes;
+    }
   }
 
   return Object.keys(scope).length > 0 ? scope : undefined;

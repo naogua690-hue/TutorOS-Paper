@@ -410,7 +410,7 @@ export function Start(p:Props){
     try{
       await navigator.clipboard.writeText(instruction)
       setCopiedIssueId("__all__")
-      setCopyFeedback(`已复制全部 ${repairableSectionIds.length} 个缺失模块的一键重做指令，直接发给豆包/Kimi/DeepSeek 等即可。`)
+      setCopyFeedback(`已复制全部重做指令（共 ${repairableSectionIds.length} 个缺失模块），直接发给豆包/Kimi/DeepSeek 等即可。`)
     }catch{
       setCopyFeedback("当前环境不支持自动复制，请手动复制提示词。")
     }
@@ -601,7 +601,7 @@ export function Start(p:Props){
                 {p.current?"忽略缺项，追加到当前试卷":"忽略缺项，直接进入编辑 / 导出"}
               </button>
               {repairableSectionIds.length>=2&&<button type="button" className="reconcileBtnPrimary" onClick={()=>void copyAllMissingRepairs()}>
-                {copiedIssueId==="__all__"?"已复制全部缺失重做指令":`一键复制全部 ${repairableSectionIds.length} 个缺失模块重做指令`}
+                {copiedIssueId==="__all__"?"已复制全部重做指令":`一键复制全部重做指令（${repairableSectionIds.length}个模块）`}
               </button>}
               <button type="button" className="reconcileSecondaryBtn" onClick={focusReviewSource}>查看或修改原文</button>
             </div>

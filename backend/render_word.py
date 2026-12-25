@@ -390,9 +390,31 @@ def _passage_has_inline_blank(body: str) -> bool:
     return bool(body and _INLINE_BLANK_TOKEN_RE.search(body))
 
 
+def _strip_leading_passage_label(body: str, label: str) -> str:
+    """Strip a redundant standalone first-line label (e.g. 'A', 'Passage A', '(A)') matching the emitted label."""
+    if not body or not label:
+        return body
+    raw_lines = body.splitlines()
+    first_idx = next((i for i, ln in enumerate(raw_lines) if ln.strip()), None)
+    if first_idx is None:
+        return body
+    first_line = raw_lines[first_idx].strip()
+    pat = re.compile(
+        rf"^(?:(?:passage|text|part)\s+)?[（(\[【]?\s*{re.escape(label)}\s*(?:篇)?[)）\]】]?[.．:：、]?$",
+        re.IGNORECASE,
+    )
+    if pat.match(first_line):
+        rest = "\n".join(raw_lines[first_idx + 1 :])
+        if rest.strip():
+            return rest
+    return body
+
+
 def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict, q_count: int = 0, show_label: bool = True, keep_with_questions: bool = False) -> None:
     if kind == "reading" and show_label:
-        doc.add_paragraph(chr(65 + index), "TOSArticle")
+        label = chr(65 + index)
+        doc.add_paragraph(label, "TOSArticle")
+        body = _strip_leading_passage_label(body, label)
     if kind in ("cloze", "grammar", "word_bank", "translation") or _passage_has_inline_blank(body):
         blank_pat = _INLINE_BLANK_TOKEN_RE
         matched_nums = [int(m[1] or m[2] or m[3]) for m in blank_pat.finditer(body)]
@@ -948,8 +970,8 @@ def render_word_bytes(
                 student
                 and kind == "reading"
                 and passage
-                and len(passage) <= 1200
-                and 1 <= len(questions) <= 4
+                and len(passage) <= 420
+                and 1 <= len(questions) <= 2
             )
             if student and passage:
                 _passage(
