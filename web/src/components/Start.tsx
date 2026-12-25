@@ -75,6 +75,49 @@ function forbiddenPlaceholderForSubject(subjectId: string): string {
     ? `输入禁考词（如：${examples}），回车添加`
     : "输入禁考词（如：超纲知识点或题型），回车添加"
 }
+const AI_GENERATE_STAGES = [
+  { key: "spec", short: "规格解析", label: "正在解析命题规格、学段范围与题型结构…" },
+  { key: "draft", short: "命题作答", label: "正在生成题干、选项、参考答案与分值配置…" },
+  { key: "verify", short: "质量校验", label: "正在核对唯一解、题号连续性与防泄答规则…" },
+  { key: "pack", short: "整理成卷", label: "正在补齐解析与评分标准，即将整理成卷…" },
+] as const;
+
+function resolveAiProgressState(elapsedSec: number): {
+  stageIndex: number;
+  percent: number;
+  detail: string;
+  timerText: string;
+} {
+  let stageIndex = 0;
+  let percent = 16;
+  let detail: string = AI_GENERATE_STAGES[0].label;
+  if (elapsedSec < 5) {
+    stageIndex = 0;
+    percent = 16 + elapsedSec * 3;
+    detail = AI_GENERATE_STAGES[0].label;
+  } else if (elapsedSec < 16) {
+    stageIndex = 1;
+    percent = 32 + Math.min(22, (elapsedSec - 5) * 2);
+    detail = AI_GENERATE_STAGES[1].label;
+  } else if (elapsedSec < 36) {
+    stageIndex = 2;
+    percent = 56 + Math.min(22, Math.floor((elapsedSec - 16) * 1.1));
+    detail = AI_GENERATE_STAGES[2].label;
+  } else {
+    stageIndex = 3;
+    percent = Math.min(95, 80 + Math.floor((elapsedSec - 36) * 0.45));
+    detail =
+      elapsedSec >= 70
+        ? "长卷深度思考中，请耐心等待（要求已保留，请勿重复提交）…"
+        : AI_GENERATE_STAGES[3].label;
+  }
+  const timerText =
+    elapsedSec >= 60
+      ? `已耗时 ${Math.floor(elapsedSec / 60)} 分 ${elapsedSec % 60} 秒`
+      : `已耗时 ${elapsedSec} 秒`;
+  return { stageIndex, percent, detail, timerText };
+}
+
 type Props={
   paper?:PaperDocument; variant:string;current:boolean; offline:boolean; recent:PaperListItem[]; profile:PrintProfile
   initial:"home"|"paste"|"add"; subject:string
@@ -171,6 +214,8 @@ export function Start(p:Props){
   const [subject,setSubject]=useState(p.initial==="home"?"":p.subject)
   const {model,panel,openSettings}=useConnection(p.offline)
   const [busy,setBusy]=useState("")
+  const [aiGenerating,setAiGenerating]=useState(false)
+  const [aiElapsedSec,setAiElapsedSec]=useState(0)
   const [error,setError]=useState("")
   const draftKey="prompt."+(p.variant?"variant.":"")+(p.current?p.paper?.meta.id||"extra":"home")
   const [drafts,setDrafts]=useState<PromptDraft[]>(()=>{
@@ -420,6 +465,18 @@ export function Start(p:Props){
 
   useEffect(()=>{if(!p.variant)remember(wishKey,text)},[text,wishKey,p.variant])
   useEffect(()=>remember("raw",raw),[raw])
+  useEffect(()=>{
+    if(!aiGenerating){
+      setAiElapsedSec(0)
+      return
+    }
+    const startedAt=Date.now()
+    setAiElapsedSec(0)
+    const timer=window.setInterval(()=>{
+      setAiElapsedSec(Math.max(1,Math.floor((Date.now()-startedAt)/1000)))
+    },1000)
+    return ()=>window.clearInterval(timer)
+  },[aiGenerating])
   function working(msg:string){lock.current=!!msg; setBusy(msg);p.working(!!msg)}
   async function organize(value:string,subj=kind,truncated=false,warning="",minutes?:number,tokenNote=""){
     setRaw(value);remember("raw",value);setPaste(true);setError("");setPending(undefined);setReviewHighlightId(null);setIgnoredIssueIds([]);setCopiedIssueId("");setCopyFeedback("");setUsageNote(tokenNote)
@@ -458,6 +515,7 @@ export function Start(p:Props){
   }
   async function generate(content:string,subjectId=assistant?.subject??kind){
     if(lock.current)return
+    setAiGenerating(true)
     working("正在出题，请稍候…");setError("");setUsageNote("")
     try{
       const isSupplement = Boolean(p.paper && !p.variant);
@@ -473,13 +531,15 @@ export function Start(p:Props){
       })
       const data=await response.json()
       if(!response.ok)throw Error(typeof data.detail==="string"?data.detail:"暂时无法出题，要求已保留，请稍后再试。")
-      if(data.clarify){setReply("");setQuestion(data.clarify);working("");return}
+      if(data.clarify){setAiGenerating(false);setReply("");setQuestion(data.clarify);working("");return}
       if(typeof data.text!=="string"||!data.text.trim())throw Error("未收到试题，已保留要求。")
+      setAiGenerating(false)
       setQuestion("")
       setGenerated(true)
       const tokenNote=formatTokenUsage(data)
       await organize(data.text,subjectId,data.truncated||data.needs_review,data.warning,data.minutes,tokenNote)
     }catch(e){
+      setAiGenerating(false)
       working("")
       setError(e instanceof Error && !(e instanceof TypeError || e instanceof SyntaxError || e instanceof DOMException)
         ? e.message : "未收到试题，已保留要求。请先确认本次是否出题成功，再决定是否重试。")
@@ -655,6 +715,48 @@ export function Start(p:Props){
     <option value="">{inferred?getSubjectLabel(inferred):"学科可选"}</option>
     {SUBJECT_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
   </select>
+  const aiProgress = aiGenerating ? resolveAiProgressState(aiElapsedSec) : null
+  const aiProgressCard = aiProgress ? (
+    <div className="aiProgressCard" role="status" aria-live="polite" aria-label="内置 AI 出题进度">
+      <div className="aiProgressHead">
+        <span className="aiProgressTitle">
+          <span className="aiProgressDot" aria-hidden="true" />
+          <strong>内置 AI 正在出题</strong>
+        </span>
+        <span className="aiProgressTimer" data-testid="ai-elapsed-timer">{aiProgress.timerText}</span>
+      </div>
+      <div
+        className="aiProgressTrack"
+        role="progressbar"
+        aria-label="AI 出题进度"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={aiProgress.percent}
+      >
+        <div className="aiProgressFill" style={{ width: `${aiProgress.percent}%` }} />
+      </div>
+      <div className="aiProgressStage">
+        阶段 {aiProgress.stageIndex + 1}/{AI_GENERATE_STAGES.length} · {aiProgress.detail}
+      </div>
+      <div className="aiProgressSteps" aria-hidden="true">
+        {AI_GENERATE_STAGES.map((st, idx) => {
+          const stateClass =
+            idx < aiProgress.stageIndex
+              ? "is-done"
+              : idx === aiProgress.stageIndex
+                ? "is-active"
+                : "is-pending"
+          return (
+            <span key={st.key} className={`aiProgressStep ${stateClass}`}>
+              {idx < aiProgress.stageIndex ? "✓ " : `${idx + 1}. `}
+              {st.short}
+            </span>
+          )
+        })}
+      </div>
+    </div>
+  ) : null
+
   return <main ref={stationeryRef} className="stationery">
     <div className="desk">
       {p.current&&<button className="inkLink" disabled={!!busy} onClick={p.back}>‹ 返回试卷</button>}
@@ -793,7 +895,8 @@ export function Start(p:Props){
             </div>
           </div>
         })()}
-        {(error||busy||conflict)&&<div className="entryFeedback" role="status">{busy||error||"文字和快捷选项不一致，请修改要求或取消冲突的年级、时长。"}</div>}
+        {aiProgressCard}
+        {!aiProgressCard&&(error||busy||conflict)&&<div className="entryFeedback" role="status">{busy||error||"文字和快捷选项不一致，请修改要求或取消冲突的年级、时长。"}</div>}
         <div className="entryPaths">
           <div><button className={model ? "entrySecondaryBtn" : "stamp"} disabled={review} onClick={()=>start(false)}>生成外部 AI 提示词</button>
             <small>复制给豆包/Kimi/DeepSeek 等，拿到纯文本贴回来自动排版</small></div>
@@ -857,6 +960,7 @@ export function Start(p:Props){
           taskTier={assistant.taskTier??bundle.taskTier}
           onOpenSettings={p.offline?undefined:openSettings}
           paste={()=>{setSubject(assistant.subject);setPaste(true)}} back={()=>{setReviewing(false);setError("")}}/>
+        {aiProgressCard}
         {model&&<><button disabled={review||!assistant.full.trim()} onClick={()=>generate(assistant.full===assistant.original?apiPrompt:assistant.full)}>AI 直接出题</button>
           <p className="fine">{disclosure}</p></>}
         {panel}
