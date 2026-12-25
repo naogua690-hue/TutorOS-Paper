@@ -119,7 +119,19 @@ const INLINE_SCORE_SUFFIX_RE = /\s*[（(\[【]\s*(?:本题(?:共|满)?|本小题
 const NON_CONTINUATION_LINE_RE = /^(?:图\s*[:：]|[一二三四五六七八九十]+[、.．]|[（(]?\s*每(?:小)?题\s*\d+(?:\.\d+)?\s*分\s*[）)]?[。；;]?$)/;
 const POINTS_RE = /^分值\s*[:：]\s*(.*)$/;
 const ANSWER_RE = /^(?:参考答案|参考范文|范文|答案)\s*[:：]\s*(.*)$/;
-const WORD_BANK_LINE_RE = /^(?:备选词(?:库)?|方框选词|选词)\s*[:：]\s*(.+)$/;
+const WORD_BANK_LINE_RE =
+  /^(?:备选词(?:库|栏)?|方框选词|选词(?:栏|库)?|word\s*bank|word\s*box|vocabulary\s*bank)\s*[:：]\s*(.+)$/i;
+
+export function extractWordBankItems(rawItems: string): string[] {
+  const text = String(rawItems || "").trim();
+  if (!text) return [];
+  const rawParts = /[|｜,，、;；\u3000]/.test(text)
+    ? text.split(/[|｜,，、;；\u3000]+/)
+    : text.split(/\s+/);
+  return rawParts
+    .map((p) => p.trim().replace(/^(?:[A-Z]|\d{1,2})\s*[.．、)）]\s*/, "").trim())
+    .filter(Boolean);
+}
 const SECTION_SCORE_RE = /^(?:每(?:小)?题\s*)?(\d+(?:\.\d+)?)\s*(?:分)?$/;
 const COLLAPSED_ANS_ITEM_RE = /^(\d+)\s*[.．、:：]\s*(.+)$/;
 const EXPLANATION_RE = /^解析\s*[:：]\s*(.*)$/;
@@ -861,9 +873,21 @@ export function parsePasteTextOffline(
       }
       const sec = ensureSection();
       grpSeq += 1;
+      const passageStr = bodyLines.join("\n").trim();
+      let wordBankItems: string[] = [];
+      for (const ln of bodyLines) {
+        const sLn = ln.trim();
+        if (!sLn) continue;
+        const wbM = WORD_BANK_LINE_RE.exec(sLn);
+        if (wbM) {
+          wordBankItems = extractWordBankItems(wbM[1]);
+        }
+        break;
+      }
       const grpObj: QuestionGroup = {
         id: `grp_${grpSeq}`,
-        passage_body: bodyLines.join("\n").trim(),
+        passage_body: passageStr,
+        ...(wordBankItems.length > 0 ? { word_bank: wordBankItems } : {}),
         media: [],
         questions: [],
       };

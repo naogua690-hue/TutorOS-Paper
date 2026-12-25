@@ -4,7 +4,7 @@ import re
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-from backend.math_omml import equation
+from backend.math_omml import equation, normalize_degree_notation
 
 
 _MARKUP = re.compile(r"(?<!\\)\$\$([^\n$]+)\$\$|(?<![\\$])\$([^\n$]+?)(?<!\\)\$|<em-dot>([^<\n]+)</em-dot>")
@@ -120,6 +120,7 @@ def _normalize_plain_chem_equations(text: str) -> str:
 
 def rich_text(paragraph, text, *, bold=False, blank_width=None, blank_widths=None, blank_cursor=None):
     """Keep unsupported notation visible and render supported spans as native Office Math."""
+    text = normalize_degree_notation(text)
     text = _normalize_plain_chem_equations(_normalize_isolated_scripts(text))
     def _next_blank(_match):
         if blank_widths and blank_cursor is not None:
@@ -164,6 +165,7 @@ def add_rich(doc, text, style=None, **options):
 
 
 def displayed_width(text):
+    text = normalize_degree_notation(text)
     text = _MARKUP.sub(lambda m: m[3] or re.sub(r"\\[A-Za-z]+|[{}]", "", m[1] or m[2]), text)
     return sum(10.5 if ord(char) > 255 else (9.5 if char in "WM@#%" else
                7.6 if char.isupper() else 5.8 if char not in " il.,'" else 3) for char in text)

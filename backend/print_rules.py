@@ -288,22 +288,41 @@ def is_true_false_question(q: dict, section_type: str = "") -> bool:
 
 
 _INLINE_BLANK_RE = re.compile(r"_{2,}|＿{2,}")
+_BOILERPLATE_NOTE_RE = re.compile(
+    r"(?:[（(]\s*)?"
+    r"(?:"
+    r"(?:本题|本小题|此题)(?:共|满)?\s*\d+(?:\.\d+)?\s*分[^。；;\n）)]*"
+    r"|(?:计算|结果|解答)(?:过程)?(?:需|须|应|要)?带单位"
+    r"|开放分析(?:需|须|应)?写出依据"
+    r"|(?:选填|填写|填)\s*[“\"][^”\"]+[”\"](?:[^）)\n。；;]{0,30})"
+    r"|(?:提示|注|注意|不计|忽略|保留)\s*[:：]?[^）)\n。；;]{0,40}"
+    r")"
+    r"[。；;]?(?:\s*[）)])?"
+)
 _OPEN_DEMAND_RE = re.compile(
     r"(?:简述|说明|分析|论述|证明|推导|计算|求(?:出|解|值|证)?|回答|谈谈|概括|解释|为什么|怎么|如何|理由|依据|建议|措施|步骤|过程|画出|作图|[？?])"
 )
 _TAIL_OPEN_DEMAND_RE = re.compile(
-    r"(?:[？?]|为什么|(?:并|请|试)\s*(?:说明|分析|解释|简述|写出|计算|证明|推导)|说明理由|解释原因)"
+    r"(?:[？?]|为什么|(?:并|请|试)\s*(?:说明|分析|解释|简述|写出|计算|证明|推导|举一?例)|说明理由|解释原因|举一?例)"
 )
 _CALC_WORKING_RE = re.compile(
     r"(?:计算|求(?:出|解|值|证|得)?|证明|推导|解方程|列式|多大|多少|是多少|为几|需要多少|至少需要|最多能)"
 )
 
 
+def _strip_meta_notes(text: str) -> str:
+    """Remove trailing score/unit boilerplate and parenthetical fill hints before task classification."""
+    return _BOILERPLATE_NOTE_RE.sub("", str(text or "")).strip()
+
+
 def is_inline_blank_only_text(text: str) -> bool:
     """Return True iff text contains inline blanks and no separate open-ended demand without a blank."""
-    s = str(text or "").strip()
-    if not s or not _INLINE_BLANK_RE.search(s):
+    raw = str(text or "").strip()
+    if not raw or not _INLINE_BLANK_RE.search(raw):
         return False
+    s = _strip_meta_notes(raw)
+    if not s or not _INLINE_BLANK_RE.search(s):
+        return True
     # Split into sentence-like clauses; keep a '?' attached when immediately followed by an inline blank.
     segments = re.split(r"[。；;！!\n]+|[？?](?!\s*(?:_{2,}|＿{2,}))", s)
     for seg in segments:
@@ -337,13 +356,13 @@ def needs_working_prefix(q: dict, kind: str, profile: dict, *, parts: list | Non
         if "计算" in section_title:
             return True
         if part_text is not None:
-            return bool(_CALC_WORKING_RE.search(str(part_text)))
+            return bool(_CALC_WORKING_RE.search(_strip_meta_notes(part_text)))
         if parts is not None:
-            combined = " ".join(str(p.get("text") or "") for p in parts)
+            combined = " ".join(_strip_meta_notes(p.get("text") or "") for p in parts)
         else:
             payload = q.get("payload") or {}
-            combined = f"{q.get('stem') or ''} " + " ".join(
-                str(p.get("text") or "") for p in (payload.get("subparts") or [])
+            combined = f"{_strip_meta_notes(q.get('stem') or '')} " + " ".join(
+                _strip_meta_notes(p.get("text") or "") for p in (payload.get("subparts") or [])
             )
         return bool(_CALC_WORKING_RE.search(combined))
     return True
@@ -394,15 +413,36 @@ def answer_area(q, kind, profile):
             score = q.get("points_value") or 0
             actions = stem
             open_count = 0
-        extra = 2 if re.search("分析|论述|证明|推导|说明理由|解释原因", actions) else 0
+        is_mixed_parts = bool(parts and len(open_parts) < len(parts))
+        extra = (
+            (1 if (is_mixed_parts and score <= 4) else 2)
+            if re.search("分析|论述|证明|推导|说明理由|解释原因", actions)
+            else 0
+        )
         if profile.get("compact"):
             min_rows = 4 if score >= 8 else 3
             compact_rows = max(min_rows, min(5, open_count + 1)) if open_count else min_rows
             return ("working" if working else "lines"), compact_rows
-        base_rows = profile["solution_lines"] if (not parts or len(open_parts) == len(parts)) else max(2, len(open_parts) * 2)
+        if is_mixed_parts:
+            # Ensure every open subpart gets comfortable writing height (>=3 lines, or >=4 for working)
+            # without inflating a single low-point experiment analysis subpart into 5 excessive lines.
+            per_open_min = 4 if (working and open_count == 1) else 3
+            base_rows = open_count * per_open_min
+            if working and open_count >= 2:
+                base_rows += 1
+            computed_rows = max(
+                base_rows,
+                min(30, ceil(score * 0.8) + extra),
+                (payload.get("work_lines") or 0) if working else 0,
+            )
+            if not working and open_count == 1 and score <= 3:
+                computed_rows = min(computed_rows, 3)
+            return ("working" if working else "lines"), computed_rows
+        base_rows = profile["solution_lines"]
         return ("working" if working else "lines"), max(
             base_rows,
             open_count * 2,
+            4 if working else 0,
             min(30, ceil(score * 0.8) + extra),
             (payload.get("work_lines") or 0) if working else 0,
         )

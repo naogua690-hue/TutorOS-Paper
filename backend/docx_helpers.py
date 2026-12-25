@@ -441,6 +441,9 @@ def normalize_option(text, *, chemistry: bool = False):
     return text
 
 
+from backend.math_omml import normalize_degree_notation
+
+
 def normalize_math(value):
     if type(value) in (int, float):
         return str(value)

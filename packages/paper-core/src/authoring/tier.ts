@@ -167,7 +167,30 @@ const ENGLISH_LEAK_STOPWORDS = new Set([
   "because", "although", "though", "unless", "whether", "either", "neither",
   "else", "ever", "per", "via", "myself", "yourself", "himself", "herself",
   "itself", "ourselves", "themselves", "other", "another", "every",
+  // Ultra-high-frequency everyday basic words that routinely appear in reading passages
+  // without representing a substantive cross-question vocabulary leak.
+  "safe", "good", "bad", "new", "old", "big", "small", "long", "short", "high",
+  "low", "fast", "slow", "hard", "easy", "free", "full", "open", "close", "hot",
+  "cold", "warm", "cool", "day", "time", "way", "year", "work", "home", "life",
+  "world", "people", "make", "take", "give", "come", "know", "think", "look",
+  "want", "need", "help", "keep", "find", "feel", "live", "love", "like", "use",
+  "try", "ask", "tell", "say", "get", "put", "run", "see", "happy", "busy",
+  "clean", "clear", "early", "late", "sure", "true", "right", "left", "kind",
+  "nice", "fine", "best", "better", "last", "next", "first", "great", "little",
+  "young", "water", "food", "school", "friend", "family",
 ]);
+
+const ESSAY_GIVEN_SCAFFOLD_CLAIM_RE =
+  /(?:(?:邮件|书信|短文|文章|日记|演讲稿|发言稿|通知|信件)?(?:开头(?:和结尾|与结尾|及结尾)?|首句|首尾|信头|开头部分))\s*(?:已|已经)?\s*(?:给出|给好|提供|如下|如下所示|写好)/;
+
+const ENGLISH_SCAFFOLD_LINE_RE =
+  /(?:^|[\n\r：:。])\s*(?:(?:Dear|Hi|Hello)\s+[A-Z][A-Za-z.\-']*(?:\s+[A-Z][A-Za-z.\-']*)?\s*[,，!！]?|(?:Boys\s+and\s+girls|Ladies\s+and\s+gentlemen|Good\s+(?:morning|afternoon|evening)|My\s+dear\s+friends)\s*[,，!！]?|(?:[A-Z][A-Za-z']*(?:\s+[A-Za-z',\-]+){2,}(?:\s*(?:_{2,}|\.{3,}|…{1,2}|[,，.!?]))?))/m;
+
+export function hasMissingEnglishEssayScaffold(stem: string, passageBody = ""): boolean {
+  const combined = `${stem || ""}\n${passageBody || ""}`.trim();
+  if (!combined || !ESSAY_GIVEN_SCAFFOLD_CLAIM_RE.test(combined)) return false;
+  return !ENGLISH_SCAFFOLD_LINE_RE.test(combined);
+}
 
 const CHINESE_LEAK_STOPWORDS = new Set([
   "因为", "所以", "但是", "而且", "如果", "虽然", "或者", "以及", "我们", "你们",
@@ -440,16 +463,34 @@ export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | nu
           }
         }
 
-        if (sec.section_type === "writing" && spec?.subject === "english" && q.answers.length > 0) {
-          const wc = countEnglishWords(q.answers.join(" "));
-          if (wc > 0 && wc < 55) {
+        if (
+          (sec.section_type === "writing" || q.qtype === "writing") &&
+          (spec?.subject === "english" ||
+            doc.meta?.subject_id === "english" ||
+            /英语|英文|笔友|词数\s*\d+|words/i.test(q.stem || ""))
+        ) {
+          if (hasMissingEnglishEssayScaffold(q.stem || "", grp.passage_body || "")) {
             advisories.push({
-              id: `adv_wc_${q.id}`,
-              code: "essay_word_count",
-              level: "info",
+              id: `adv_essay_scaffold_${q.id}`,
+              code: "essay_scaffold_missing",
+              level: "warning",
               sectionId: sec.id,
-              message: `书面表达参考范文实测约 ${wc} 词，偏短，建议核对是否符合题干词数要求。`,
+              questionId: q.id,
+              questionNo: qIndex,
+              message: `第 ${qIndex} 题作文题干声明「开头/结尾已给出」，但题干中未包含实际英文开头句（脚手架缺失），请补全英文开头句或删去该表述。`,
             });
+          }
+          if (q.answers.length > 0) {
+            const wc = countEnglishWords(q.answers.join(" "));
+            if (wc > 0 && wc < 55) {
+              advisories.push({
+                id: `adv_wc_${q.id}`,
+                code: "essay_word_count",
+                level: "info",
+                sectionId: sec.id,
+                message: `书面表达参考范文实测约 ${wc} 词，偏短，建议核对是否符合题干词数要求。`,
+              });
+            }
           }
         }
       }

@@ -93,7 +93,27 @@ _NON_CONTINUATION_LINE_RE = re.compile(
 )
 _POINTS_RE = re.compile(r"^分值\s*[:：]\s*(.*)$")
 _ANSWER_RE = re.compile(r"^(?:参考答案|参考范文|范文|答案)\s*[:：]\s*(.*)$")
-_WORD_BANK_LINE_RE = re.compile(r"^(?:备选词(?:库)?|方框选词|选词)\s*[:：]\s*(.+)$")
+_WORD_BANK_LINE_RE = re.compile(
+    r"^(?:备选词(?:库|栏)?|方框选词|选词(?:栏|库)?|word\s*bank|word\s*box|vocabulary\s*bank)\s*[:：]\s*(.+)$",
+    re.I,
+)
+
+
+def extract_word_bank_items(raw_items: str) -> list[str]:
+    """Split a word-bank header payload into individual candidate words/phrases."""
+    text = (raw_items or "").strip()
+    if not text:
+        return []
+    if re.search(r"[|｜,，、;；\u3000]", text):
+        parts = [p.strip() for p in re.split(r"[|｜,，、;；\u3000]+", text) if p.strip()]
+    else:
+        parts = [p.strip() for p in text.split() if p.strip()]
+    cleaned: list[str] = []
+    for p in parts:
+        item = re.sub(r"^(?:[A-Z]|\d{1,2})\s*[.．、)）]\s*", "", p).strip()
+        if item:
+            cleaned.append(item)
+    return cleaned
 _SECTION_SCORE_RE = re.compile(r"^(?:每(?:小)?题\s*)?(\d+(?:\.\d+)?)\s*(?:分)?$")
 _COLLAPSED_ANS_ITEM_RE = re.compile(r"^(\d+)\s*[.．、:：]\s*(.+)$")
 _EXPLANATION_RE = re.compile(r"^解析\s*[:：]\s*(.*)$")
@@ -866,12 +886,24 @@ def parse_paste_text(
                 break
             sec = ensure_section()
             grp_seq += 1
+            passage_str = "\n".join(body_lines).strip()
+            wb_items: list[str] = []
+            for ln in body_lines:
+                s_ln = ln.strip()
+                if not s_ln:
+                    continue
+                m_wb = _WORD_BANK_LINE_RE.match(s_ln)
+                if m_wb:
+                    wb_items = extract_word_bank_items(m_wb.group(1))
+                break
             grp_obj = {
                 "id": f"grp_{grp_seq}",
-                "passage_body": "\n".join(body_lines).strip(),
+                "passage_body": passage_str,
                 "media": [],
                 "questions": [],
             }
+            if wb_items:
+                grp_obj["word_bank"] = wb_items
             if auto_closed:
                 parse_warnings.append(
                     {

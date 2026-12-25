@@ -420,6 +420,12 @@ def _project_question(
     return projected, score_dec
 
 
+_PASSAGE_WB_PREFIX_RE = re.compile(
+    r"^(?:备选词(?:库|栏)?|方框选词|选词(?:栏|库)?|word\s*bank|word\s*box|vocabulary\s*bank)\s*[:：]\s*(.+)$",
+    re.I,
+)
+
+
 def _build_group_passage(grp: dict[str, Any]) -> str:
     parts: list[str] = []
     word_bank = grp.get("word_bank") or []
@@ -427,7 +433,12 @@ def _build_group_passage(grp: dict[str, Any]) -> str:
         parts.append("备选词：" + "　".join(word_bank))
     body = (grp.get("passage_body") or "").strip()
     if body:
-        parts.append(body)
+        if word_bank:
+            body_lines = body.splitlines()
+            if body_lines and _PASSAGE_WB_PREFIX_RE.match(body_lines[0].strip()):
+                body = "\n".join(body_lines[1:]).strip()
+        if body:
+            parts.append(body)
     task_options = grp.get("task_options") or []
     if task_options:
         parts.append("\n".join(task_options))

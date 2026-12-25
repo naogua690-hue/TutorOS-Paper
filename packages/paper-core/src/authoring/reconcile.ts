@@ -152,7 +152,7 @@ function detectNumberingAnomalyIssue(
   };
 }
 
-function collectSingleQuestionGateIssues(doc: PaperDocument): {
+export function collectSingleQuestionGateIssues(doc: PaperDocument): {
   issues: ReconcileIssue[];
   unreadyQuestionIds: string[];
 } {

@@ -1,5 +1,5 @@
 import { audienceNames, formatDraftTime } from "../../../packages/paper-core/src/paperDisplay";
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Audience,
   CheckIssue,
@@ -22,7 +22,9 @@ import {
   previewPaperPdf,
   restoreRevision,
   updatePaper,
+  type UnreadyP0Item,
 } from "../api";
+import { collectSingleQuestionGateIssues } from "../../../packages/paper-core/src/authoring/reconcile";
 import { SUBJECT_OPTIONS, getSubjectLabel } from "../constants";
 import { canRedo, canUndo, createHistory, pushHistory, redoHistory, undoHistory } from "../../../packages/paper-core/src/history";
 import { computeNumbering } from "../../../packages/paper-core/src/numbering";
@@ -60,6 +62,21 @@ const PREFLIGHT_SCOPE_LABELS: Record<string, string> = {
   group: "题组",
   question: "题目",
 };
+
+const P0_REASON_LABELS: Record<string, string> = {
+  missing_diagram: "缺少题图",
+  dangling_figure_ref: "缺少题图",
+  missing_table: "缺少表格",
+  dangling_table_ref: "缺少表格",
+  option_conflict: "选项冲突",
+};
+
+interface P0BlockItem {
+  questionId: string;
+  questionNo: number | null;
+  code: string;
+  message: string;
+}
 
 export function Workspace() {
   const [history, setHistory] = useState(() =>
@@ -104,9 +121,85 @@ export function Workspace() {
     setPdfUrl(prev=>{revokePdfUrl(prev);return null})
   }
   const [pendingPrint,setPendingPrint]=useState<{run:()=>void} | null>(null)
-  function beforePrint(run:()=>void){
-    if(doc.unparsed_blocks.length)setPendingPrint({run})
-    else run()
+  const [p0BlockModal, setP0BlockModal] = useState<{
+    items: P0BlockItem[];
+    actionLabel: string;
+    confirmStep: boolean;
+    run: (allowUnready: boolean) => void;
+  } | null>(null);
+
+  const p0UnreadyItems = useMemo<P0BlockItem[]>(() => {
+    const gate = collectSingleQuestionGateIssues(doc as any);
+    const out: P0BlockItem[] = [];
+    const seen = new Set<string>();
+    for (const iss of gate.issues) {
+      if (
+        iss.severity !== "P0" &&
+        iss.kind !== "missing_diagram" &&
+        iss.kind !== "missing_table" &&
+        iss.kind !== "option_conflict"
+      ) {
+        continue;
+      }
+      const qid = iss.questionId || "";
+      const key = `${qid}:${iss.kind}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        questionId: qid,
+        questionNo: typeof iss.questionNo === "number" ? iss.questionNo : null,
+        code: iss.kind,
+        message: iss.message,
+      });
+    }
+    for (const ci of issues) {
+      const mapped =
+        ci.code === "dangling_figure_ref"
+          ? "missing_diagram"
+          : ci.code === "dangling_table_ref"
+            ? "missing_table"
+            : ci.code === "option_conflict"
+              ? "option_conflict"
+              : null;
+      if (!mapped) continue;
+      const qid = ci.entity_id || "";
+      const key = `${qid}:${mapped}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        questionId: qid,
+        questionNo: typeof ci.question_no === "number" ? ci.question_no : null,
+        code: mapped,
+        message: ci.message,
+      });
+    }
+    out.sort((a, b) => (a.questionNo ?? 1e9) - (b.questionNo ?? 1e9));
+    return out;
+  }, [doc, issues]);
+
+  function beforePrint(run: (allowUnready?: boolean) => void, actionLabel = "导出/打印"){
+    if (p0UnreadyItems.length > 0) {
+      setP0BlockModal({
+        items: p0UnreadyItems,
+        actionLabel,
+        confirmStep: false,
+        run: (allowUnready) => {
+          if (doc.unparsed_blocks.length) {
+            const hasOnlyConflictUnparsed = doc.unparsed_blocks.every((ub) =>
+              Boolean(ub.reason && /冲突选项|选项冲突/.test(ub.reason))
+            );
+            if (!allowUnready || !hasOnlyConflictUnparsed) {
+              setPendingPrint({ run: () => run(allowUnready) });
+              return;
+            }
+          }
+          run(allowUnready);
+        },
+      });
+      return;
+    }
+    if(doc.unparsed_blocks.length)setPendingPrint({run: () => run(false)})
+    else run(false)
   }
   const [compactLayout, setCompactLayout] = useState(false);
   // Keep the previous Book on its own layout until the replacement PDF is ready.
@@ -145,6 +238,7 @@ export function Workspace() {
     setHighlightedId(null);
     setPendingAction(null);
     setPendingPrint(null);
+    setP0BlockModal(null);
     setMobilePane("edit");
     setStatusError(null);
     previewAbortRef.current?.abort();
@@ -187,6 +281,7 @@ export function Workspace() {
     format: ExportFormat;
     preflight: PreflightResult;
     message: string;
+    allowUnready?: boolean;
   } | null>(null);
 
   // Dirty guard modal
@@ -410,7 +505,7 @@ export function Workspace() {
 
   // Gentle debounced autosave while editing (silent, paused on conflict/modals/error on same snapshot)
   useEffect(() => {
-    if (!editing || !isDirty || saving || conflictCurrent || pendingAction || pendingPrint || !runtimeChecked) {
+    if (!editing || !isDirty || saving || conflictCurrent || pendingAction || pendingPrint || p0BlockModal || !runtimeChecked) {
       return;
     }
     if (failedAutoSaveSnapshotRef.current === snapshot) {
@@ -437,6 +532,7 @@ export function Workspace() {
     conflictCurrent,
     pendingAction,
     pendingPrint,
+    p0BlockModal,
     runtimeChecked,
     isPersisted,
     snapshot,
@@ -610,7 +706,7 @@ export function Workspace() {
     }
   }
 
-  async function handleExport(format: ExportFormat, skipInvalid = false, target = doc) {
+  async function handleExport(format: ExportFormat, skipInvalid = false, target = doc, allowUnready = false) {
     let resolvedTarget = target;
     if (resolvedTarget === doc && (!isPersisted || isDirty)) {
       const saved = await handleSave({ silent: true });
@@ -627,6 +723,7 @@ export function Workspace() {
         print_profile: resolvedTarget.meta.print_profile,
         format,
         skip_invalid: skipInvalid,
+        allow_unready: allowUnready,
         compact: compactLayout,
       });
       const url = URL.createObjectURL(blob);
@@ -638,14 +735,29 @@ export function Workspace() {
       a.remove();
       URL.revokeObjectURL(url);
       setPreflightModal(null);
+      setP0BlockModal(null);
       const warningSuffix = warnings.length > 0 ? `（${warnings[0]}）` : "";
       showToast(`已导出 ${format === "word" ? "Word" : "PDF"}：${filename}${warningSuffix}`);
     } catch (err) {
-      if (err instanceof ApiError && err.error_code === "export_confirmation_required" && err.preflight) {
+      if (err instanceof ApiError && err.error_code === "unready_questions_blocked") {
+        const mappedItems: P0BlockItem[] = (err.unready_items ?? []).map((u: UnreadyP0Item) => ({
+          questionId: u.question_id || "",
+          questionNo: typeof u.question_no === "number" ? u.question_no : null,
+          code: u.code || u.raw_code || "missing_diagram",
+          message: u.message || err.message,
+        }));
+        setP0BlockModal({
+          items: mappedItems.length > 0 ? mappedItems : p0UnreadyItems,
+          actionLabel: format === "word" ? "导出 Word" : "导出 PDF",
+          confirmStep: false,
+          run: (forceDraft) => void handleExport(format, skipInvalid, resolvedTarget, Boolean(forceDraft)),
+        });
+      } else if (err instanceof ApiError && err.error_code === "export_confirmation_required" && err.preflight) {
         setPreflightModal({
           format,
           preflight: err.preflight,
           message: err.message,
+          allowUnready,
         });
       } else if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
         setPreflightModal(null);
@@ -1304,7 +1416,7 @@ export function Workspace() {
           </button>
           {editing&&<div className="mobileExports" onClick={()=>setFiles(false)}>
             <button type="button" className="btn btn-sm"
-              onClick={() => beforePrint(handleOfflineMobileDocx)}
+              onClick={() => beforePrint(() => void handleOfflineMobileDocx(), `离线导出${audienceNames[audience]} Word`)}
             >
               离线{audienceNames[audience]} Word
             </button>
@@ -1314,14 +1426,14 @@ export function Workspace() {
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={()=>beforePrint(handleOfflinePrintPdf)}
+                  onClick={() => beforePrint(() => handleOfflinePrintPdf(), "离线打印/PDF")}
                 >
                   打印/PDF
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => beforePrint(()=>{
+                  onClick={() => beforePrint(() => {
                     const snapshot = projectDocumentForAudience(doc as any, audience);
                     void import("../mobilePdf")
                       .then(({ exportTypstSourceFile }) =>
@@ -1490,13 +1602,116 @@ export function Workspace() {
             offlineMode={runtimeMode === "offline"}
             compact={compactLayout}
             onCompactChange={runtimeMode === "offline" ? undefined : setCompactLayout}
-            onPrint={runtimeMode === "offline" ? undefined : () => beforePrint(() => void handleDesktopPrint())}
-            onExport={fmt => beforePrint(()=>{
+            onPrint={runtimeMode === "offline" ? undefined : () => beforePrint(() => void handleDesktopPrint(), "打印试卷")}
+            onExport={fmt => beforePrint((allowUnready)=>{
               if(runtimeMode==="offline")return fmt==="word"?void handleOfflineMobileDocx():handleOfflinePrintPdf()
-              void handleExport(fmt)
-            })} />
+              void handleExport(fmt, false, doc, Boolean(allowUnready))
+            }, fmt === "word" ? "导出 Word" : "导出 PDF")} />
         </section>
       </main></>}
+
+      {p0BlockModal && (
+        <div className="modal-backdrop">
+          <div className="modal modal-p0-block" role="alertdialog" aria-modal="true" aria-label="P0 未就绪导出拦截">
+            <div className="modal-header modal-header-p0">
+              <span className="p0-red-dot" aria-hidden="true" />
+              <span>导出前 P0 阻断：存在 {p0BlockModal.items.length} 处未就绪项</span>
+            </div>
+            <div className="modal-body">
+              <p className="p0-lead">
+                当前试卷仍有未就绪题目，已拦截「{p0BlockModal.actionLabel}」。请先补齐题图、表格或修复选项冲突后再正式印发。
+              </p>
+              <ul className="p0-issue-list">
+                {p0BlockModal.items.map((item, idx) => (
+                  <li key={`${item.questionId}-${item.code}-${idx}`} className="p0-issue-item">
+                    <div className="p0-issue-main">
+                      <span className="p0-issue-badge">{P0_REASON_LABELS[item.code] || "P0 未就绪"}</span>
+                      <strong className="p0-issue-qno">
+                        {item.questionNo !== null ? `第 ${item.questionNo} 题` : "未就绪题"}
+                      </strong>
+                      <span className="p0-issue-msg">{item.message}</span>
+                    </div>
+                    {item.questionId && (
+                      <button
+                        type="button"
+                        className="btn btn-sm p0-locate-btn"
+                        onClick={() => {
+                          const targetId = item.questionId;
+                          setP0BlockModal(null);
+                          jump(targetId);
+                        }}
+                      >
+                        定位该题
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {p0BlockModal.confirmStep && (
+                <div className="p0-confirm-box" role="alert">
+                  <strong>二次确认（强制草稿导出）：</strong>
+                  <span>
+                    强制导出的文件包含上述未就绪题目（可能缺图/缺表/选项冲突），严禁直接用于正式考试印发，仅限内部核对草稿使用。确认继续吗？
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              {!p0BlockModal.confirmStep ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() =>
+                      setP0BlockModal((prev) => (prev ? { ...prev, confirmStep: true } : null))
+                    }
+                  >
+                    仍要按草稿导出…
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    autoFocus
+                    onClick={() => {
+                      const firstId = p0BlockModal.items.find((x) => x.questionId)?.questionId;
+                      setP0BlockModal(null);
+                      if (firstId) jump(firstId);
+                    }}
+                  >
+                    返回修改 / 定位首题
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    autoFocus
+                    onClick={() => {
+                      const firstId = p0BlockModal.items.find((x) => x.questionId)?.questionId;
+                      setP0BlockModal(null);
+                      if (firstId) jump(firstId);
+                    }}
+                  >
+                    取消并返回修改
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => {
+                      const run = p0BlockModal.run;
+                      setP0BlockModal(null);
+                      run(true);
+                    }}
+                  >
+                    确认强制导出草稿
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {pendingPrint && <div className="modal-backdrop"><div className="modal" role="dialog" aria-modal="true" aria-label="核对未归位原文">
         <div className="modal-header">以下原文不会打印</div>
@@ -1668,7 +1883,7 @@ export function Workspace() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => handleExport(preflightModal.format, true)}
+                onClick={() => handleExport(preflightModal.format, true, doc, Boolean(preflightModal.allowUnready))}
               >
                 确认跳过并导出
               </button>

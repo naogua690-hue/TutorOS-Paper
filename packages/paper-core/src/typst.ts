@@ -201,20 +201,24 @@ export function snapshotToTypstSource(
         const rawLines = grp.passage_body.split(/\r?\n/);
         const firstNonEmptyIdx = rawLines.findIndex((ln) => ln.trim().length > 0);
         const wbMatch =
-          !grp.word_bank?.length && firstNonEmptyIdx >= 0
+          firstNonEmptyIdx >= 0
             ? rawLines[firstNonEmptyIdx]
                 .trim()
-                .match(/^(?:备选词(?:库)?|方框选词|选词)\s*[:：]\s*(.+)$/)
+                .match(
+                  /^(?:备选词(?:库|栏)?|方框选词|选词(?:栏|库)?|word\s*bank|word\s*box|vocabulary\s*bank)\s*[:：]\s*(.+)$/i,
+                )
             : null;
         if (wbMatch) {
-          const bankItems = wbMatch[1]
-            .split(/[|｜,，、\u3000]+/)
-            .map((w) => w.trim())
-            .filter(Boolean);
-          const bankText = (bankItems.length ? bankItems : [wbMatch[1].trim()])
-            .map((w) => escTypst(w))
-            .join("   ");
-          lines.push(`#box(stroke: 0.5pt, inset: 6pt, width: 100%)[备选词：${bankText}]`);
+          if (!grp.word_bank?.length) {
+            const bankItems = wbMatch[1]
+              .split(/[|｜,，、;；\u3000]+/)
+              .map((w) => w.trim())
+              .filter(Boolean);
+            const bankText = (bankItems.length ? bankItems : [wbMatch[1].trim()])
+              .map((w) => escTypst(w))
+              .join("   ");
+            lines.push(`#box(stroke: 0.5pt, inset: 6pt, width: 100%)[备选词：${bankText}]`);
+          }
           const restBody = rawLines.slice(firstNonEmptyIdx + 1).join("\n").trim();
           if (restBody) lines.push(richTextToTypst(restBody));
         } else {

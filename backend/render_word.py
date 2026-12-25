@@ -23,6 +23,7 @@ from backend.docx_helpers import (
     _scale_math,
     _stem_blocks,
     groups,
+    normalize_degree_notation,
     normalize_option,
     paper_text,
     setup_document,
@@ -105,6 +106,7 @@ def _wrap_bare_latex(text: str) -> str:
 
 def _native(text: str, style: dict) -> str:
     """Format unambiguous unmarked formulae as well as delimited math."""
+    text = normalize_degree_notation(text)
     text = _wrap_bare_latex(text)
     arg = r"\{(?:[^{}\n$]|\{[^{}\n$]*\})+\}"
     text = re.sub(
@@ -117,6 +119,9 @@ def _native(text: str, style: dict) -> str:
 
     def math(source: str) -> str:
         source = re.sub(r"\\mathrm\{\s*\^\{?\\circ\}?\s*C\}", "℃", source)
+        source = re.sub(r"\\?\^\s*(?:\{\s*\\circ\s*\}|\\circ\b)", "°", source)
+        if source.strip() in ("°", "℃"):
+            return source.strip()
         source = re.sub(r"_{3,}", lambda m: r"\text{＿＿＿＿}", source)
         if style.get("chemistry"):
             source = re.sub(
@@ -413,7 +418,10 @@ def _strip_leading_passage_label(body: str, label: str) -> str:
     return body
 
 
-_WORD_BANK_LINE_RE = re.compile(r"^(?:备选词(?:库)?|方框选词|选词)\s*[:：]\s*(.+)$")
+_WORD_BANK_LINE_RE = re.compile(
+    r"^(?:备选词(?:库|栏)?|方框选词|选词(?:栏|库)?|word\s*bank|word\s*box|vocabulary\s*bank)\s*[:：]\s*(.+)$",
+    re.I,
+)
 
 
 def _format_word_bank_items(raw_items: str) -> str:
@@ -697,7 +705,8 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
             part_working = (area == "working") and needs_working_prefix(
                 q, eff_kind, profile, part_text=part.get("text") or ""
             )
-            _space(doc, part_rows, working=part_working, follow=(compact or keep_whole_parts) and i < len(parts))
+            effective_rows = max(4, part_rows) if (part_working and not profile.get("compact")) else part_rows
+            _space(doc, effective_rows, working=part_working, follow=(compact or keep_whole_parts) and i < len(parts))
     if area == "essay_grid":
         if chain:
             chain[-1].paragraph_format.space_after = Pt(max(8, profile.get("gap_pt", 4)))

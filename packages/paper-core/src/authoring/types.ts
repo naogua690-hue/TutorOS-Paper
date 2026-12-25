@@ -237,6 +237,7 @@ export interface QualityAdvisory {
     | "choice_streak"
     | "suspected_out_of_scope"
     | "essay_word_count"
+    | "essay_scaffold_missing"
     | "cross_question_answer_leak"
     | "missing_diagram"
     | "missing_table"

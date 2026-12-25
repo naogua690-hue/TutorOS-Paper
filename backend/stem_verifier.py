@@ -633,6 +633,31 @@ def verify_deterministic_gates(
                 section_id=sec_id,
             )
 
+    # 5c. P1: English essay claims "开头已给出 / 开头和结尾已给出 / 开头如下" without actual English opening scaffold
+    from backend.draft_check import has_missing_english_essay_scaffold
+    essay_subj = str((paper_doc.get("meta") or {}).get("subject_id") or "").strip().lower()
+    for item in items:
+        q = item["question"]
+        q_no = item["question_no"]
+        qid = item["question_id"]
+        sec_id = item["section_id"]
+        sec_type = item["section_type"]
+        qtype = str(q.get("qtype") or "").strip().lower()
+        if sec_type != "writing" and qtype != "writing":
+            continue
+        stem = str(q.get("stem") or "")
+        grp_passage = str((item.get("group") or {}).get("passage_body") or "")
+        if essay_subj == "english" or re.search(r"英语|英文|笔友|词数\s*\d+|words", stem, re.I):
+            if has_missing_english_essay_scaffold(stem, grp_passage):
+                add_issue(
+                    "P1",
+                    "essay_scaffold_missing",
+                    f"第 {q_no} 题作文题干声明「开头/结尾已给出」，但题干中未提供实际英文开头句（脚手架缺失），请补全英文开头句或删去该表述。",
+                    question_no=q_no,
+                    question_id=qid,
+                    section_id=sec_id,
+                )
+
     # 6. P0: Question number continuity check
     nums_to_check: list[int] = []
     if expected_question_numbers is not None:
