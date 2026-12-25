@@ -12,6 +12,7 @@ import json
 import re
 from typing import Any
 
+from backend.docx_helpers import LITERAL_NEWLINE_RE
 from backend.math_verify import equation_answer_error, expression, normalize_math
 
 
@@ -332,6 +333,7 @@ def verify_deterministic_gates(
 
     computed_total = Decimal("0")
     explicit_numbers: list[int] = []
+    checked_passage_groups: set[str] = set()
 
     for item in items:
         q = item["question"]
@@ -473,6 +475,36 @@ def verify_deterministic_gates(
                     question_id=qid,
                     section_id=sec_id,
                 )
+
+        # 5b. P1: Detect unescaped non-LaTeX literal '\n' leaks across question/passage fields
+        leak_fields: list[str] = []
+        if LITERAL_NEWLINE_RE.search(stem_with_sub):
+            leak_fields.append("题干")
+        if any(
+            LITERAL_NEWLINE_RE.search(str(o.get("text") if isinstance(o, dict) else o or ""))
+            for o in (q.get("options") or [])
+        ):
+            leak_fields.append("选项")
+        if any(LITERAL_NEWLINE_RE.search(str(a or "")) for a in (q.get("answers") or [])):
+            leak_fields.append("答案")
+        if LITERAL_NEWLINE_RE.search(str(q.get("explanation") or "")):
+            leak_fields.append("解析")
+        if any(LITERAL_NEWLINE_RE.search(str(r or "")) for r in (q.get("rubric") or [])):
+            leak_fields.append("评分")
+        grp_id = str(grp.get("id") or f"grp_for_{qid}")
+        if grp_id not in checked_passage_groups:
+            checked_passage_groups.add(grp_id)
+            if LITERAL_NEWLINE_RE.search(str(grp.get("passage_body") or "")):
+                leak_fields.append("材料")
+        if leak_fields:
+            add_issue(
+                "P1",
+                "literal_newline_leak",
+                f"第 {q_no} 题（{'/'.join(leak_fields)}）包含未还原的字面量 \\n，请还原为真实换行。",
+                question_no=q_no,
+                question_id=qid,
+                section_id=sec_id,
+            )
 
     # 6. P0: Question number continuity check
     nums_to_check: list[int] = []
@@ -648,7 +680,22 @@ def strip_answers_for_blind_solve(paper_doc: dict[str, Any]) -> dict[str, Any]:
 
 
 _LATEX_TEXT_CMD_RE = re.compile(r"\\(?:text|mathrm|operatorname|mathbf)\{([^{}]*)\}")
+_LATEX_SIZE_CMD_RE = re.compile(r"\\(?:left|right|(?:[Bb]igg?)[lr]?)(?![A-Za-z])")
 _SUBPART_ANS_SPLIT_RE = re.compile(r"(?:^|[;；\n])\s*[（(]\s*(\d{1,2})\s*[）)]\s*")
+_CN_ANSWER_LEAD_RE = re.compile(
+    r"^(?:"
+    r"(?:原|该)?不等式(?:组)?的?解集"
+    r"|解集"
+    r"|(?:直线|函数|一次函数|正比例函数|反比例函数|二次函数|抛物线)(?:\s*[A-Za-z0-9_]{1,6})?\s*的?(?:函数)?解析式"
+    r"|(?:函数)?(?:解析式|关系式|表达式)"
+    r"|(?:所有)?(?:满足条件的?|符合条件的?|所求的?)?(?:点|顶点|交点|动点)(?:\s*[A-Za-z](?:_?\d)?)?\s*的?坐标"
+    r"|(?:所有)?(?:满足条件的?|符合条件的?|所求的?)?坐标"
+    r")\s*(?:为|是|[:：])\s*"
+)
+_PROOF_PLACEHOLDER_RE = re.compile(
+    r"^(?:见解析|略|证明略|证明见解析|详见解析|见解答|解答见解析|过程略|过程见解析)"
+    r"(?:\s*[（(][^）)]*[）)])?\s*[。.]?$"
+)
 _COORD_PAIR_RE = re.compile(r"^(?:[A-Za-z](?:_?\d)?\s*)?\(\s*([^,，()]+)\s*[,，]\s*([^,，()]+)\s*\)$")
 _SCI_NOTATION_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)[eE]([+-]?\d+)(?![A-Za-z0-9_])")
 _UNICODE_SUB_TRANS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
@@ -723,6 +770,7 @@ def _clean_latex_text(val: str) -> str:
         if updated == s:
             break
         s = updated
+    s = _LATEX_SIZE_CMD_RE.sub("", s)
     s = s.translate(_UNICODE_SUB_TRANS)
     s = _UNICODE_SUP_RUN_RE.sub(_replace_unicode_sup, s)
     s = re.sub(r"\^(?:\{\\circ\}|\\circ)\s*C\b", "°C", s)
@@ -983,14 +1031,35 @@ def _split_outside_parens(text: str, *, include_comma: bool = True, include_or: 
     return parts
 
 
+def _strip_cn_answer_lead(val: str) -> str:
+    """Strip harmless descriptive Chinese lead phrases before formulas/inequalities/coordinates.
+    Never strips when negation or falsification markers are present.
+    """
+    s = _clean_latex_text(val)
+    if not s or not re.search(r"[\u4e00-\u9fff]", s):
+        return s
+    if _FALSIFICATION_RE.search(s) or re.search(r"(?:不存在|无解|没有|不能)", s):
+        return s
+    prev = None
+    cur = s
+    while cur != prev:
+        prev = cur
+        cur = re.sub(r"^存在\s*[，,：:；;\s]*", "", cur).strip()
+        cur = _CN_ANSWER_LEAD_RE.sub("", cur).strip()
+    return cur
+
+
 def _strip_subpart_lead_markers(exp: str, blind: str) -> tuple[str, str]:
-    """Strip harmless leading list/existence markers like 'C: (7/4,0), (18,0)' or '存在，M(...)' when neither side negates."""
-    e = str(exp or "").strip()
-    b = str(blind or "").strip()
-    has_neg = bool(re.search(r"(?:不存在|无解|没有)", e) or re.search(r"(?:不存在|无解|没有)", b))
+    """Strip harmless leading list/existence/descriptive markers when neither side negates."""
+    e = _clean_latex_text(exp)
+    b = _clean_latex_text(blind)
+    has_neg = bool(
+        re.search(r"(?:不存在|无解|没有|不能)", e)
+        or re.search(r"(?:不存在|无解|没有|不能)", b)
+    )
     if not has_neg:
-        e = re.sub(r"^存在\s*[，,：:；;\s]*", "", e).strip()
-        b = re.sub(r"^存在\s*[，,：:；;\s]*", "", b).strip()
+        e = _strip_cn_answer_lead(e)
+        b = _strip_cn_answer_lead(b)
     # Strip leading point/set label like "C: ..." or "M: ..." or "M 的坐标为 ..."
     e = re.sub(r"^(?:[A-Za-z](?:_?\d)?\s*(?:[:：]|的坐标为)\s*)", "", e).strip()
     b = re.sub(r"^(?:[A-Za-z](?:_?\d)?\s*(?:[:：]|的坐标为)\s*)", "", b).strip()
@@ -1019,6 +1088,55 @@ def _split_numbered_subpart_answers(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def _pair_answer_subparts(exp_text: str, other_text: str) -> tuple[list[tuple[int | None, str, str]] | None, str]:
+    """Align numbered subparts (1)(2)(3) or semicolon/newline clauses between two answers."""
+    exp_subs = _split_numbered_subpart_answers(exp_text)
+    other_subs = _split_numbered_subpart_answers(other_text)
+    if exp_subs and other_subs:
+        if len(exp_subs) != len(other_subs) or [n for n, _ in exp_subs] != [n for n, _ in other_subs]:
+            return None, "小问编号或数量不一致"
+        return [(n, ev, sv) for (n, ev), (_, sv) in zip(exp_subs, other_subs)], ""
+    exp_clauses = _split_outside_parens(exp_text, include_comma=False, include_or=False)
+    other_clauses = _split_outside_parens(other_text, include_comma=False, include_or=False)
+    if len(exp_clauses) > 1 and len(exp_clauses) == len(other_clauses):
+        return [(idx, ev, sv) for idx, (ev, sv) in enumerate(zip(exp_clauses, other_clauses), 1)], ""
+    return [(None, exp_text, other_text)], ""
+
+
+def _is_proof_placeholder_answer(text: str) -> bool:
+    """Return True when the reference answer is a proof/derivation placeholder (e.g. '见解析' or '见解析（...）')."""
+    s = _clean_latex_text(text).strip()
+    if not s:
+        return False
+    return bool(_PROOF_PLACEHOLDER_RE.match(s))
+
+
+def _unordered_items_match(
+    exp_items: list[str],
+    blind_items: list[str],
+    *,
+    allow_plain: bool = True,
+) -> bool:
+    """Exact 1-to-1 unordered set comparator for coordinate/value lists."""
+    if len(exp_items) <= 1 or len(exp_items) != len(blind_items):
+        return False
+    unmatched = list(blind_items)
+    for ei in exp_items:
+        found_idx = None
+        for i, bi in enumerate(unmatched):
+            ei_s, bi_s = _strip_subpart_lead_markers(ei, bi)
+            if (
+                (allow_plain and _normalize_plain_answer(ei_s) == _normalize_plain_answer(bi_s))
+                or _math_values_equivalent(ei_s, bi_s)
+            ):
+                found_idx = i
+                break
+        if found_idx is None:
+            return False
+        unmatched.pop(found_idx)
+    return True
+
+
 def _single_part_match(exp: str, blind: str) -> bool:
     exp_s, blind_s = _strip_subpart_lead_markers(exp, blind)
     if _normalize_plain_answer(exp_s) == _normalize_plain_answer(blind_s):
@@ -1028,23 +1146,7 @@ def _single_part_match(exp: str, blind: str) -> bool:
     # Multi-item within a single subpart (e.g. "A1(2,-1), B1(5,1), C1(6,-3)" or "C(18,0) 或 C(7/4,0)")
     exp_items = _split_outside_parens(exp_s, include_comma=True, include_or=True)
     blind_items = _split_outside_parens(blind_s, include_comma=True, include_or=True)
-    if len(exp_items) > 1 and len(exp_items) == len(blind_items):
-        unmatched = list(blind_items)
-        for ei in exp_items:
-            found_idx = next(
-                (
-                    i
-                    for i, bi in enumerate(unmatched)
-                    if _normalize_plain_answer(ei) == _normalize_plain_answer(bi)
-                    or _math_values_equivalent(ei, bi)
-                ),
-                None,
-            )
-            if found_idx is None:
-                return False
-            unmatched.pop(found_idx)
-        return True
-    return False
+    return _unordered_items_match(exp_items, blind_items, allow_plain=True)
 
 
 def _answers_match(
@@ -1111,16 +1213,7 @@ def _answers_match(
     # Multi-root equation sets like "x1=1, x2=-2" vs "-2或1"
     exp_roots = _split_outside_parens(exp_joined, include_comma=True, include_or=True)
     blind_roots = _split_outside_parens(blind, include_comma=True, include_or=True)
-    if len(exp_roots) > 1 and len(exp_roots) == len(blind_roots):
-        unmatched = list(blind_roots)
-        for er in exp_roots:
-            found_idx = next(
-                (i for i, br in enumerate(unmatched) if _math_values_equivalent(er, br)),
-                None,
-            )
-            if found_idx is None:
-                return False
-            unmatched.pop(found_idx)
+    if _unordered_items_match(exp_roots, blind_roots, allow_plain=False):
         return True
     return False
 
@@ -1140,10 +1233,10 @@ _NUM_TOKEN_RE = re.compile(
 
 
 def _extract_numeric_tokens(text: str) -> list[tuple[Any, bool]]:
-    """Extract exact (sympy.Rational, is_percent) values from prose/summary while ignoring var subscripts & unit powers."""
-    import sympy as sp
-
+    """Extract exact (sympy.Rational, is_percent) values from prose/summary while ignoring subpart labels, var subscripts & unit powers."""
     s = _clean_latex_text(text)
+    # Remove leading subpart labels like "(1) " / "(2) "
+    s = _SUBPART_ANS_SPLIT_RE.sub(" ", s)
     # Remove symbolic inverse proportionality like "∝ 1/R"
     s = re.sub(r"∝\s*1/[A-Za-z][A-Za-z0-9_]*", " ", s)
     # Remove unit exponents like m^3, cm^2, s^2
@@ -1212,24 +1305,10 @@ def _reconcile_verified_script_summary(
         return None, "多空客观题存在空位不一致"
 
     # 3. Pair up subparts (1)...(2)... if present; otherwise compare whole/semicolon clauses
-    exp_subs = _split_numbered_subpart_answers(exp_joined)
-    s_subs = _split_numbered_subpart_answers(s_ans)
+    pairs, pair_err = _pair_answer_subparts(exp_joined, s_ans)
+    if pairs is None:
+        return None, pair_err
     blind_subs = dict(_split_numbered_subpart_answers(blind_answer)) if blind_answer else {}
-
-    pairs: list[tuple[int | None, str, str]] = []
-    if exp_subs and s_subs:
-        if len(exp_subs) != len(s_subs) or [n for n, _ in exp_subs] != [n for n, _ in s_subs]:
-            return None, "小问编号或数量不一致"
-        for (n, ev), (_, sv) in zip(exp_subs, s_subs):
-            pairs.append((n, ev, sv))
-    else:
-        exp_clauses = _split_outside_parens(exp_joined, include_comma=False, include_or=False)
-        s_clauses = _split_outside_parens(s_ans, include_comma=False, include_or=False)
-        if len(exp_clauses) > 1 and len(exp_clauses) == len(s_clauses):
-            for idx, (ev, sv) in enumerate(zip(exp_clauses, s_clauses), 1):
-                pairs.append((idx, ev, sv))
-        else:
-            pairs.append((None, exp_joined, s_ans))
 
     needs_human_clauses = 0
     matched_summary_clauses = 0
@@ -1244,11 +1323,18 @@ def _reconcile_verified_script_summary(
         if _has_polarity_conflict(ev, sv):
             return None, f"第({sub_no})问存在方向/结论极性矛盾" if sub_no else "存在方向/结论极性矛盾"
 
+        # Proof placeholder (e.g. "见解析") with verified script (assertions_passed=True, no falsification)
+        # routes to P1 NEEDS_HUMAN rather than silent MATCH or false numeric mismatch.
+        if _is_proof_placeholder_answer(ev):
+            needs_human_clauses += 1
+            continue
+
         # If both sides are pure numeric/algebraic formulas (no prose summary), failure of _single_part_match is a HARD contradiction!
-        if _is_pure_math_or_formula_clause(ev) and _is_pure_math_or_formula_clause(sv):
+        ev_lead, sv_lead = _strip_subpart_lead_markers(ev, sv)
+        if _is_pure_math_or_formula_clause(ev_lead) and _is_pure_math_or_formula_clause(sv_lead):
             return None, "数值或代数表达式实算不一致"
         # Algebraic equation/inequality on a single-item clause must match algebraically
-        if _ALGEBRAIC_INEQ_RE.search(ev) and _ALGEBRAIC_INEQ_RE.search(sv) and not re.search(r"[\u4e00-\u9fff]{3,}", ev):
+        if _ALGEBRAIC_INEQ_RE.search(ev_lead) and _ALGEBRAIC_INEQ_RE.search(sv_lead) and not re.search(r"[\u4e00-\u9fff]{3,}", ev_lead):
             return None, "方程或不等式实算不一致"
 
         # Strict numeric-value consistency: EVERY numeric value in script computed_answer MUST appear in expected!
@@ -1477,7 +1563,7 @@ def _extract_entry_script_verification(
             return rec
     if not isinstance(entry, dict):
         return None
-    for key in ("script_output", "script_result", "stdout"):
+    for key in ("script_verification", "script_output", "script_result", "stdout"):
         if key in entry and entry[key] is not None:
             rec = _normalize_script_record(entry[key], allow_generic_answer=True)
             if rec is not None:

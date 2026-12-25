@@ -1,6 +1,7 @@
 """Normalize the small model response into the same editable text as external AI."""
 import json
 import re
+from .docx_helpers import unescape_literal_newlines
 from .text_parser import KNOWN_SECTION_TYPES, split_outside_math, strip_rubric_prefix
 
 _SECTION_TYPE_LABELS = {
@@ -313,7 +314,7 @@ def field(value):
         return ""
     if isinstance(value,list):
         return "|".join(field(x) for x in value)
-    return str(value).strip().replace("\r", "").replace("\n", "\n  ")
+    return unescape_literal_newlines(str(value)).strip().replace("\r", "").replace("\n", "\n  ")
 
 
 def equation_warning(stem, answer):
@@ -441,7 +442,7 @@ def _auto_blank_cloze_passage(passage_text: str, questions: list, sec_name: str)
 
 def _strip_passage_wrappers(passage):
     """Strip redundant outer 材料： / 材料结束 markers (standalone or trailing inline)."""
-    text = str(passage or "").strip()
+    text = unescape_literal_newlines(str(passage or "")).strip()
     lines = text.splitlines()
     while lines and re.match(r"^材料\s*[:：]\s*$", lines[0].strip()):
         lines.pop(0)

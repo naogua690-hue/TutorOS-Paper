@@ -711,3 +711,66 @@ test("Attempt 8 P2: all-subject apiPrompt uses subject-agnostic JSON string quot
     );
   }
 });
+
+test("Attempt 9 Fix 2: externalPrompt includes variable-points plain-text contract and parses back exact per-question points", () => {
+  for (const subjectId of ["english", "math", "science", "chinese", "zj_social"] as const) {
+    const bundle = buildAuthoringBundle({
+      subjectId,
+      grade: "八年级上",
+      region: "浙江温州",
+      mode: "综合试卷",
+      examType: "综合试卷",
+      requirement: "",
+    });
+    assert.match(bundle.externalPrompt, /严禁填整大题总分/, `${subjectId} externalPrompt missing section-total guard`);
+    assert.match(bundle.externalPrompt, /（本题N分）/, `${subjectId} externalPrompt missing inline score syntax`);
+    assert.match(bundle.externalPrompt, /分值：N/, `${subjectId} externalPrompt missing standalone score syntax`);
+    assert.doesNotMatch(bundle.externalPrompt, /section\.points|question\.points/);
+  }
+
+  const pastedVariableMath = [
+    "标题：浙江八上数学解答题变分回归",
+    "大题：解答题 | 解答题 | 6",
+    "说明：本题共8小题，共72分。",
+    "17. （本题6分）解不等式组 $2x-1<3$。",
+    "答案：$x<2$",
+    "解析：移项得 $2x<4$。",
+    "18. （本题6分）证明 $\\triangle ABC \\cong \\triangle DEF$。",
+    "答案：见解析",
+    "解析：SAS。",
+    "19. （本题8分）求点 $P$ 坐标。",
+    "答案：$(0, 1)$",
+    "解析：代入即得。",
+    "20. （本题8分）求线段 $DE$ 长。",
+    "答案：$5$",
+    "解析：等面积法。",
+    "21. 求一次函数解析式。",
+    "分值：10",
+    "答案：$y=2x+1$",
+    "解析：待定系数法。",
+    "22. （本题10分）求最大利润。",
+    "答案：$2280$",
+    "解析：一次函数增减性。",
+    "23. （本题12分）等边三角形综合探究。",
+    "答案：$8$",
+    "解析：全等转化。",
+    "24. （本题12分）一次函数与等腰三角形压轴探究。",
+    "答案：$(18, 0)$",
+    "解析：分类讨论。",
+    "试卷结束",
+  ].join("\n");
+
+  const parsed = parsePasteTextOffline(pastedVariableMath, { subject_id: "math" });
+  assert.equal(parsed.summary.unparsed_count, 0);
+  assert.equal(parsed.summary.question_count, 8);
+  const qs = parsed.draft.sections[0].groups.flatMap((g) => g.questions);
+  const pts = qs.map((q) => q.points_value ?? parsed.draft.sections[0].score_each);
+  assert.deepEqual(pts, [6, 6, 8, 8, 10, 10, 12, 12]);
+  assert.equal(
+    pts.reduce((a, b) => a + (b ?? 0), 0),
+    72,
+  );
+  // Inline score marker must be stripped cleanly from stem
+  assert.doesNotMatch(qs[0].stem, /本题6分/);
+  assert.doesNotMatch(qs[7].stem, /本题12分/);
+});

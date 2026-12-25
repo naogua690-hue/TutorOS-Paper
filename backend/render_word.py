@@ -27,6 +27,7 @@ from backend.docx_helpers import (
     paper_text,
     setup_document,
     table,
+    unescape_literal_newlines,
 )
 from backend.math_omml import append_equation, stack_legacy_fractions
 from backend.print_rules import (
@@ -375,9 +376,10 @@ def _space(doc, count: int, *, working: bool = False, follow: bool = False) -> N
                     edge.set(qn("w:" + key), value)
                 border.append(edge)
             p._p.get_or_add_pPr().append(border)
+        p.paragraph_format.keep_together = True
         p.paragraph_format.keep_with_next = follow or (
             index < count - 1
-            and (count <= 8 or index < (3 if working else 1) or index == count - 2)
+            and (count <= 8 or index < (4 if working else 1) or index == count - 2)
         )
 
 
@@ -466,6 +468,7 @@ def _word_bank_box(doc, line: str, profile: dict) -> None:
 
 
 def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict, q_count: int = 0, show_label: bool = True, keep_with_questions: bool = False) -> None:
+    body = unescape_literal_newlines(body)
     if kind == "reading" and show_label:
         label = chr(65 + index)
         doc.add_paragraph(label, "TOSArticle")
@@ -653,14 +656,20 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
     has_subpart_stem = bool(parts) or len(chain) >= 2
     for i, p in enumerate(chain):
         p.paragraph_format.keep_together = len(p.text) <= 360
-        p.paragraph_format.keep_with_next = len(stem) <= 500 and bool(
-            columns > 1
-            or (options and i < len(chain) - 1)
-            or (has_media_img and i < len(chain) - 1)
-            or (has_subpart_stem and short and i < len(chain) - 1)
-            or compact
-            or (parts and profile.get("materials") and len(stem) <= 360)
-            or (i == len(chain) - 1 and (parts or short or kind == "writing" or keep_next_question))
+        is_tail_anchor = i == len(chain) - 1 and (parts or short or kind == "writing" or keep_next_question)
+        p.paragraph_format.keep_with_next = bool(
+            is_tail_anchor
+            or (
+                len(stem) <= 500
+                and (
+                    columns > 1
+                    or (options and i < len(chain) - 1)
+                    or (has_media_img and i < len(chain) - 1)
+                    or (has_subpart_stem and short and i < len(chain) - 1)
+                    or compact
+                    or (parts and profile.get("materials") and len(stem) <= 360)
+                )
+            )
         )
     if columns > 1:
         _choice_grid(doc, options, columns, profile)
@@ -674,7 +683,7 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         p = doc.add_paragraph(style="TOSPart")
         if len(parts) > 1:
             p.add_run(f"（{i}）").bold = True
-        body = re.sub(r"^\s*[(（]\d+[)）]\s*", "", part["text"])
+        body = re.sub(r"^\s*[(（]\d+[)）]\s*", "", paper_text(part["text"]))
         if part.get("points"):
             body = re.sub(rf"[（(]\s*{re.escape(str(part['points']))}\s*分\s*[）)]\s*$", "", body)
         rich_text(p, _native(body, profile))
@@ -694,7 +703,8 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
 
 
 def _teacher_text(value: str) -> str:
-    text = re.sub(r'(?i)\A\s*["\']?(?:answers?|explanation)["\']?\s*[:：]\s*', "", str(value or "")).strip()
+    text = unescape_literal_newlines(str(value or ""))
+    text = re.sub(r'(?i)\A\s*["\']?(?:answers?|explanation)["\']?\s*[:：]\s*', "", text).strip()
     # P2-07: strip leaked internal field name `rubric` from teacher printouts.
     text = re.sub(r"评分(?:要点|标准)?\s*见\s*rubric[。．.]?", "评分标准见下。", text, flags=re.I)
     text = re.sub(r"[（(]\s*rubric\s*[)）]", "", text, flags=re.I)

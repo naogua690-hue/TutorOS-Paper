@@ -1,6 +1,7 @@
 """Comprehensive pytest suite for backend/stem_verifier.py (Layers 1, 2, and 3)."""
 from __future__ import annotations
 
+import io
 import json
 
 from backend.stem_verifier import (
@@ -1275,6 +1276,318 @@ def test_strip_answers_for_blind_solve_clears_raw_source_and_unparsed_blocks():
     ):
         assert secret not in serialized
         assert secret not in stripped_pack["blind_solve_prompt"]
+
+
+def test_attempt9_unescape_literal_newlines_preserves_latex_and_restores_docx_xml():
+    """Fix 1: unescape_literal_newlines restores double-escaped \\n without touching LaTeX \\ne/\\neq/\\nu/\\nabla/\\newline/\\\\n."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from backend.docx_helpers import LITERAL_NEWLINE_RE, paper_text, unescape_literal_newlines
+    from backend.render_word import render_word_bytes
+    from backend.structured import unpack
+    from backend.text_parser import parse_paste_text
+    from backend.to_material import to_material
+
+    sample = (
+        r"已知 $k \ne 0$，$a \neq b$，$\nu = 3$，$\nabla f = 0$，\newline "
+        r"$\begin{cases} x > 1 \\n > 2 \end{cases}$。"
+        r"\n(1) 求解析式；\n(2) 求面积。\n要求：写出完整过程。"
+    )
+    restored = unescape_literal_newlines(sample)
+    assert r"\ne 0" in restored
+    assert r"\neq b" in restored
+    assert r"\nu = 3" in restored
+    assert r"\nabla f = 0" in restored
+    assert r"\newline" in restored
+    assert r"\\n > 2" in restored
+    assert "\n(1) 求解析式；\n(2) 求面积。\n要求：写出完整过程。" in restored
+    assert LITERAL_NEWLINE_RE.search(restored) is None
+    assert paper_text(sample) == restored
+
+    raw_json = json.dumps(
+        {
+            "target": {"count": 1, "points": 12, "minutes": 20},
+            "title": "字面换行还原测试卷",
+            "sections": [
+                {
+                    "name": "解答题",
+                    "type": "solution",
+                    "points": 12,
+                    "instruction": "写出解答过程。",
+                    "questions": [
+                        {
+                            "points": 12,
+                            "stem": r"已知 $k \ne 0$，$\begin{cases} x > 1 \\n > 2 \end{cases}$。\n(1) 求 $k$；\n(2) 求 $b$。\n要求：写出过程。",
+                            "answer": r"(1) $k=2$；(2) $b=1$",
+                            "explanation": r"解：(1) 移项得 $k=2$。\n(2) 代入得 $b=1$。",
+                            "rubric": ["(1) 得 k=2（6分）", "(2) 得 b=1（6分）"],
+                        }
+                    ],
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    unpacked = unpack(raw_json)
+    assert LITERAL_NEWLINE_RE.search(unpacked["text"]) is None
+    parsed = parse_paste_text(unpacked["text"], subject_id="math")
+    assert parsed["summary"]["unparsed_count"] == 0
+    gates = verify_deterministic_gates(parsed["draft"], declared_total_score=12)
+    assert gates["passed"] is True
+    assert gates["p1_count"] == 0
+
+    for audience in ("student", "teacher"):
+        mat = to_material(parsed["draft"], audience=audience)
+        docx_bytes = render_word_bytes(mat, audience)
+        with zipfile.ZipFile(io.BytesIO(docx_bytes)) as zf:
+            assert zf.testzip() is None
+            xml_text = zf.read("word/document.xml").decode("utf-8")
+            assert LITERAL_NEWLINE_RE.search(xml_text) is None
+            if audience == "student":
+                root = ET.fromstring(xml_text.encode("utf-8"))
+                ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+                work_paras = [
+                    p
+                    for p in root.findall(".//w:body/w:p", ns)
+                    if p.find("w:pPr/w:pStyle", ns) is not None
+                    and p.find("w:pPr/w:pStyle", ns).attrib.get(f"{{{ns['w']}}}val") in ("TOSWorking", "TOSSpace")
+                ]
+                assert len(work_paras) >= 8
+                # First 4 lines (解： + 3 blanks -> 5 lines bound together) must keep_with_next=True & keep_together=True
+                for wp in work_paras[:4]:
+                    assert wp.find("w:pPr/w:keepNext", ns) is not None
+                    assert wp.find("w:pPr/w:keepLines", ns) is not None
+
+
+def test_attempt9_layer2_detects_literal_newline_leak_without_latex_false_positives():
+    """Fix 1b: Layer 2 flags non-LaTeX literal \\n as P1 literal_newline_leak, ignoring \\ne/\\neq/\\nu/\\nabla/\\newline/\\\\n."""
+    doc = _sample_clean_math_paper()
+    # Safe LaTeX commands must not trigger
+    doc["sections"][0]["groups"][0]["questions"][0]["stem"] = (
+        r"若 $k \ne 0$，$a \neq b$，$\nu = 1$，$\nabla f = 0$，\newline $\begin{cases} x>1 \\n>2 \end{cases}$，则选（ ）"
+    )
+    clean_gates = verify_deterministic_gates(doc)
+    assert not any(i["code"] == "literal_newline_leak" for i in clean_gates["issues"])
+
+    # Real literal \n leak in stem & explanation must trigger P1
+    doc["sections"][2]["groups"][0]["questions"][0]["stem"] = r"已知条件。\n(1) 求证；\n(2) 求值。"
+    doc["sections"][2]["groups"][0]["questions"][0]["explanation"] = r"解：(1) 略。\n(2) 答案。"
+    dirty_gates = verify_deterministic_gates(doc)
+    leaks = [i for i in dirty_gates["issues"] if i["code"] == "literal_newline_leak"]
+    assert len(leaks) == 1
+    assert leaks[0]["severity"] == "P1"
+    assert "题干" in leaks[0]["message"] and "解析" in leaks[0]["message"]
+
+
+def test_attempt9_external_plain_variable_points_python_parser_e2e():
+    """Fix 2 (Python side): external plain-text variable-points （本题N分） and 分值：N restore exact points & total."""
+    from backend.text_parser import parse_paste_text
+
+    text = "\n".join(
+        [
+            "标题：浙江八上数学变分大题测试",
+            "大题：解答题 | 解答题 | 6",
+            "说明：本题共8小题，共72分。",
+            "17. （本题6分）解不等式 $x+1>2$。",
+            "答案：$x>1$",
+            "解析：移项得 $x>1$。",
+            "18. （本题6分）求证 $AB=CD$。",
+            "答案：见解析",
+            "解析：全等。",
+            "19. （本题8分）求点 $P$ 坐标。",
+            "答案：$(0, 1)$",
+            "解析：联立。",
+            "20. （本题8分）求 $DE$ 长。",
+            "答案：$5$",
+            "解析：等面积法。",
+            "21. 求解析式。",
+            "分值：10",
+            "答案：$y=2x+1$",
+            "解析：代入两点。",
+            "22. （本题10分）求最大利润。",
+            "答案：$2280$",
+            "解析：一次函数。",
+            "23. （本题12分）综合探究。",
+            "答案：$8$",
+            "解析：旋转全等。",
+            "24. （本题12分）压轴动点。",
+            "答案：$(18, 0)$",
+            "解析：分类讨论。",
+            "试卷结束",
+        ]
+    )
+    parsed = parse_paste_text(text, subject_id="math")
+    assert parsed["summary"]["unparsed_count"] == 0
+    assert parsed["summary"]["question_count"] == 8
+    qs = [q for g in parsed["draft"]["sections"][0]["groups"] for q in g["questions"]]
+    assert [q.get("points_value") for q in qs] == [6, 6, 8, 8, 10, 10, 12, 12]
+    gates = verify_deterministic_gates(parsed["draft"], declared_total_score=72)
+    assert gates["passed"] is True
+    assert gates["summary"]["computed_total_score"] == 72
+
+
+def test_attempt9_refactored_verifier_positive_and_anticheat_negative_cases():
+    """Fix 3: \\left/\\right coordinates, Chinese lead phrases, unordered point sets, proof placeholders -> P1,
+    while wrong coordinates/inequalities/proof falsifications remain 100% P0 MISMATCH/UNSOLVABLE."""
+    doc = {
+        "schema_version": "1.0",
+        "meta": {"title": "Attempt 9 验算重构单测", "subject_id": "math"},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "解答题",
+                "section_type": "solution",
+                "score_each": 10,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "questions": [
+                            {
+                                "id": "q18",
+                                "qtype": "solution",
+                                "points_value": 6,
+                                "stem": "已知条件，求证：(1) 全等；(2) 平行。",
+                                "answers": [r"见解析（利用 $\text{SAS}$ 证明全等，再由内错角相等证明平行）"],
+                            },
+                            {
+                                "id": "q21",
+                                "qtype": "solution",
+                                "points_value": 10,
+                                "stem": "一次函数与不等式综合。",
+                                "answers": [
+                                    r"(1) $y = 2x + 1$；(2) $C\left(-\frac{1}{2}, 0\right)$，$D(0, 1)$；(3) $m = \frac{1}{2}$，$x > 2$"
+                                ],
+                            },
+                            {
+                                "id": "q23",
+                                "qtype": "solution",
+                                "points_value": 12,
+                                "stem": "等边三角形综合，(1)(2) 求证；(3) 求角度与线段长。",
+                                "answers": [r"(1) 见解析；(2) 见解析；(3) $\angle DCE = 60^\circ$，$CE = 8$"],
+                            },
+                            {
+                                "id": "q24",
+                                "qtype": "solution",
+                                "points_value": 12,
+                                "stem": "直线与等腰三角形动点探究。",
+                                "answers": [
+                                    r"(1) $A(8, 0)$，$B(0, 6)$，$AB = 10$；(2) $C(4, 3)$，$y = \frac{3}{4}x$；"
+                                    r"(3) 存在，点 $P$ 的坐标为 $(18, 0)$、$(-2, 0)$、$(-8, 0)$ 或 $\left(\frac{7}{4}, 0\right)$"
+                                ],
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+    good_blind = [
+        {
+            "question_id": "q18",
+            "answer": "(1) 命题恒成立（SAS 证得全等）; (2) 命题恒成立（内错角相等得平行）",
+            "script_verification": {
+                "computed_answer": "(1) 命题恒成立（SAS 证得全等）; (2) 命题恒成立（内错角相等得平行）",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_id": "q21",
+            "answer": "(1) y = 2x + 1; (2) C(-1/2, 0), D(0, 1); (3) m = 1/2，不等式解集为 x > 2",
+            "script_verification": {
+                "computed_answer": "(1) y = 2x + 1; (2) C(-1/2, 0), D(0, 1); (3) m = 1/2，不等式解集为 x > 2",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_id": "q23",
+            "answer": "(1) 命题恒成立; (2) 命题恒成立（∠ACE=∠B=60°）; (3) ∠DCE = 60°，CE = 8",
+            "script_verification": {
+                "computed_answer": "(1) 命题恒成立; (2) 命题恒成立（∠ACE=∠B=60°）; (3) ∠DCE = 60°，CE = 8",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        {
+            "question_id": "q24",
+            "answer": "(1) A(8, 0), B(0, 6), AB = 10; (2) C(4, 3), 直线 OC 解析式为 y = (3/4)x; (3) 存在，满足条件的点 P 坐标为 (-8, 0)、(-2, 0)、(7/4, 0)、(18, 0)",
+            "script_verification": {
+                "computed_answer": "(1) A(8, 0), B(0, 6), AB = 10; (2) C(4, 3), 直线 OC 解析式为 y = (3/4)x; (3) 存在，满足条件的点 P 坐标为 (-8, 0)、(-2, 0)、(7/4, 0)、(18, 0)",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+    ]
+
+    res = verify_stem_paper(doc, blind_results=good_blind)
+    by_id = {it["question_id"]: it for it in res["layer1_blind_solve"]["comparison"]["items"]}
+    assert by_id["q18"]["status"] == "NEEDS_HUMAN"
+    assert by_id["q21"]["status"] == "MATCH"
+    assert by_id["q23"]["status"] == "NEEDS_HUMAN"
+    assert by_id["q24"]["status"] == "MATCH"
+    assert res["layer3_spot_check"]["json"]["p0_count"] == 0
+    assert res["layer3_spot_check"]["json"]["p1_count"] == 3  # q18, q23, q24 (finale)
+
+    # Anti-cheat negative suite: EVERY real contradiction must remain P0 MISMATCH / UNSOLVABLE
+    bad_blind = [
+        # 1. Proof falsified by counterexample -> UNSOLVABLE/MISMATCH P0
+        {
+            "question_id": "q18",
+            "answer": "命题不成立，反例存在",
+            "script_verification": {
+                "computed_answer": "命题不成立，反例存在",
+                "script_status": "FAILED",
+                "assertions_passed": False,
+                "counterexample_found": True,
+            },
+        },
+        # 2. Wrong inequality direction -> MISMATCH P0
+        {
+            "question_id": "q21",
+            "answer": "(1) y = 2x + 1; (2) C(-1/2, 0), D(0, 1); (3) m = 1/2，不等式解集为 x < 2",
+            "script_verification": {
+                "computed_answer": "(1) y = 2x + 1; (2) C(-1/2, 0), D(0, 1); (3) m = 1/2，不等式解集为 x < 2",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        # 3. Proof OK but subpart (3) numerical answer wrong (CE=9 vs 8) -> MISMATCH P0
+        {
+            "question_id": "q23",
+            "answer": "(1) 命题恒成立; (2) 命题恒成立; (3) ∠DCE = 60°，CE = 9",
+            "script_verification": {
+                "computed_answer": "(1) 命题恒成立; (2) 命题恒成立; (3) ∠DCE = 60°，CE = 9",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+        # 4. Unordered coordinate set has 1 wrong point (-7, 0) instead of (-8, 0) -> MISMATCH P0
+        {
+            "question_id": "q24",
+            "answer": "(1) A(8, 0), B(0, 6), AB = 10; (2) C(4, 3), 直线 OC 解析式为 y = (3/4)x; (3) 存在，满足条件的点 P 坐标为 (-7, 0)、(-2, 0)、(7/4, 0)、(18, 0)",
+            "script_verification": {
+                "computed_answer": "(1) A(8, 0), B(0, 6), AB = 10; (2) C(4, 3), 直线 OC 解析式为 y = (3/4)x; (3) 存在，满足条件的点 P 坐标为 (-7, 0)、(-2, 0)、(7/4, 0)、(18, 0)",
+                "script_status": "VERIFIED",
+                "assertions_passed": True,
+                "counterexample_found": False,
+            },
+        },
+    ]
+    bad_res = verify_stem_paper(doc, blind_results=bad_blind)
+    bad_by_id = {it["question_id"]: it for it in bad_res["layer1_blind_solve"]["comparison"]["items"]}
+    assert bad_by_id["q18"]["status"] in ("MISMATCH", "UNSOLVABLE") and bad_by_id["q18"]["script_override"] is True
+    assert bad_by_id["q21"]["status"] == "MISMATCH" and bad_by_id["q21"]["script_override"] is True
+    assert bad_by_id["q23"]["status"] == "MISMATCH" and bad_by_id["q23"]["script_override"] is True
+    assert bad_by_id["q24"]["status"] == "MISMATCH" and bad_by_id["q24"]["script_override"] is True
+    assert bad_res["layer3_spot_check"]["json"]["p0_count"] == 4
 
 
 
