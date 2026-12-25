@@ -113,6 +113,10 @@ const GROUP_END_RE = /^组结束\s*$/;
 const PAPER_END_RE = /^试卷结束\s*$/;
 const QUESTION_RE = /^(\d+)\s*[.．、]\s*(.*)$/;
 const OPTION_RE = /^([A-H])\s*[.．、]\s*(.*)$/;
+const SUBPART_RE = /^(?:[（(]\s*(\d{1,2})\s*[）)]|([①②③④⑤⑥⑦⑧⑨⑩]))\s*[.．、:：]?\s*(.+)$/;
+const INLINE_SCORE_PREFIX_RE = /^[（(\[【]\s*(?:本题(?:共|满)?|本小题(?:共|满)?|分值\s*[:：]?)?\s*(\d+(?:\.\d+)?)\s*分\s*[）)\]】]\s*/;
+const INLINE_SCORE_SUFFIX_RE = /\s*[（(\[【]\s*(?:本题(?:共|满)?|本小题(?:共|满)?|共|分值\s*[:：]?)?\s*(\d+(?:\.\d+)?)\s*分\s*[）)\]】]\s*$/;
+const NON_CONTINUATION_LINE_RE = /^(?:图\s*[:：]|[一二三四五六七八九十]+[、.．]|[（(]?\s*每(?:小)?题\s*\d+(?:\.\d+)?\s*分\s*[）)]?[。；;]?$)/;
 const POINTS_RE = /^分值\s*[:：]\s*(.*)$/;
 const ANSWER_RE = /^(?:参考答案|参考范文|范文|答案)\s*[:：]\s*(.*)$/;
 const WORD_BANK_LINE_RE = /^(?:备选词(?:库)?|方框选词|选词)\s*[:：]\s*(.+)$/;
@@ -121,6 +125,28 @@ const COLLAPSED_ANS_ITEM_RE = /^(\d+)\s*[.．、:：]\s*(.+)$/;
 const EXPLANATION_RE = /^解析\s*[:：]\s*(.*)$/;
 const RUBRIC_RE = /^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$/;
 const RUBRIC_LEADING_PREFIX_RE = /^(?:(?:评分(?:标准|要点|细则)?|采分点)\s*[:：]\s*)+/;
+
+function extractInlineScore(text: string): { stem: string; points?: number } {
+  const s = text.trim();
+  if (!s) return { stem: s };
+  let m = INLINE_SCORE_PREFIX_RE.exec(s);
+  if (m) {
+    const val = Number(m[1]);
+    if (Number.isFinite(val) && val > 0) {
+      const rest = s.slice(m[0].length).trim();
+      return { stem: rest || s, points: val };
+    }
+  }
+  m = INLINE_SCORE_SUFFIX_RE.exec(s);
+  if (m) {
+    const val = Number(m[1]);
+    if (Number.isFinite(val) && val > 0) {
+      const rest = s.slice(0, m.index).trim();
+      return { stem: rest || s, points: val };
+    }
+  }
+  return { stem: s };
+}
 
 export function stripRubricPrefix(text: string): string {
   return String(text || "").trim().replace(RUBRIC_LEADING_PREFIX_RE, "").trim();
@@ -255,12 +281,21 @@ export function parsePasteTextOffline(
   let secSeq = 0;
   let grpSeq = 0;
   let qSeq = 0;
+  let partSeq = 0;
 
   let currentSection: PaperSection | null = null;
   let currentSharedGroup: QuestionGroup | null = null;
   let currentQuestion: Question | null = null;
   let currentQFields = new Set<string>();
-  let activeTarget: "stem" | "option" | "answer" | "explanation" | "direction" | null = null;
+  let activeTarget:
+    | "stem"
+    | "subpart"
+    | "option"
+    | "answer"
+    | "explanation"
+    | "rubric"
+    | "direction"
+    | null = null;
   let lastEntityId: string | null = null;
   let pendingWordBankLine: string | null = null;
   const seenQNumbers: number[] = [];
@@ -292,6 +327,26 @@ export function parsePasteTextOffline(
       checked += 1;
       if (ANSWER_RE.test(s)) return true;
       if (SECTION_RE.test(s) || GROUP_END_RE.test(s) || PAPER_END_RE.test(s)) return false;
+    }
+    return false;
+  }
+
+  function hasUpcomingSubpart(fromIdx: number): boolean {
+    for (let k = fromIdx + 1; k < totalLines; k += 1) {
+      const s = lines[k][2].trim();
+      if (!s) continue;
+      if (SUBPART_RE.test(s)) return true;
+      if (
+        SECTION_RE.test(s) ||
+        GROUP_END_RE.test(s) ||
+        PAPER_END_RE.test(s) ||
+        QUESTION_RE.test(s) ||
+        EXPLANATION_RE.test(s) ||
+        RUBRIC_RE.test(s)
+      ) {
+        return false;
+      }
+      return false;
     }
     return false;
   }
@@ -356,6 +411,22 @@ export function parsePasteTextOffline(
       const cont = line.startsWith("  ") ? line.slice(2) : line;
       if (activeTarget === "stem" && currentQuestion !== null) {
         currentQuestion.stem = currentQuestion.stem ? `${currentQuestion.stem}\n${cont}` : cont;
+        if (currentQuestion.span) currentQuestion.span.end = end;
+      } else if (
+        activeTarget === "subpart" &&
+        currentQuestion !== null &&
+        currentQuestion.subparts.length > 0
+      ) {
+        const part = currentQuestion.subparts[currentQuestion.subparts.length - 1];
+        let contText = cont;
+        if (part.points_value === undefined) {
+          const extracted = extractInlineScore(contText);
+          if (extracted.points !== undefined) {
+            part.points_value = extracted.points;
+            contText = extracted.stem;
+          }
+        }
+        part.stem = part.stem ? `${part.stem}\n${contText}` : contText;
         if (currentQuestion.span) currentQuestion.span.end = end;
       } else if (
         activeTarget === "option" &&
@@ -596,7 +667,8 @@ export function parsePasteTextOffline(
       const sec = ensureSection();
       const origNo = Number.parseInt(m[1], 10);
       seenQNumbers.push(origNo);
-      const stemText = m[2].trim();
+      const extractedStem = extractInlineScore(m[2].trim());
+      const stemText = extractedStem.stem;
       let targetGrp: QuestionGroup;
       if (currentSharedGroup !== null) {
         targetGrp = currentSharedGroup;
@@ -618,6 +690,7 @@ export function parsePasteTextOffline(
         options: [],
         answers: [],
         explanation: "",
+        ...(extractedStem.points !== undefined ? { points_value: extractedStem.points } : {}),
         subparts: [],
         rubric: [],
         media: [],
@@ -790,6 +863,16 @@ export function parsePasteTextOffline(
       if (currentQuestion === null) {
         addUnparsed(start, end, "无归属的答案字段");
         activeTarget = null;
+      } else if (
+        currentQuestion.subparts.length > 0 &&
+        !currentQFields.has("answer") &&
+        currentQuestion.subparts[currentQuestion.subparts.length - 1].answers.length === 0 &&
+        (hasUpcomingSubpart(i) ||
+          currentQuestion.subparts.slice(0, -1).some((sp) => sp.answers.length > 0))
+      ) {
+        currentQuestion.subparts[currentQuestion.subparts.length - 1].answers = splitAnswers(m[1]);
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "subpart";
       } else if (currentQFields.has("answer")) {
         addUnparsed(start, end, "重复的答案字段");
         activeTarget = null;
@@ -825,6 +908,7 @@ export function parsePasteTextOffline(
     if (m) {
       if (currentQuestion === null) {
         addUnparsed(start, end, "无归属的评分字段");
+        activeTarget = null;
       } else {
         const items = m[1]
           .split(/[|；;]+/)
@@ -832,8 +916,8 @@ export function parsePasteTextOffline(
           .filter(Boolean);
         currentQuestion.rubric.push(...items);
         if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "rubric";
       }
-      activeTarget = null;
       i += 1;
       continue;
     }
@@ -854,6 +938,88 @@ export function parsePasteTextOffline(
         addUnparsed(start, end, "无归属的题图行");
       }
       activeTarget = null;
+      i += 1;
+      continue;
+    }
+
+    m = SUBPART_RE.exec(stripped);
+    if (m && currentQuestion !== null) {
+      if (
+        !currentQFields.has("answer") &&
+        !currentQFields.has("explanation") &&
+        currentQuestion.rubric.length === 0 &&
+        currentQuestion.options.length === 0
+      ) {
+        partSeq += 1;
+        const extractedPart = extractInlineScore(m[3].trim());
+        currentQuestion.subparts.push({
+          id: `part_${partSeq}`,
+          stem: extractedPart.stem,
+          answers: [],
+          ...(extractedPart.points !== undefined ? { points_value: extractedPart.points } : {}),
+          media: [],
+        });
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "subpart";
+        i += 1;
+        continue;
+      }
+      if (activeTarget === "answer") {
+        currentQuestion.answers.push(stripped);
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        i += 1;
+        continue;
+      }
+      if (activeTarget === "explanation") {
+        currentQuestion.explanation = currentQuestion.explanation
+          ? `${currentQuestion.explanation}\n${stripped}`
+          : stripped;
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        i += 1;
+        continue;
+      }
+      if (activeTarget === "rubric") {
+        currentQuestion.rubric.push(stripped);
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        i += 1;
+        continue;
+      }
+    }
+
+    if (
+      currentQuestion !== null &&
+      (activeTarget === "stem" || activeTarget === "subpart") &&
+      !currentQFields.has("answer") &&
+      !currentQFields.has("explanation") &&
+      currentQuestion.rubric.length === 0 &&
+      currentQuestion.options.length === 0 &&
+      !NON_CONTINUATION_LINE_RE.test(stripped)
+    ) {
+      if (activeTarget === "subpart" && currentQuestion.subparts.length > 0) {
+        const part = currentQuestion.subparts[currentQuestion.subparts.length - 1];
+        let contText = stripped;
+        if (part.points_value === undefined) {
+          const extracted = extractInlineScore(contText);
+          if (extracted.points !== undefined) {
+            part.points_value = extracted.points;
+            contText = extracted.stem;
+          }
+        }
+        part.stem = part.stem ? `${part.stem}\n${contText}` : contText;
+      } else {
+        let contText = stripped;
+        if (currentQuestion.points_value === undefined) {
+          const extracted = extractInlineScore(contText);
+          if (extracted.points !== undefined) {
+            currentQuestion.points_value = extracted.points;
+            contText = extracted.stem;
+          }
+        }
+        currentQuestion.stem = currentQuestion.stem
+          ? `${currentQuestion.stem}\n${contText}`
+          : contText;
+      }
+      if (currentQuestion.span) currentQuestion.span.end = end;
       i += 1;
       continue;
     }

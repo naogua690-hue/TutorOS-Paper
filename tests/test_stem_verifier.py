@@ -452,3 +452,306 @@ def test_layer3_needs_human_always_enters_spot_check_and_latex_geometry_triggers
     assert "geometry_proof" in ub_by_no[1]
     assert "geometry_proof" not in ub_by_no.get(2, set())
 
+
+def test_text_parser_stem_subparts_multiline_and_non_uniform_scores():
+    """Fix A: subparts (1)/(2)/（1）/①, multiline experiment steps, and inline per-question scores."""
+    from backend.text_parser import parse_paste_text
+
+    raw = "\n".join(
+        [
+            "标题：八年级理科解析回归卷",
+            "大题：实验探究题 | 简答题 | 10",
+            "1. 某小组按以下两步探究浮力：",
+            "步骤①：测重力 $5.4\\,\\text{N}$；",
+            "步骤②：全部浸没示数 $3.4\\,\\text{N}$。",
+            "请回答：",
+            "(1) 求浮力大小。（4分）",
+            "（2）写出结论。（6分）",
+            "答案：(1) $2.0\\,\\text{N}$；(2) 排开液体体积越大浮力越大",
+            "解析：按阿基米德原理计算。",
+            "评分：(1) 4分；(2) 6分",
+            "大题：解答题 | 解答题 | 9",
+            "2. （本题6分）解方程 $2x - 4 = 0$。",
+            "答案：$x = 2$",
+            "3. （8分）已知点 $A, B$。",
+            "① 求线段 $AB$ 的长；",
+            "② 说明理由。",
+            "答案：① $5$；② 见解析",
+            "4. (10分) 利润应用题。",
+            "答案：$200$",
+            "5. 【12分】压轴综合题。",
+            "(1) 求证：$\\triangle ABC \\cong \\triangle DEF$；",
+            "(2) 求角度。",
+            "答案：(1) 见解析；(2) $70^\\circ$",
+            "试卷结束",
+        ]
+    )
+    res = parse_paste_text(raw, subject_id="math")
+    assert res["summary"]["unparsed_count"] == 0
+    assert res["summary"]["question_count"] == 5
+    assert res["summary"]["missing_answer_count"] == 0
+
+    doc = res["draft"]
+    qs = [q for s in doc["sections"] for g in s["groups"] for q in g["questions"]]
+    assert "步骤①" in qs[0]["stem"] and "请回答：" in qs[0]["stem"]
+    assert [sp["points_value"] for sp in qs[0]["subparts"]] == [4, 6]
+    assert [q.get("points_value") for q in qs[1:]] == [6, 8, 10, 12]
+    assert len(qs[2]["subparts"]) == 2
+    assert len(qs[4]["subparts"]) == 2
+
+    gate = verify_deterministic_gates(doc, declared_total_score=46)
+    assert gate["passed"] is True
+    assert gate["summary"]["computed_total_score"] == 46
+
+    stripped = strip_answers_for_blind_solve(doc)
+    assert len(stripped["questions"][0]["subparts"]) == 2
+    assert len(stripped["questions"][4]["subparts"]) == 2
+    assert "求浮力大小" in stripped["blind_solve_prompt"]
+    assert "2.0" not in stripped["blind_solve_prompt"]
+    assert "阿基米德" not in stripped["blind_solve_prompt"]
+
+
+def test_layer2_negated_diagram_context_avoids_false_positive_while_real_ref_triggers_p0():
+    """Fix B1: Q30 negated/non-diagram wording must not trigger P0; real 如图所示 still triggers P0."""
+    doc = {
+        "meta": {"id": "neg_fig", "title": "配图判定回归", "subject_id": "science", "declared_total_score": 18},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "综合应用题",
+                "section_type": "solution",
+                "score_each": 6,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {
+                                "id": "q_neg1",
+                                "number": 1,
+                                "qtype": "solution",
+                                "stem": "如图思想（文字描述无须额外配图）：小科在校园操场跑完 800m 后呼吸急促。",
+                                "options": [],
+                                "answers": ["骨骼肌"],
+                                "explanation": "",
+                                "points_value": 6,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                            {
+                                "id": "q_neg2",
+                                "number": 2,
+                                "qtype": "solution",
+                                "stem": "如图描述（不需要配图，纯文字作答即可）：已知电源电压为 12V。",
+                                "options": [],
+                                "answers": ["0.2A"],
+                                "explanation": "",
+                                "points_value": 6,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                            {
+                                "id": "q_real",
+                                "number": 3,
+                                "qtype": "solution",
+                                "stem": "如图所示，点 D 在 BC 上，求证三角形全等。",
+                                "options": [],
+                                "answers": ["见解析"],
+                                "explanation": "",
+                                "points_value": 6,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    gate = verify_deterministic_gates(doc)
+    assert gate["passed"] is False
+    missing_qnos = [i["question_no"] for i in gate["issues"] if i["code"] == "missing_diagram"]
+    assert missing_qnos == [3]
+
+
+def test_math_q23_sympy_script_passthrough_cannot_be_overridden_by_llm_free_text():
+    """Fix B2 & B4: Math Q23 coordinate verification via SymPy hard-blocks false gold answer and enters Layer 3 P0."""
+    import sympy as sp
+    from backend.text_parser import parse_paste_text
+
+    # Independent SymPy coordinate calculation for Q23:
+    # C(0,0), A(0,4), B(4,0), D(3,0) on BC; AD line: 4x + 3y - 12 = 0
+    C = sp.Point(0, 0)
+    A = sp.Point(0, 4)
+    B = sp.Point(4, 0)
+    D = sp.Point(3, 0)
+    line_AD = sp.Line(A, D)
+    F = line_AD.projection(C)
+    E = line_AD.projection(B)
+
+    AF = A.distance(F)
+    CF = C.distance(F)
+    EF = E.distance(F)
+    BE = B.distance(E)
+    AD = A.distance(D)
+
+    assert AD == sp.Integer(5)
+    assert AF == sp.Rational(16, 5)
+    assert CF == sp.Rational(12, 5)
+    assert EF == sp.Rational(12, 5)
+    assert BE == sp.Rational(4, 5)
+    # Refute (1) △ACF ≅ △CBE, (3) gold AF = CF + EF, and (3) wrong explanation AF^2 = CF^2 + EF^2
+    congruent_check = (BE == CF)
+    gold_rel_check = (AF == CF + EF)
+    wrong_pythag_check = (AF**2 == CF**2 + EF**2)
+    actual_rel_check = (EF == CF)
+    assert congruent_check is False
+    assert gold_rel_check is False
+    assert wrong_pythag_check is False
+    assert actual_rel_check is True
+
+    raw_q23 = "\n".join(
+        [
+            "标题：数学Q23回归卷",
+            "大题：解答题 | 解答题 | 12",
+            r"23. （本题12分）在 $\triangle ABC$ 中，$\angle ACB = 90^\circ$，$AC = BC = 4$，点 $D$ 为 $BC$ 边上一点（不与 $B, C$ 重合），连接 $AD$，过点 $B$ 作 $BE \perp AD$ 交 $AD$ 的延长线于点 $E$，过点 $C$ 作 $CF \perp AD$ 于点 $F$。",
+            r"(1) 求证：$\triangle ACF \cong \triangle CBE$；",
+            r"(2) 当 $CD = 3$ 时，求 $AD$ 的长及 $CF$ 的长；",
+            r"(3) 在点 $D$ 运动过程中，试探究线段 $AF, CF, EF$ 之间的数量关系，并说明理由。",
+            r"答案：(1) 见解析（AAS证明全等）；(2) $AD = 5$，$CF = \frac{12}{5}$；(3) $AF = CF + EF$（即 $AF - EF = CF$）",
+            "解析：原卷解析自相矛盾。",
+            "试卷结束",
+        ]
+    )
+    doc = parse_paste_text(raw_q23, subject_id="math")["draft"]
+    doc["sections"][0]["groups"][0]["questions"][0]["number"] = 23
+    script_stdout = json.dumps(
+        {
+            "question_no": 23,
+            "computed_answer": f"(1) 不成立（反例CD=3时BE={BE}!=CF={CF}）；(2) AD={AD}, CF={CF}；(3) EF=CF（AF={AF}, CF={CF}, EF={EF}）",
+            "assertions_passed": False,
+            "counterexample_found": True,
+            "evidence": f"SymPy坐标法实算: AF={AF}, CF={CF}, EF={EF}, BE={BE}; EF=CF成立, AF!=CF+EF, AF^2!=CF^2+EF^2",
+        },
+        ensure_ascii=False,
+    )
+
+    # Even if LLM free text tries to whitewash with status="SOLVED" and echoing gold answer,
+    # stem_verifier MUST obey script_output and force MISMATCH/UNSOLVABLE + Layer 3 P0!
+    blind_attempt = [
+        {
+            "question_no": 23,
+            "answer": r"(1) 见解析（AAS证明全等）；(2) $AD = 5$，$CF = \frac{12}{5}$；(3) $AF = CF + EF$",
+            "status": "SOLVED",
+            "reasoning": "自由文本误以为原答案正确。",
+            "script_output": script_stdout,
+        }
+    ]
+    full = verify_stem_paper(doc, blind_results=blind_attempt, declared_total_score=12)
+    cmp_item = full["layer1_blind_solve"]["comparison"]["items"][0]
+    assert cmp_item["status"] in ("MISMATCH", "UNSOLVABLE")
+    assert cmp_item["script_override"] is True
+    assert "16/5" in cmp_item["reason"]
+
+    spot_items = full["layer3_spot_check"]["json"]["items"]
+    assert len(spot_items) == 1
+    assert spot_items[0]["priority"] == "P0"
+    assert any(r in ("blind_mismatch", "blind_unsolvable") for r in spot_items[0]["reasons"])
+    assert "16/5" in full["layer3_spot_check"]["markdown"]
+
+    # Also test standalone script_results contradiction (without assertions_passed flag) cannot be softened to NEEDS_HUMAN
+    script_only_contradiction = json.dumps(
+        [
+            {
+                "question_no": 23,
+                "computed_answer": "(1) 不成立；(2) AD=5, CF=12/5；(3) EF=CF",
+                "evidence": "AF=16/5, CF=EF=12/5",
+            }
+        ],
+        ensure_ascii=False,
+    )
+    cmp2 = compare_blind_solve_results(
+        doc,
+        [{"question_no": 23, "answer": "MATCH", "status": "MATCH"}],
+        script_results=script_only_contradiction,
+    )
+    assert cmp2["items"][0]["status"] == "MISMATCH"
+    assert cmp2["items"][0]["script_override"] is True
+
+
+def test_equivalent_expression_normalization_avoids_q21_false_mismatch_but_catches_real_error():
+    """Fix B3: Equivalent LaTeX/algebraic expressions match (e.g. Q21), while genuine math errors still fail."""
+    doc = {
+        "meta": {"id": "eq_norm", "title": "等价表达式归一化测试", "subject_id": "math", "declared_total_score": 20},
+        "sections": [
+            {
+                "id": "s1",
+                "title": "解答题",
+                "section_type": "solution",
+                "score_each": 10,
+                "groups": [
+                    {
+                        "id": "g1",
+                        "passage_body": "",
+                        "media": [],
+                        "questions": [
+                            {
+                                "id": "q21",
+                                "number": 21,
+                                "qtype": "solution",
+                                "stem": "某文具店购进甲、乙两种笔记本共 40 本。",
+                                "options": [],
+                                "answers": ["(1) $y = -2x + 240$；(2) 最多获利 $200$ 元，此时购进甲种 $20$ 本、乙种 $20$ 本"],
+                                "explanation": "",
+                                "points_value": 10,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                            {
+                                "id": "q20",
+                                "number": 20,
+                                "qtype": "solution",
+                                "stem": "求高 AD 与 BE 的长。",
+                                "options": [],
+                                "answers": [r"(1) $8$；(2) $\frac{48}{5}$"],
+                                "explanation": "",
+                                "points_value": 10,
+                                "subparts": [],
+                                "rubric": [],
+                                "media": [],
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    blind_ok = [
+        {
+            "question_no": 21,
+            "answer": "(1) y = 240 - 2x；(2) 最多获利 200 元，此时购进甲种 20 本、乙种 20 本",
+            "status": "SOLVED",
+        },
+        {
+            "question_no": 20,
+            "answer": "(1) AD = 8；(2) BE = 9.6",
+            "status": "SOLVED",
+        },
+    ]
+    res_ok = compare_blind_solve_results(doc, blind_ok)
+    assert res_ok["counts"]["MATCH"] == 2
+
+    blind_wrong = [
+        {"question_no": 21, "answer": "(1) y = 2x + 240；(2) 最多获利 240 元，此时购进甲种 0 本、乙种 40 本", "status": "SOLVED"},
+        {"question_no": 20, "answer": "(1) AD = 8；(2) BE = 10", "status": "SOLVED"},
+    ]
+    res_wrong = compare_blind_solve_results(doc, blind_wrong)
+    assert res_wrong["counts"]["MATCH"] == 0
+    assert res_wrong["items"][1]["status"] == "MISMATCH"
+
+

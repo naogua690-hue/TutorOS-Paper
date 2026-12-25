@@ -52,9 +52,9 @@ export function PromptReview({draft,change,paste,back,taskTier,onOpenSettings}:{
         <span className={`taskTierBadge is-${activeTier.tier}`}>{activeTier.label}</span>
         <span className="taskTierHint">{activeTier.externalHint}</span>
       </div>
-      {activeTier.tier==="strong_reasoning"&&<p className="taskTierApiRow">
+      {activeTier.tier==="strong_reasoning"&&onOpenSettings&&<p className="taskTierApiRow">
         <span>{activeTier.apiHint}</span>
-        {onOpenSettings&&<button type="button" className="taskTierSettingsLink" onClick={onOpenSettings}>打开 AI 设置</button>}
+        <button type="button" className="taskTierSettingsLink" onClick={onOpenSettings}>打开 AI 设置</button>
       </p>}
     </div>}
     <label className="briefEdit">出题要求

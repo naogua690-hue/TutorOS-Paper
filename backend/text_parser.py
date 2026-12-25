@@ -79,6 +79,18 @@ _GROUP_END_RE = re.compile(r"^组结束\s*$")
 _PAPER_END_RE = re.compile(r"^试卷结束\s*$")
 _QUESTION_RE = re.compile(r"^(\d+)\s*[.．、]\s*(.*)$")
 _OPTION_RE = re.compile(r"^([A-H])\s*[.．、]\s*(.*)$")
+_SUBPART_RE = re.compile(
+    r"^(?:[（(]\s*(\d{1,2})\s*[）)]|([①②③④⑤⑥⑦⑧⑨⑩]))\s*[.．、:：]?\s*(.+)$"
+)
+_INLINE_SCORE_PREFIX_RE = re.compile(
+    r"^[（(\[【]\s*(?:本题(?:共|满)?|本小题(?:共|满)?|分值\s*[:：]?)?\s*(\d+(?:\.\d+)?)\s*分\s*[）)\]】]\s*"
+)
+_INLINE_SCORE_SUFFIX_RE = re.compile(
+    r"\s*[（(\[【]\s*(?:本题(?:共|满)?|本小题(?:共|满)?|共|分值\s*[:：]?)?\s*(\d+(?:\.\d+)?)\s*分\s*[）)\]】]\s*$"
+)
+_NON_CONTINUATION_LINE_RE = re.compile(
+    r"^(?:图\s*[:：]|[一二三四五六七八九十]+[、.．]|[（(]?\s*每(?:小)?题\s*\d+(?:\.\d+)?\s*分\s*[）)]?[。；;]?$)"
+)
 _POINTS_RE = re.compile(r"^分值\s*[:：]\s*(.*)$")
 _ANSWER_RE = re.compile(r"^(?:参考答案|参考范文|范文|答案)\s*[:：]\s*(.*)$")
 _WORD_BANK_LINE_RE = re.compile(r"^(?:备选词(?:库)?|方框选词|选词)\s*[:：]\s*(.+)$")
@@ -87,6 +99,28 @@ _COLLAPSED_ANS_ITEM_RE = re.compile(r"^(\d+)\s*[.．、:：]\s*(.+)$")
 _EXPLANATION_RE = re.compile(r"^解析\s*[:：]\s*(.*)$")
 _RUBRIC_RE = re.compile(r"^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$")
 _RUBRIC_LEADING_PREFIX_RE = re.compile(r"^(?:(?:评分(?:标准|要点|细则)?|采分点)\s*[:：]\s*)+")
+
+
+def _extract_inline_score(text: str) -> tuple[str, int | float | None]:
+    """Extract leading or trailing per-question/subpart score like （本题6分） or (10分)."""
+    s = text.strip()
+    if not s:
+        return s, None
+    m = _INLINE_SCORE_PREFIX_RE.match(s)
+    if m:
+        val = float(m.group(1))
+        if val > 0:
+            rest = s[m.end():].strip()
+            pts: int | float = int(val) if val.is_integer() else val
+            return (rest if rest else s), pts
+    m = _INLINE_SCORE_SUFFIX_RE.search(s)
+    if m:
+        val = float(m.group(1))
+        if val > 0:
+            rest = s[:m.start()].strip()
+            pts = int(val) if val.is_integer() else val
+            return (rest if rest else s), pts
+    return s, None
 
 
 def strip_rubric_prefix(text: str) -> str:
@@ -267,12 +301,13 @@ def parse_paste_text(
     sec_seq = 0
     grp_seq = 0
     q_seq = 0
+    part_seq = 0
 
     current_section: dict[str, Any] | None = None
     current_shared_group: dict[str, Any] | None = None
     current_question: dict[str, Any] | None = None
     current_q_fields: set[str] = set()
-    active_target: str | None = None  # "stem" | "option" | "answer" | "explanation" | "direction"
+    active_target: str | None = None  # "stem" | "subpart" | "option" | "answer" | "explanation" | "rubric" | "direction"
     last_entity_id: str | None = None
     pending_word_bank_line: str | None = None
     seen_q_numbers: list[int] = []
@@ -307,6 +342,27 @@ def parse_paste_text(
                 return True
             if _SECTION_RE.match(s) or _GROUP_END_RE.match(s) or _PAPER_END_RE.match(s):
                 return False
+        return False
+
+    def has_upcoming_subpart(from_idx: int) -> bool:
+        k = from_idx + 1
+        while k < total_lines:
+            s = lines[k][2].strip()
+            k += 1
+            if not s:
+                continue
+            if _SUBPART_RE.match(s):
+                return True
+            if (
+                _SECTION_RE.match(s)
+                or _GROUP_END_RE.match(s)
+                or _PAPER_END_RE.match(s)
+                or _QUESTION_RE.match(s)
+                or _EXPLANATION_RE.match(s)
+                or _RUBRIC_RE.match(s)
+            ):
+                return False
+            return False
         return False
 
     def add_unparsed(start: int, end: int, reason: str) -> None:
@@ -373,6 +429,16 @@ def parse_paste_text(
                 current_question["stem"] = (
                     f"{current_question['stem']}\n{cont}" if current_question["stem"] else cont
                 )
+                current_question["span"]["end"] = end
+            elif active_target == "subpart" and current_question is not None and current_question["subparts"]:
+                part = current_question["subparts"][-1]
+                cont_clean, cont_pts = (
+                    _extract_inline_score(cont) if "points_value" not in part else (cont, None)
+                )
+                if cont_pts is not None:
+                    part["points_value"] = cont_pts
+                    cont = cont_clean
+                part["stem"] = f"{part['stem']}\n{cont}" if part["stem"] else cont
                 current_question["span"]["end"] = end
             elif active_target == "option" and current_question is not None and current_question["options"]:
                 opt = current_question["options"][-1]
@@ -615,7 +681,7 @@ def parse_paste_text(
             sec = ensure_section()
             orig_no = int(m.group(1))
             seen_q_numbers.append(orig_no)
-            stem_text = m.group(2).strip()
+            stem_text, inline_pts = _extract_inline_score(m.group(2).strip())
             if current_shared_group is not None:
                 target_grp = current_shared_group
             else:
@@ -640,6 +706,8 @@ def parse_paste_text(
                 "media": [],
                 "span": {"source_id": source_id, "start": start, "end": end},
             }
+            if inline_pts is not None:
+                q_obj["points_value"] = inline_pts
             target_grp["questions"].append(q_obj)
             current_question = q_obj
             current_q_fields = set()
@@ -801,6 +869,18 @@ def parse_paste_text(
             if current_question is None:
                 add_unparsed(start, end, "无归属的答案字段")
                 active_target = None
+            elif (
+                current_question["subparts"]
+                and "answer" not in current_q_fields
+                and not current_question["subparts"][-1]["answers"]
+                and (
+                    has_upcoming_subpart(i)
+                    or any(sp["answers"] for sp in current_question["subparts"][:-1])
+                )
+            ):
+                current_question["subparts"][-1]["answers"] = _split_answers(m.group(1))
+                current_question["span"]["end"] = end
+                active_target = "subpart"
             elif "answer" in current_q_fields:
                 add_unparsed(start, end, "重复的答案字段")
                 active_target = None
@@ -834,12 +914,13 @@ def parse_paste_text(
         if m:
             if current_question is None:
                 add_unparsed(start, end, "无归属的评分字段")
+                active_target = None
             else:
                 items = [strip_rubric_prefix(s) for s in split_outside_math(m.group(1), "|；;")]
                 items = [s for s in items if s]
                 current_question["rubric"].extend(items)
                 current_question["span"]["end"] = end
-            active_target = None
+                active_target = "rubric"
             i += 1
             continue
 
@@ -857,6 +938,85 @@ def parse_paste_text(
             else:
                 add_unparsed(start, end, "无归属的题图行")
             active_target = None
+            i += 1
+            continue
+
+        # 10d. Subparts: (1) / （1） / ① ... inside a question stem (or multiline answer/explanation/rubric)
+        m = _SUBPART_RE.match(stripped)
+        if m and current_question is not None:
+            if (
+                "answer" not in current_q_fields
+                and "explanation" not in current_q_fields
+                and not current_question["rubric"]
+                and not current_question["options"]
+            ):
+                part_seq += 1
+                part_stem, part_pts = _extract_inline_score(m.group(3).strip())
+                part_obj: dict[str, Any] = {
+                    "id": f"part_{part_seq}",
+                    "stem": part_stem,
+                    "answers": [],
+                    "media": [],
+                }
+                if part_pts is not None:
+                    part_obj["points_value"] = part_pts
+                current_question["subparts"].append(part_obj)
+                current_question["span"]["end"] = end
+                active_target = "subpart"
+                i += 1
+                continue
+            if active_target == "answer":
+                current_question["answers"].append(stripped)
+                current_question["span"]["end"] = end
+                i += 1
+                continue
+            if active_target == "explanation":
+                current_question["explanation"] = (
+                    f"{current_question['explanation']}\n{stripped}"
+                    if current_question["explanation"]
+                    else stripped
+                )
+                current_question["span"]["end"] = end
+                i += 1
+                continue
+            if active_target == "rubric":
+                current_question["rubric"].append(stripped)
+                current_question["span"]["end"] = end
+                i += 1
+                continue
+
+        # 10e. Unindented multiline stem / subpart continuation (e.g. experiment steps, data rows, "请回答：")
+        if (
+            current_question is not None
+            and active_target in ("stem", "subpart")
+            and "answer" not in current_q_fields
+            and "explanation" not in current_q_fields
+            and not current_question["rubric"]
+            and not current_question["options"]
+            and not _NON_CONTINUATION_LINE_RE.match(stripped)
+        ):
+            if active_target == "subpart" and current_question["subparts"]:
+                part = current_question["subparts"][-1]
+                cont_text = stripped
+                if "points_value" not in part:
+                    cont_clean, cont_pts = _extract_inline_score(cont_text)
+                    if cont_pts is not None:
+                        part["points_value"] = cont_pts
+                        cont_text = cont_clean
+                part["stem"] = f"{part['stem']}\n{cont_text}" if part["stem"] else cont_text
+            else:
+                cont_text = stripped
+                if "points_value" not in current_question:
+                    cont_clean, cont_pts = _extract_inline_score(cont_text)
+                    if cont_pts is not None:
+                        current_question["points_value"] = cont_pts
+                        cont_text = cont_clean
+                current_question["stem"] = (
+                    f"{current_question['stem']}\n{cont_text}"
+                    if current_question["stem"]
+                    else cont_text
+                )
+            current_question["span"]["end"] = end
             i += 1
             continue
 

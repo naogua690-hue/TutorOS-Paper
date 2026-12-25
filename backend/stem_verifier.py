@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
+import json
 import re
 from typing import Any
 
@@ -14,8 +15,33 @@ from backend.math_verify import equation_answer_error, expression, normalize_mat
 
 
 _FIG_REF_RE = re.compile(
-    r"(?:如图所示|如图\s*\d*|如图(?=[，,。：:、\s]|$)|如下图(?:为|示|所示)?|见下图|根据下?图|右图|左图|图\s*[甲乙丙丁\d]+\s*(?:所示|中|为))"
+    r"(?:如图所示"
+    r"|如图\s*\d+"
+    r"|如图\s*[（(]\s*\d+\s*[）)]"
+    r"|如图(?:中|[甲乙丙丁])"
+    r"|如图(?=[，,。：:、\s]|$)"
+    r"|如下图(?:为|示|所示)?"
+    r"|见下图"
+    r"|根据下?图"
+    r"|右图|左图"
+    r"|图\s*[甲乙丙丁\d]+\s*(?:所示|中|为))"
 )
+_NO_DIAGRAM_NEGATION_RE = re.compile(
+    r"(?:无[须需](?:额外)?(?:配图|插图|附图|画图|看图|参考图)"
+    r"|不需要(?:额外)?(?:配图|插图|附图|画图)"
+    r"|不(?:用|必)?配图"
+    r"|文字描述无[须需](?:额外)?配图"
+    r"|纯文字(?:描述)?(?:无[须需]|不)配图"
+    r"|不依赖(?:配图|图示))"
+)
+
+
+def _stem_requires_diagram(text: str) -> bool:
+    """Return True iff text references a figure without an explicit no-diagram negation."""
+    s = str(text or "")
+    if not s or _NO_DIAGRAM_NEGATION_RE.search(s):
+        return False
+    return bool(_FIG_REF_RE.search(s))
 _DECLARED_TOTAL_RE = re.compile(r"(?:满分|总分|共)\s*(\d+(?:\.\d+)?)\s*分|[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[)）]")
 _LEADING_QNO_RE = re.compile(r"^\s*(\d+)\s*[.．、)）]")
 _CHOICE_SECTION_TYPES = frozenset({"choice", "reading", "cloze"})
@@ -323,7 +349,7 @@ def verify_deterministic_gates(
         stem_with_sub = f"{stem}\n{subpart_text}".strip()
 
         # 1. P0: Stem references figure ("如图/如图所示" etc.) without bound image/SVG
-        if _FIG_REF_RE.search(stem_with_sub) and not _has_bound_diagram(q, grp):
+        if _stem_requires_diagram(stem_with_sub) and not _has_bound_diagram(q, grp):
             add_issue(
                 "P0",
                 "missing_diagram",
@@ -400,7 +426,10 @@ def verify_deterministic_gates(
         pts = item["points"]
         if pts is not None:
             computed_total += pts
-            sub_pts = [_to_decimal(sp.get("points")) for sp in subparts]
+            sub_pts = [
+                _to_decimal(sp.get("points_value") if sp.get("points_value") is not None else sp.get("points"))
+                for sp in subparts
+            ]
             if sub_pts and all(p is not None for p in sub_pts):
                 sub_sum = sum(p for p in sub_pts if p is not None)
                 if abs(sub_sum - pts) > Decimal("0.01"):
@@ -514,9 +543,10 @@ def strip_answers_for_blind_solve(paper_doc: dict[str, Any]) -> dict[str, Any]:
     stripped = deepcopy(paper_doc)
     questions_out: list[dict[str, Any]] = []
     prompt_lines: list[str] = [
-        "请作为独立阅卷专家，仅根据以下去答案版试题独立作答每一题。",
-        "若某题条件不足、缺图无法求解或本身无解，请将 status 设为 UNSOLVABLE；若为开放/证明/作文题请将 status 设为 NEEDS_HUMAN 并给出关键思路。",
-        '请以 JSON 数组返回：[{"question_no": 1, "answer": "最终答案", "status": "SOLVED|UNSOLVABLE|NEEDS_HUMAN", "reasoning": "简明依据"}]',
+        "请作为独立阅卷专家，严格仅依据以下剥离答案/解析/评分后的纯题干独立作答每一题，严禁参考或猜测原卷参考答案。",
+        "涉及数值计算、方程求解、函数最值、几何坐标验算或物理/化学定量计算时，请使用独立 Python/SymPy 脚本实算并将结构化 JSON 直接填入 script_output（严禁口算覆写脚本结论）。",
+        "若某题条件不足、缺图无法求解、几何/代数命题存在反例或本身无解，请将 status 设为 UNSOLVABLE 并在 script_output 中标注 assertions_passed=false 与 counterexample_found=true；若为纯开放/文字论述题请将 status 设为 NEEDS_HUMAN。",
+        '请以 JSON 数组返回：[{"question_no": 1, "answer": "最终答案", "status": "SOLVED|UNSOLVABLE|NEEDS_HUMAN", "reasoning": "简明依据", "script_output": {"question_no": 1, "computed_answer": "脚本实算答案", "assertions_passed": true, "counterexample_found": false, "evidence": "可选实算证据"}}]',
         "",
     ]
 
@@ -552,7 +582,10 @@ def strip_answers_for_blind_solve(paper_doc: dict[str, Any]) -> dict[str, Any]:
                 for sp in q.get("subparts") or []:
                     if isinstance(sp, dict):
                         for k in _ANSWER_KEYS_TO_STRIP:
-                            sp.pop(k, None)
+                            if k == "answers" and k in sp:
+                                sp[k] = []
+                            else:
+                                sp.pop(k, None)
                         clean_subparts.append(sp)
 
                 norm_opts = [
@@ -580,24 +613,106 @@ def strip_answers_for_blind_solve(paper_doc: dict[str, Any]) -> dict[str, Any]:
                     prompt_lines.append(f"   {opt['key']}. {opt['text']}")
                 for sp_idx, sp in enumerate(clean_subparts, 1):
                     sp_txt = str(sp.get("stem") or sp.get("text") or "").strip()
+                    sp_pts = sp.get("points_value") if sp.get("points_value") is not None else sp.get("points")
                     if sp_txt:
-                        prompt_lines.append(f"   ({sp_idx}) {sp_txt}")
+                        pts_suffix = f"（{sp_pts:g}分）" if isinstance(sp_pts, (int, float)) else ""
+                        prompt_lines.append(f"   ({sp_idx}) {sp_txt}{pts_suffix}")
 
     return {
         "paper_without_answers": stripped,
         "questions": questions_out,
         "blind_solve_prompt": "\n".join(prompt_lines),
+        "script_output_contract": {
+            "version": "1.0",
+            "entry_fields": [
+                "question_no",
+                "computed_answer",
+                "assertions_passed",
+                "counterexample_found",
+                "script_status",
+                "evidence",
+            ],
+            "hard_rules": [
+                "assertions_passed=false or truthy counterexample_found forces MISMATCH/UNSOLVABLE regardless of LLM free text or status",
+                "computed_answer is compared directly against gold answers and cannot be overridden by LLM self-reported MATCH/SOLVED",
+            ],
+        },
     }
 
 
-def _strip_var_prefix(val: str) -> str:
-    s = normalize_math(val)
-    s = re.sub(r"^[a-zA-Z](?:_?\d)?=", "", s)
+_LATEX_TEXT_CMD_RE = re.compile(r"\\(?:text|mathrm|operatorname|mathbf)\{([^{}]*)\}")
+_SUBPART_ANS_SPLIT_RE = re.compile(r"(?:^|[;；\n])\s*[（(]\s*(\d{1,2})\s*[）)]\s*")
+_COORD_PAIR_RE = re.compile(r"^(?:[A-Za-z](?:_?\d)?\s*)?\(\s*([^,，()]+)\s*[,，]\s*([^,，()]+)\s*\)$")
+_SCI_NOTATION_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)[eE]([+-]?\d+)(?![A-Za-z0-9_])")
+_TRAILING_UNIT_RE = re.compile(
+    r"^(.*?)(?:°|℃|cm|mm|m|km|kg|g|mg|mL|L|N|Pa|V|A|Ω|s|min|h|元|本|个|度|小时|分钟|秒|米|厘米|克|千克|牛|帕|伏|安|欧)(?:\^\d|\^\{\-?\d+\}|/[A-Za-z0-9^]+)?$"
+)
+
+
+def _clean_latex_text(val: str) -> str:
+    s = str(val or "").strip()
+    s = s.replace("$", "")
+    while True:
+        updated = _LATEX_TEXT_CMD_RE.sub(r"\1", s)
+        if updated == s:
+            break
+        s = updated
+    s = re.sub(r"\^(?:\{\\circ\}|\\circ)", "°", s)
+    s = s.replace(r"\,", "").replace(r"\;", "").replace(r"\!", "")
+    s = s.replace(r"\le", "<=").replace(r"\leq", "<=").replace("≤", "<=")
+    s = s.replace(r"\ge", ">=").replace(r"\geq", ">=").replace("≥", ">=")
+    s = s.replace(r"\times", "*").replace(r"\cdot", "*").replace("×", "*")
+    s = s.replace(r"\Omega", "Ω")
+    while True:
+        updated = re.sub(r"\\(?:frac|dfrac|tfrac)\{([^{}]+)\}\{([^{}]+)\}", r"(\1)/(\2)", s)
+        if updated == s:
+            break
+        s = updated
     return s.strip()
+
+
+def _strip_var_prefix(val: str) -> str:
+    s = _clean_latex_text(val)
+    s = normalize_math(s)
+    # Strip trailing domain constraint like (0<=x<=40) when comparing formulas like y=-2x+240
+    s = re.sub(r"\([^()]*[<>]=?[^()]*\)$", "", s).strip()
+    # Expand scientific notation e.g. 2e7 -> 2*10**7, 8e-4 -> 8*10**(-4)
+    s = _SCI_NOTATION_RE.sub(r"(\1*10**(\2))", s)
+    # Strip leading variable assignment such as x=, y=, AD=, CF=, BE=, x_1=
+    s = re.sub(r"^(?:[A-Za-z]{1,3}(?:_?[0-9A-Za-z])?)\s*=", "", s)
+    return s.strip()
+
+
+def _extract_unit_and_value(val: str) -> tuple[str, str]:
+    s = _clean_latex_text(val)
+    s = re.sub(r"\s+", "", s)
+    m = _TRAILING_UNIT_RE.match(s)
+    if m and m.group(1) and re.search(r"\d", m.group(1)):
+        unit = s[len(m.group(1)):]
+        return m.group(1), unit
+    return s, ""
 
 
 def _math_values_equivalent(a: str, b: str) -> bool:
     import sympy as sp
+
+    # Coordinate pair equivalence e.g. P(2, 4) vs (2, 4) or (7/4, 0) vs (1.75, 0)
+    ca = _COORD_PAIR_RE.match(_clean_latex_text(a))
+    cb = _COORD_PAIR_RE.match(_clean_latex_text(b))
+    if ca and cb:
+        return _math_values_equivalent(ca.group(1), cb.group(1)) and _math_values_equivalent(
+            ca.group(2), cb.group(2)
+        )
+
+    # Handle matching physical/currency units (e.g. 2.0 N vs 2 N, 105° vs 105^\circ)
+    va, ua = _extract_unit_and_value(a)
+    vb, ub = _extract_unit_and_value(b)
+    if ua and ub and ua.lower() == ub.lower():
+        a, b = va, vb
+    elif ua == "°" and not ub:
+        a = va
+    elif ub == "°" and not ua:
+        b = vb
 
     na = _strip_var_prefix(a)
     nb = _strip_var_prefix(b)
@@ -607,8 +722,12 @@ def _math_values_equivalent(a: str, b: str) -> bool:
         return True
     try:
         x = sp.Symbol("x", real=True)
-        ea, _ = expression(na, x)
-        eb, _ = expression(nb, x)
+        sym_map = {
+            name: sp.Symbol(name, real=True)
+            for name in ("y", "z", "a", "b", "c", "d", "k", "m", "n", "t", "p", "q", "r", "v", "I", "R", "U")
+        }
+        ea, _ = expression(na, x, symbols=sym_map)
+        eb, _ = expression(nb, x, symbols=sym_map)
         diff = sp.simplify(ea.doit() - eb.doit())
         return diff == 0
     except Exception:
@@ -616,9 +735,52 @@ def _math_values_equivalent(a: str, b: str) -> bool:
 
 
 def _normalize_plain_answer(text: str) -> str:
-    s = str(text or "").strip().lower()
+    s = _clean_latex_text(text).lower()
     s = re.sub(r"[\s。，,；;：:、.．!?？！'\"`“”‘’()（）]+", "", s)
     return s
+
+
+def _split_numbered_subpart_answers(text: str) -> list[tuple[int, str]]:
+    """Split '(1) ...；(2) ...' answer string into ordered [(1, ...), (2, ...)] pairs."""
+    s = str(text or "").strip()
+    matches = list(_SUBPART_ANS_SPLIT_RE.finditer(s))
+    if len(matches) < 2:
+        return []
+    out: list[tuple[int, str]] = []
+    for idx, m in enumerate(matches):
+        num = int(m.group(1))
+        start = m.end()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(s)
+        body = s[start:end].strip().strip("；;。.")
+        out.append((num, body))
+    return out
+
+
+def _single_part_match(exp: str, blind: str) -> bool:
+    if _normalize_plain_answer(exp) == _normalize_plain_answer(blind):
+        return True
+    if _math_values_equivalent(exp, blind):
+        return True
+    # Multi-item within a single subpart (e.g. "A_1(2,-1), B_1(5,1)" or "C(18,0) 或 C(7/4,0)")
+    exp_items = [p.strip() for p in re.split(r"或|(?<!\()\s*[、;；]\s*", exp) if p.strip()]
+    blind_items = [p.strip() for p in re.split(r"或|(?<!\()\s*[、;；]\s*", blind) if p.strip()]
+    if len(exp_items) > 1 and len(exp_items) == len(blind_items):
+        unmatched = list(blind_items)
+        for ei in exp_items:
+            found_idx = next(
+                (
+                    i
+                    for i, bi in enumerate(unmatched)
+                    if _normalize_plain_answer(ei) == _normalize_plain_answer(bi)
+                    or _math_values_equivalent(ei, bi)
+                ),
+                None,
+            )
+            if found_idx is None:
+                return False
+            unmatched.pop(found_idx)
+        return True
+    return False
 
 
 def _answers_match(
@@ -661,17 +823,20 @@ def _answers_match(
             exp_parts.extend(p.strip() for p in str(a).split("|") if p.strip())
         blind_parts = [p.strip() for p in re.split(r"[|｜;；\n]+", blind) if p.strip()]
         if len(exp_parts) == len(blind_parts) and exp_parts:
-            return all(
-                _normalize_plain_answer(ep) == _normalize_plain_answer(bp)
-                or _math_values_equivalent(ep, bp)
-                for ep, bp in zip(exp_parts, blind_parts)
-            )
+            return all(_single_part_match(ep, bp) for ep, bp in zip(exp_parts, blind_parts))
 
-    # Single expected answer (or any accepted variant)
+    # Single expected answer (or numbered subparts "(1)...；(2)...")
     exp_joined = " ".join(str(a).strip() for a in expected_list if str(a).strip())
-    if _normalize_plain_answer(exp_joined) == _normalize_plain_answer(blind):
-        return True
-    if _math_values_equivalent(exp_joined, blind):
+    exp_subs = _split_numbered_subpart_answers(exp_joined)
+    blind_subs = _split_numbered_subpart_answers(blind)
+    if exp_subs and blind_subs and len(exp_subs) == len(blind_subs):
+        if all(
+            en == bn and _single_part_match(ev, bv)
+            for (en, ev), (bn, bv) in zip(exp_subs, blind_subs)
+        ):
+            return True
+
+    if _single_part_match(exp_joined, blind):
         return True
     # Multi-root equation sets like "x1=1, x2=-2" vs "-2或1"
     exp_roots = [p.strip() for p in re.split(r"或|[,，、;；]", exp_joined) if p.strip()]
@@ -705,21 +870,159 @@ def _is_human_only_question(item: dict[str, Any]) -> bool:
     return False
 
 
+_SCRIPT_UNSOLVABLE_STATUSES = frozenset(
+    {"UNSOLVABLE", "FALSE_PROPOSITION", "CONTRADICTION", "INVALID_PROBLEM"}
+)
+_SCRIPT_FAIL_STATUSES = frozenset({"MISMATCH", "FAILED", "ERROR"})
+_SCRIPT_SIGNAL_KEYS = (
+    "computed_answer",
+    "assertions_passed",
+    "counterexample_found",
+    "script_status",
+    "evidence",
+    "checks",
+)
+
+
+def parse_script_output(raw: Any) -> Any:
+    """Parse structured JSON from a script stdout string, dict, or list."""
+    if raw is None or isinstance(raw, (dict, list)):
+        return raw
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s:
+        return None
+    # Strip optional markdown code fences
+    fence_match = re.search(r"```(?:json)?\s*([\[{].*?[\]}])\s*```", s, re.DOTALL | re.IGNORECASE)
+    if fence_match:
+        try:
+            return json.loads(fence_match.group(1))
+        except Exception:
+            pass
+    try:
+        return json.loads(s)
+    except Exception:
+        pass
+    # Fallback: locate the last valid JSON object/array printed on stdout
+    for start_ch, end_ch in (("[", "]"), ("{", "}")):
+        r_end = s.rfind(end_ch)
+        if r_end == -1:
+            continue
+        pos = s.find(start_ch)
+        while pos != -1 and pos < r_end:
+            try:
+                return json.loads(s[pos : r_end + 1])
+            except Exception:
+                pos = s.find(start_ch, pos + 1)
+    # NDJSON fallback: parse line-by-line JSON objects
+    nd_items: list[dict[str, Any]] = []
+    for ln in s.splitlines():
+        ln = ln.strip()
+        if ln.startswith("{") and ln.endswith("}"):
+            try:
+                obj = json.loads(ln)
+                if isinstance(obj, dict):
+                    nd_items.append(obj)
+            except Exception:
+                continue
+    return nd_items if nd_items else None
+
+
+def _coerce_computed_answer(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, list):
+        return " | ".join(str(v).strip() for v in val if str(v or "").strip())
+    if isinstance(val, dict):
+        return json.dumps(val, ensure_ascii=False)
+    return str(val).strip()
+
+
+def _normalize_script_record(raw: Any, *, allow_generic_answer: bool = False) -> dict[str, Any] | None:
+    parsed = parse_script_output(raw)
+    if isinstance(parsed, list):
+        # Single-item list attached to one question entry
+        if len(parsed) == 1 and isinstance(parsed[0], dict):
+            parsed = parsed[0]
+        else:
+            return None
+    if not isinstance(parsed, dict):
+        return None
+    has_signal = any(k in parsed for k in _SCRIPT_SIGNAL_KEYS) or (
+        allow_generic_answer and ("answer" in parsed or "status" in parsed)
+    )
+    if not has_signal:
+        return None
+    computed_raw = parsed.get("computed_answer")
+    if computed_raw is None and allow_generic_answer:
+        computed_raw = parsed.get("answer")
+    computed_answer = _coerce_computed_answer(computed_raw)
+    assertions_passed = parsed.get("assertions_passed")
+    if not isinstance(assertions_passed, bool):
+        assertions_passed = None
+    counterexample_raw = parsed.get("counterexample_found")
+    counterexample_found = bool(counterexample_raw)
+    counterexample_detail = (
+        counterexample_raw
+        if isinstance(counterexample_raw, (str, dict, list)) and counterexample_raw
+        else None
+    )
+    script_status = str(
+        parsed.get("script_status") or (parsed.get("status") if allow_generic_answer else "") or ""
+    ).strip().upper()
+    evidence_parts: list[str] = []
+    for k in ("evidence", "details", "checks"):
+        ev = parsed.get(k)
+        if isinstance(ev, str) and ev.strip():
+            evidence_parts.append(ev.strip())
+        elif isinstance(ev, (dict, list)) and ev:
+            evidence_parts.append(json.dumps(ev, ensure_ascii=False))
+    if counterexample_detail is not None:
+        detail_str = (
+            counterexample_detail
+            if isinstance(counterexample_detail, str)
+            else json.dumps(counterexample_detail, ensure_ascii=False)
+        )
+        if detail_str not in " ".join(evidence_parts):
+            evidence_parts.append(f"反例={detail_str}")
+    return {
+        "computed_answer": computed_answer,
+        "assertions_passed": assertions_passed,
+        "counterexample_found": counterexample_found,
+        "script_status": script_status,
+        "unsolvable": bool(parsed.get("unsolvable")),
+        "evidence": "；".join(evidence_parts),
+    }
+
+
 def _index_blind_results(
-    blind_results: list[dict[str, Any]] | dict[Any, Any],
+    blind_results: list[dict[str, Any]] | dict[Any, Any] | str,
 ) -> tuple[dict[int, dict[str, Any]], dict[str, dict[str, Any]]]:
+    if isinstance(blind_results, str):
+        parsed = parse_script_output(blind_results)
+        blind_results = parsed if isinstance(parsed, (list, dict)) else []
+    if isinstance(blind_results, dict):
+        for container_key in ("results", "items", "questions"):
+            if isinstance(blind_results.get(container_key), list):
+                blind_results = blind_results[container_key]
+                break
     by_no: dict[int, dict[str, Any]] = {}
     by_id: dict[str, dict[str, Any]] = {}
     if isinstance(blind_results, dict):
-        for k, v in blind_results.items():
-            entry = v if isinstance(v, dict) else {"answer": str(v)}
-            if isinstance(k, int) and not isinstance(k, bool):
-                by_no[k] = entry
-            elif isinstance(k, str):
-                if k.strip().isdigit():
-                    by_no[int(k.strip())] = entry
-                by_id[k.strip()] = entry
-    elif isinstance(blind_results, list):
+        if "question_no" in blind_results or "question_id" in blind_results:
+            blind_results = [blind_results]
+        else:
+            for k, v in blind_results.items():
+                entry = v if isinstance(v, dict) else {"answer": str(v)}
+                if isinstance(k, int) and not isinstance(k, bool):
+                    by_no[k] = entry
+                elif isinstance(k, str):
+                    if k.strip().isdigit():
+                        by_no[int(k.strip())] = entry
+                    by_id[k.strip()] = entry
+            return by_no, by_id
+    if isinstance(blind_results, list):
         for idx, entry in enumerate(blind_results, 1):
             if not isinstance(entry, dict):
                 by_no[idx] = {"answer": str(entry)}
@@ -735,14 +1038,40 @@ def _index_blind_results(
     return by_no, by_id
 
 
+def _extract_entry_script_verification(
+    entry: dict[str, Any] | None,
+    external_entry: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    if external_entry is not None:
+        rec = _normalize_script_record(external_entry, allow_generic_answer=True)
+        if rec is not None:
+            return rec
+    if not isinstance(entry, dict):
+        return None
+    for key in ("script_output", "script_result", "stdout"):
+        if key in entry and entry[key] is not None:
+            rec = _normalize_script_record(entry[key], allow_generic_answer=True)
+            if rec is not None:
+                return rec
+    return _normalize_script_record(entry, allow_generic_answer=False)
+
+
 def compare_blind_solve_results(
     paper_doc: dict[str, Any],
-    blind_results: list[dict[str, Any]] | dict[Any, Any],
+    blind_results: list[dict[str, Any]] | dict[Any, Any] | str,
+    *,
+    script_results: list[dict[str, Any]] | dict[Any, Any] | str | None = None,
 ) -> dict[str, Any]:
     """Compare gold answers in paper_doc against independent blind-solve outputs.
+    Enforces direct pass-through of structured Python/SymPy script outputs so LLM free text
+    or self-reported status can never override a script failure, counterexample, or contradiction.
     Classifies every question into: MATCH | MISMATCH | UNSOLVABLE | NEEDS_HUMAN.
     """
     by_no, by_id = _index_blind_results(blind_results)
+    script_by_no: dict[int, dict[str, Any]] = {}
+    script_by_id: dict[str, dict[str, Any]] = {}
+    if script_results is not None:
+        script_by_no, script_by_id = _index_blind_results(script_results)
     counts = {"MATCH": 0, "MISMATCH": 0, "UNSOLVABLE": 0, "NEEDS_HUMAN": 0}
     out_items: list[dict[str, Any]] = []
 
@@ -758,58 +1087,125 @@ def compare_blind_solve_results(
         expected_joined = " | ".join(expected_answers)
 
         entry = by_id.get(qid) or by_no.get(q_no) or by_no.get(seq_no)
+        ext_script = script_by_id.get(qid) or script_by_no.get(q_no) or script_by_no.get(seq_no)
+        script_ver = _extract_entry_script_verification(entry, ext_script)
+
         blind_answer = str((entry or {}).get("answer") or "").strip()
+        if not blind_answer and script_ver and script_ver["computed_answer"]:
+            blind_answer = script_ver["computed_answer"]
         blind_status_hint = str((entry or {}).get("status") or "").strip().upper()
         blind_reason = str((entry or {}).get("reasoning") or (entry or {}).get("reason") or "").strip()
 
         status: str
         reason: str
+        script_override = False
 
-        # 1. Explicit UNSOLVABLE signal (from blind solver or missing required diagram)
-        is_unsolvable_flag = (
-            blind_status_hint == "UNSOLVABLE"
-            or bool((entry or {}).get("unsolvable"))
-            or (
-                bool(_UNSOLVABLE_HINT_RE.search(blind_answer))
-                and not _UNSOLVABLE_HINT_RE.search(expected_joined)
-            )
-        )
-        if is_unsolvable_flag:
-            status = "UNSOLVABLE"
-            reason = blind_reason or f"盲解判定本题不可解/条件不足（盲解输出：{blind_answer or 'UNSOLVABLE'}）。"
-        elif blind_status_hint == "NEEDS_HUMAN" or bool((entry or {}).get("needs_human")):
-            status = "NEEDS_HUMAN"
-            reason = blind_reason or "盲解模型标记本题需人工复核。"
-        elif not entry or not blind_answer:
-            if _is_human_only_question(item):
-                status = "NEEDS_HUMAN"
-                reason = "开放/证明/主观大题未提供可比对客观答项，转入人工复核。"
+        # 0. Machine-enforced code calculation direct pass-through (NEVER overridable by LLM text/status)
+        if script_ver is not None:
+            s_passed = script_ver["assertions_passed"]
+            s_counter = script_ver["counterexample_found"]
+            s_status = script_ver["script_status"]
+            s_ans = script_ver["computed_answer"]
+            s_ev = script_ver["evidence"]
+            ev_suffix = f"；脚本证据：{s_ev}" if s_ev else ""
+
+            if (
+                s_passed is False
+                or s_counter
+                or s_status in _SCRIPT_UNSOLVABLE_STATUSES
+                or s_status in _SCRIPT_FAIL_STATUSES
+                or script_ver["unsolvable"]
+            ):
+                script_override = True
+                if (
+                    s_status in _SCRIPT_UNSOLVABLE_STATUSES
+                    or script_ver["unsolvable"]
+                    or blind_status_hint == "UNSOLVABLE"
+                ):
+                    status = "UNSOLVABLE"
+                else:
+                    status = "MISMATCH"
+                flags: list[str] = []
+                if s_passed is False:
+                    flags.append("assertions_passed=False")
+                if s_counter:
+                    flags.append("counterexample_found=True")
+                if s_status in _SCRIPT_UNSOLVABLE_STATUSES or s_status in _SCRIPT_FAIL_STATUSES:
+                    flags.append(f"script_status={s_status}")
+                ans_note = f"；脚本实算={s_ans}" if s_ans else ""
+                reason = (
+                    f"【代码实算强制拦截】{', '.join(flags) or '脚本校验失败'}"
+                    f"{ans_note}（参考答案={expected_joined}）{ev_suffix}"
+                )
+            elif s_ans:
+                if _answers_match(expected_answers, s_ans, is_choice=is_choice, options=norm_opts):
+                    status = "MATCH"
+                    reason = f"脚本实算答案与标准答案一致（实算={s_ans}）{ev_suffix}。"
+                else:
+                    script_override = True
+                    status = "MISMATCH"
+                    reason = (
+                        f"【代码实算强制拦截】脚本实算答案「{s_ans}」与参考答案「{expected_joined}」矛盾"
+                        f"（禁止由自由文本覆写）{ev_suffix}"
+                    )
             else:
-                status = "NEEDS_HUMAN"
-                reason = "未提供该题盲解结果，需人工核对。"
-        elif _answers_match(expected_answers, blind_answer, is_choice=is_choice, options=norm_opts):
-            status = "MATCH"
-            reason = "盲解答案与标准答案一致。"
-        elif _is_human_only_question(item):
-            status = "NEEDS_HUMAN"
-            reason = "主观/证明/长答案题存在表述差异，转入人工抽检。"
+                # Script metadata present without failure or computed_answer -> fall through to standard check
+                script_ver_handled = False
+                if not script_ver_handled:
+                    status = ""
+                    reason = ""
         else:
-            status = "MISMATCH"
-            reason = f"盲解答案「{blind_answer}」与参考答案「{expected_joined}」不一致。"
+            status = ""
+            reason = ""
+
+        if not status:
+            # 1. Explicit UNSOLVABLE signal (from blind solver or missing required diagram)
+            is_unsolvable_flag = (
+                blind_status_hint == "UNSOLVABLE"
+                or bool((entry or {}).get("unsolvable"))
+                or (
+                    bool(_UNSOLVABLE_HINT_RE.search(blind_answer))
+                    and not _UNSOLVABLE_HINT_RE.search(expected_joined)
+                )
+            )
+            if is_unsolvable_flag:
+                status = "UNSOLVABLE"
+                reason = blind_reason or f"盲解判定本题不可解/条件不足（盲解输出：{blind_answer or 'UNSOLVABLE'}）。"
+            elif blind_status_hint == "NEEDS_HUMAN" or bool((entry or {}).get("needs_human")):
+                status = "NEEDS_HUMAN"
+                reason = blind_reason or "盲解模型标记本题需人工复核。"
+            elif not entry or not blind_answer:
+                if _is_human_only_question(item):
+                    status = "NEEDS_HUMAN"
+                    reason = "开放/证明/主观大题未提供可比对客观答项，转入人工复核。"
+                else:
+                    status = "NEEDS_HUMAN"
+                    reason = "未提供该题盲解结果，需人工核对。"
+            elif _answers_match(expected_answers, blind_answer, is_choice=is_choice, options=norm_opts):
+                status = "MATCH"
+                reason = "盲解答案与标准答案一致。"
+            elif _is_human_only_question(item):
+                status = "NEEDS_HUMAN"
+                reason = "主观/证明/长答案题存在表述差异，转入人工抽检。"
+            else:
+                status = "MISMATCH"
+                reason = f"盲解答案「{blind_answer}」与参考答案「{expected_joined}」不一致。"
 
         counts[status] += 1
-        out_items.append(
-            {
-                "question_no": q_no,
-                "question_id": qid,
-                "section_title": item["section_title"],
-                "qtype": str(q.get("qtype") or sec_type),
-                "status": status,
-                "expected_answers": expected_answers,
-                "blind_answer": blind_answer,
-                "reason": reason,
-            }
-        )
+        out_entry: dict[str, Any] = {
+            "question_no": q_no,
+            "question_id": qid,
+            "section_title": item["section_title"],
+            "qtype": str(q.get("qtype") or sec_type),
+            "status": status,
+            "expected_answers": expected_answers,
+            "blind_answer": blind_answer,
+            "reason": reason,
+        }
+        if script_ver is not None:
+            out_entry["script_verification"] = script_ver
+            out_entry["script_override"] = script_override
+        out_items.append(out_entry)
 
     return {
         "total": len(out_items),
@@ -916,9 +1312,12 @@ def generate_human_spot_check(
             b_status = b_item.get("status")
             if b_status == "MISMATCH":
                 reasons.append("blind_mismatch")
-                notes.append(
-                    f"参考答案={b_item.get('expected_answers')} vs 盲解={b_item.get('blind_answer')}"
-                )
+                if b_item.get("script_override"):
+                    notes.append(str(b_item.get("reason") or f"参考答案={b_item.get('expected_answers')} vs 盲解={b_item.get('blind_answer')}"))
+                else:
+                    notes.append(
+                        f"参考答案={b_item.get('expected_answers')} vs 盲解={b_item.get('blind_answer')}"
+                    )
             elif b_status == "UNSOLVABLE":
                 reasons.append("blind_unsolvable")
                 notes.append(str(b_item.get("reason") or "盲解判定条件不足或无解"))
@@ -950,7 +1349,7 @@ def generate_human_spot_check(
 
         # 5. Diagram-based experimental inquiry (带图实验探究题)
         has_exp = bool(_EXPERIMENT_RE.search(sec_and_text))
-        has_fig = _has_bound_diagram(q, grp) or bool(_FIG_REF_RE.search(text_no_ans))
+        has_fig = _has_bound_diagram(q, grp) or _stem_requires_diagram(text_no_ans)
         if has_exp and has_fig:
             reasons.append("diagram_experiment")
             notes.append("带图实验探究题：核对装置图/电路图与题干描述一致、控制变量及现象结论无误。")
@@ -1025,7 +1424,8 @@ def generate_human_spot_check(
 def verify_stem_paper(
     paper_doc: dict[str, Any],
     *,
-    blind_results: list[dict[str, Any]] | dict[Any, Any] | None = None,
+    blind_results: list[dict[str, Any]] | dict[Any, Any] | str | None = None,
+    script_results: list[dict[str, Any]] | dict[Any, Any] | str | None = None,
     forbidden_topics: list[str] | None = None,
     declared_total_score: float | int | None = None,
     expected_question_numbers: list[int] | None = None,
@@ -1039,8 +1439,8 @@ def verify_stem_paper(
     )
     blind_pack = strip_answers_for_blind_solve(paper_doc)
     blind_report = (
-        compare_blind_solve_results(paper_doc, blind_results)
-        if blind_results is not None
+        compare_blind_solve_results(paper_doc, blind_results if blind_results is not None else [], script_results=script_results)
+        if (blind_results is not None or script_results is not None)
         else None
     )
     spot_check = generate_human_spot_check(

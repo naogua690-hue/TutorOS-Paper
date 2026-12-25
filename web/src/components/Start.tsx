@@ -86,6 +86,44 @@ function readScopeOverride(storageKey:string):ScopeOverride{
     return next
   }catch{return {}}
 }
+function extractUnitTopic(unitLabel:string):string{
+  return unitLabel
+    .replace(/^[（(]?第[一二三四五六七八九十\d]+[章单元课节]\s*/,"")
+    .replace(/^Unit\s*\d+\s*[:：\-]?\s*/i,"")
+    .replace(/[（(][^()（）]*[）)]/g,"")
+    .trim()
+}
+function extractUnitMatchTokens(unitLabel:string):string[]{
+  const tokens=new Set<string>()
+  const full=unitLabel.trim()
+  if(full.length>=2)tokens.add(full)
+  const base=extractUnitTopic(full)
+  if(base.length>=2)tokens.add(base)
+  const strippedBase=base.replace(/(?:基础|初步|入门|综合复习)$/,"").trim()
+  if(strippedBase.length>=3)tokens.add(strippedBase)
+  const parenMatches=full.matchAll(/[（(]([^()（）]+)[）)]/g)
+  for(const m of parenMatches){
+    for(const part of m[1].split(/[/、,，;；与和]/)){
+      const t=part.trim()
+      if(t.length>=3)tokens.add(t)
+    }
+  }
+  return Array.from(tokens)
+}
+function pruneUncheckedUnitFromFocusNote(note:string|undefined,removedUnit:string,remainingUnits:string[]):string{
+  const trimmed=(note??"").trim()
+  if(!trimmed)return ""
+  const remainingTokens=new Set(remainingUnits.flatMap(extractUnitMatchTokens))
+  const removedTokens=extractUnitMatchTokens(removedUnit).filter(t=>!remainingTokens.has(t))
+  if(!removedTokens.length)return trimmed
+  const lowerNote=trimmed.toLowerCase()
+  if(!removedTokens.some(t=>lowerNote.includes(t.toLowerCase())))return trimmed
+  const keptClauses=trimmed
+    .split(/[，,；;。]+/)
+    .map(c=>c.trim())
+    .filter(c=>c&&!removedTokens.some(t=>c.toLowerCase().includes(t.toLowerCase())))
+  return keptClauses.join("，")
+}
 function writeScopeOverride(storageKey:string,value:ScopeOverride){
   try{
     const hasAny=Boolean(
@@ -247,8 +285,14 @@ export function Start(p:Props){
     setScopeOverride(readScopeOverride(scopeStorageKey))
     setForbiddenInput("")
   },[scopeStorageKey])
+  const defaultScopeUnits=defaultScope?.units??[]
+  const hasCustomUnits=Boolean(
+    defaultScopeUnits.length>0
+    &&scopeOverride.selectedUnits?.length
+    &&!(scopeOverride.selectedUnits.length===defaultScopeUnits.length&&defaultScopeUnits.every(u=>scopeOverride.selectedUnits!.includes(u)))
+  )
   const hasCustomScope=Boolean(
-    scopeOverride.selectedUnits?.length
+    hasCustomUnits
     ||scopeOverride.extraForbiddenTopics?.length
     ||scopeOverride.focusNote?.trim()
   )
@@ -273,6 +317,11 @@ export function Start(p:Props){
       const next={...prev}
       if(isAllDefault)delete next.selectedUnits
       else next.selectedUnits=nextList
+      if(exists&&next.focusNote?.trim()){
+        const syncedNote=pruneUncheckedUnitFromFocusNote(next.focusNote,unitLabel,nextList)
+        if(syncedNote)next.focusNote=syncedNote
+        else delete next.focusNote
+      }
       return next
     })
   }
@@ -609,13 +658,13 @@ export function Start(p:Props){
           const customForbidden=scopeOverride.extraForbiddenTopics??[]
           const scopeSummaryParts:string[]=[]
           if(defaultUnits.length>0){
-            scopeSummaryParts.push(scopeOverride.selectedUnits?.length
+            scopeSummaryParts.push(hasCustomUnits
               ? `已选 ${activeUnits.length}/${defaultUnits.length} 单元`
               : `${defaultUnits.length} 单元`)
           }else if(defaultScope){
             scopeSummaryParts.push(`${defaultScope.stageLabel}上限`)
           }else{
-            scopeSummaryParts.push(`${STAGE_LABELS[effectiveStage]}默认`)
+            scopeSummaryParts.push(`${STAGE_LABELS[effectiveStage]}范围`)
           }
           if(defaultForbiddenCount>0||customForbidden.length>0){
             scopeSummaryParts.push(customForbidden.length>0
@@ -623,7 +672,11 @@ export function Start(p:Props){
               : `${defaultForbiddenCount} 项禁考`)
           }
           if(scopeOverride.focusNote?.trim())scopeSummaryParts.push("含重点备注")
-          const scopeSummaryText=`范围：${hasCustomScope?"已微调（":"默认（"}${scopeSummaryParts.join(" · ")}）`
+          const scopeStatusLabel=hasCustomScope?"已微调":"默认"
+          const activeUnitHint=activeUnits.length>0?extractUnitTopic(activeUnits[0]):""
+          const focusNotePlaceholder=activeUnitHint
+            ? `例如：侧重「${activeUnitHint}」基础巩固，压轴题控制中等偏上`
+            : "例如：侧重基础计算与生活情境，压轴题控制中等偏上"
           return <div className={`blueprintStrip${showBlueprint?"":" is-scope-only"}`} aria-label="参考卷面结构与命题范围">
             {showBlueprint&&<>
               <div className="blueprintMeta">
@@ -645,7 +698,10 @@ export function Start(p:Props){
             </>}
             <div className={`scopeTuneBar${showBlueprint?" has-divider":""}`}>
               <div className="scopeTuneHead">
-                <span className={`scopeSummaryText${hasCustomScope?" is-custom":""}`}>{scopeSummaryText}</span>
+                <span className={`scopeSummaryText${hasCustomScope?" is-custom":""}`}>
+                  <span className={`scopeStatusTag${hasCustomScope?" is-custom":""}`}>{scopeStatusLabel}</span>
+                  <span className="scopeSummaryDetail">范围：{scopeSummaryParts.join(" · ")}</span>
+                </span>
                 <button type="button" className="scopeTuneToggle" aria-expanded={scopeOpen} onClick={()=>setScopeOpen(v=>!v)}>
                   {scopeOpen?"收起微调 ▴":"微调范围 ▾"}
                 </button>
@@ -683,7 +739,7 @@ export function Start(p:Props){
                 <div className="scopeField">
                   <label className="scopeFieldLabel">重点考查备注
                     <input type="text" aria-label="重点考查备注" value={scopeOverride.focusNote??""}
-                      placeholder="例如：侧重基础计算与生活情境，压轴题控制中等偏上"
+                      placeholder={focusNotePlaceholder}
                       onChange={e=>updateScopeFocusNote(e.target.value)}/>
                   </label>
                 </div>
@@ -786,12 +842,12 @@ export function Start(p:Props){
               </span>}
             </div>
             <div className="reconcileGlobalBar" role="group" aria-label="全局操作入口">
-              <button type="button" className="stamp reconcileExitBtn" onClick={()=>p.done(pending,p.current?"append":"new",usageNote,!appendSeparate)}>
-                {p.current?"忽略缺项，追加到当前试卷":"忽略缺项，直接进入编辑 / 导出"}
-              </button>
-              {repairableSectionIds.length>=2&&<button type="button" className="reconcileBtnPrimary" onClick={()=>void copyAllMissingRepairs()}>
+              {repairableSectionIds.length>=2&&<button type="button" className="stamp reconcileBtnPrimary" onClick={()=>void copyAllMissingRepairs()}>
                 {copiedIssueId==="__all__"?"已复制全部重做指令":`一键复制全部重做指令（${repairableSectionIds.length}个模块）`}
               </button>}
+              <button type="button" className="reconcileExitBtn" onClick={()=>p.done(pending,p.current?"append":"new",usageNote,!appendSeparate)}>
+                {p.current?"忽略缺项，追加到当前试卷":"忽略缺项，直接进入编辑 / 导出"}
+              </button>
               <button type="button" className="reconcileSecondaryBtn" onClick={focusReviewSource}>查看或修改原文</button>
             </div>
             {reconcileResult.attributionHint&&<p className="reconcileAttribution" role="note">{reconcileResult.attributionHint}</p>}
@@ -814,7 +870,7 @@ export function Start(p:Props){
                   <div className="reconcileIssueActions">
                     {issue.kind==="format_fixable"&&issue.canLocalFix&&issue.sectionId&&<button type="button" className="reconcileBtnPrimary" onClick={()=>applyLocalWritingFix(issue)}>一键本地整理</button>}
                     {issue.kind==="score_mismatch"&&<button type="button" onClick={focusReviewSource}>查看或修改原文</button>}
-                    {canRepair&&<button type="button" className="reconcileBtnPrimary" onClick={()=>void copyRepairInstruction(issue)}>{copiedIssueId===issue.id?"已复制重做指令":"复制该模块重做指令"}</button>}
+                    {canRepair&&<button type="button" className={repairableSectionIds.length===1?"stamp reconcileBtnPrimary":"reconcileBtnPrimary"} onClick={()=>void copyRepairInstruction(issue)}>{copiedIssueId===issue.id?"已复制重做指令":"复制该模块重做指令"}</button>}
                     <button type="button" onClick={()=>setIgnoredIssueIds(prev=>[...prev,issue.id])}>忽略并保留现有内容</button>
                   </div>
                 </div>

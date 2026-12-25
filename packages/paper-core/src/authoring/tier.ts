@@ -33,7 +33,7 @@ export function computeTaskTier(spec: PaperSpec, summary: PaperSpecSummary): Tas
           : "本卷含多题型/长语篇强约束，对模型推理一致性要求高",
       externalHint:
         "建议切到外部 AI 的「深度思考 / 强推理模式」再粘贴；普通快答模式较易出现漏空、缩水或超纲。",
-      apiHint: "不想来回复制或担心免费快答模型翻车？可在右上角设置中配置 API，按强推理档一步直出并自动排版。",
+      apiHint: "不想来回复制或担心免费快答模型翻车？可点击「打开 AI 设置」配置 API，按强推理档一步直出并自动排版。",
       disclaimer:
         "TutorOS Paper 提供地区蓝图规范与排版引擎，试题最终质量取决于所选 AI 模型的推理能力；印发给学生前请老师复核。",
     };
@@ -44,7 +44,7 @@ export function computeTaskTier(spec: PaperSpec, summary: PaperSpecSummary): Tas
     label: "轻量档",
     shortReason: "题量与约束适中，常规对话模型即可快速生成",
     externalHint: "常规免费 AI 对话模式即可胜任；若发现个别题不够贴合考纲，可在对账页单题微调。",
-    apiHint: "也可在设置中接入 API 一键直出。",
+    apiHint: "也可点击「打开 AI 设置」接入 API 一键直出。",
     disclaimer:
       "TutorOS Paper 提供命题规范与排版引擎，试题内容由所选 AI 生成，印发前请老师快速过目。",
   };
