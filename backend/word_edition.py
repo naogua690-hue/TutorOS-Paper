@@ -233,6 +233,18 @@ def read_edition(raw,assets,title=""):
                 essay_cells_cursor = 0
         else:
             essay_cells_cursor = 0
+        if element.tag == qn("w:tbl") and printed and getattr(Table(element, doc).style, "style_id", "") == "TOSWordBank":
+            cell_para = Table(element, doc).rows[0].cells[0].paragraphs[0]
+            inlines = adapter._inlines(
+                [node.model_dump(mode="json") for node in reader.read(cell_para)]
+            )
+            child = schema.TableBlock(
+                rows=[[schema.TableCell(align="center", inlines=inlines)]],
+                repeat_header=False,
+            )
+            children.append(child)
+            bindings[id(child)] = (element, child.model_dump())
+            continue
         if element.tag==qn("w:tbl") and printed and getattr(Table(element,doc).style,"style_id","") in ("TOSCloze", "TOSChoices"):
             # Keep the native four columns as a table; legacy table sniffing would flatten them.
             rows = [[schema.TableCell(inlines=adapter._inlines(

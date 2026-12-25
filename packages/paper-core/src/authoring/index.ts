@@ -7,6 +7,8 @@ import type { AuthoringInput, AuthoringPromptBundle } from "./types.ts";
 
 export * from "./types.ts";
 export * from "./compileSpec.ts";
+export * from "./data/scopes/stages.ts";
+export * from "./data/scopes/juniorHigh.ts";
 export * from "./resolveBlueprint.ts";
 export * from "./resolveMethods.ts";
 export * from "./reconcile.ts";

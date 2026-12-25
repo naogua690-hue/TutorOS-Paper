@@ -19,10 +19,14 @@ import {
   RECONCILE_STATUS_LABELS,
   recommendRepairScope,
   reconcileDocument,
+  resolveDefaultScope,
+  resolveEducationStage,
+  STAGE_LABELS,
   summarizePaperSpec,
   type AuthoringInput,
   type PaperSpec,
   type ReconcileIssue,
+  type ScopeOverride,
 } from "../../../packages/paper-core/src/authoring/index"
 import { describeReviewIssues, importHint, removeBlockIssue } from "../../../packages/paper-core/src/importHints"
 import { computeNumbering } from "../../../packages/paper-core/src/numbering"
@@ -60,6 +64,38 @@ function remembered(key:string, fallback=""){
 }
 function remember(key:string,v:string){
   try{sessionStorage.setItem("paper."+key,v)}catch{/* keep in memory */}
+}
+function readScopeOverride(storageKey:string):ScopeOverride{
+  try{
+    const raw=localStorage.getItem(storageKey)
+    if(!raw)return {}
+    const parsed=JSON.parse(raw)
+    if(!parsed||typeof parsed!=="object")return {}
+    const next:ScopeOverride={}
+    if(Array.isArray(parsed.selectedUnits)){
+      const cleaned=parsed.selectedUnits.map((u:unknown)=>String(u||"").trim()).filter(Boolean)
+      if(cleaned.length>0)next.selectedUnits=cleaned
+    }
+    if(Array.isArray(parsed.extraForbiddenTopics)){
+      const cleaned=parsed.extraForbiddenTopics.map((u:unknown)=>String(u||"").trim()).filter(Boolean)
+      if(cleaned.length>0)next.extraForbiddenTopics=cleaned
+    }
+    if(typeof parsed.focusNote==="string"&&parsed.focusNote.trim()){
+      next.focusNote=parsed.focusNote
+    }
+    return next
+  }catch{return {}}
+}
+function writeScopeOverride(storageKey:string,value:ScopeOverride){
+  try{
+    const hasAny=Boolean(
+      value.selectedUnits?.length
+      ||value.extraForbiddenTopics?.length
+      ||value.focusNote?.trim()
+    )
+    if(hasAny)localStorage.setItem(storageKey,JSON.stringify(value))
+    else localStorage.removeItem(storageKey)
+  }catch{/* keep in memory */}
 }
 export function Start(p:Props){
   const [generated,setGenerated]=useState(false)
@@ -103,6 +139,9 @@ export function Start(p:Props){
   const [copiedIssueId,setCopiedIssueId]=useState("")
   const [copyFeedback,setCopyFeedback]=useState("")
   const [excludedSectionIds,setExcludedSectionIds]=useState<string[]>([])
+  const [scopeOpen,setScopeOpen]=useState(false)
+  const [scopeOverride,setScopeOverride]=useState<ScopeOverride>({})
+  const [forbiddenInput,setForbiddenInput]=useState("")
   const [savedAuthoringSpec,setSavedAuthoringSpec]=useState<PaperSpec|null>(()=>{
     try{
       const rawSpec=remembered("authoringSpec")
@@ -198,6 +237,77 @@ export function Start(p:Props){
     source,
     p.paper&&!p.variant?supplementContext(p.paper):"",
   ].filter(Boolean).join("\n\n")
+  const defaultScope=resolveDefaultScope(kind,selectedGrade,mergedRequirement)
+  const effectiveStage=defaultScope?.stage??resolveEducationStage(selectedGrade,mergedRequirement)??gradeStage
+  const scopeStorageKey=`paper.scopeOverride.${effectiveStage}.${kind}.${selectedGrade||"default"}`
+  const lastScopeStorageKey=useRef("")
+  useEffect(()=>{
+    if(lastScopeStorageKey.current===scopeStorageKey)return
+    lastScopeStorageKey.current=scopeStorageKey
+    setScopeOverride(readScopeOverride(scopeStorageKey))
+    setForbiddenInput("")
+  },[scopeStorageKey])
+  const hasCustomScope=Boolean(
+    scopeOverride.selectedUnits?.length
+    ||scopeOverride.extraForbiddenTopics?.length
+    ||scopeOverride.focusNote?.trim()
+  )
+  function updateScopeOverride(updater:(prev:ScopeOverride)=>ScopeOverride){
+    setScopeOverride(prev=>{
+      const next=updater(prev)
+      writeScopeOverride(scopeStorageKey,next)
+      return next
+    })
+  }
+  function toggleScopeUnit(unitLabel:string){
+    const defaults=defaultScope?.units??[]
+    if(!defaults.length)return
+    updateScopeOverride(prev=>{
+      const current=prev.selectedUnits?.length?prev.selectedUnits:defaults
+      const exists=current.includes(unitLabel)
+      if(exists&&current.length<=1)return prev
+      const nextList=exists
+        ? current.filter(u=>u!==unitLabel)
+        : defaults.filter(u=>current.includes(u)||u===unitLabel)
+      const isAllDefault=nextList.length===defaults.length&&defaults.every(u=>nextList.includes(u))
+      const next={...prev}
+      if(isAllDefault)delete next.selectedUnits
+      else next.selectedUnits=nextList
+      return next
+    })
+  }
+  function addForbiddenTag(){
+    const parts=forbiddenInput.split(/[,，、;；]/).map(s=>s.trim()).filter(Boolean)
+    if(!parts.length)return
+    updateScopeOverride(prev=>{
+      const existing=prev.extraForbiddenTopics??[]
+      const merged=Array.from(new Set([...existing,...parts]))
+      return {...prev,extraForbiddenTopics:merged}
+    })
+    setForbiddenInput("")
+  }
+  function removeForbiddenTag(tag:string){
+    updateScopeOverride(prev=>{
+      const nextList=(prev.extraForbiddenTopics??[]).filter(t=>t!==tag)
+      const next={...prev}
+      if(nextList.length>0)next.extraForbiddenTopics=nextList
+      else delete next.extraForbiddenTopics
+      return next
+    })
+  }
+  function updateScopeFocusNote(val:string){
+    updateScopeOverride(prev=>{
+      const next={...prev}
+      if(val.trim())next.focusNote=val
+      else delete next.focusNote
+      return next
+    })
+  }
+  function resetScopeOverride(){
+    setScopeOverride({})
+    setForbiddenInput("")
+    writeScopeOverride(scopeStorageKey,{})
+  }
   const authoringInput:AuthoringInput={
     subjectId:kind,
     ...(selectedGrade?{grade:selectedGrade}:{}),
@@ -208,6 +318,7 @@ export function Start(p:Props){
     requirement:mergedRequirement,
     ...(referenceMaterial?{referenceMaterial}:{}),
     ...(unit.trim()?{units:unit.split(/[,，、;；]/).map(s=>s.trim()).filter(Boolean)}:{}),
+    ...(hasCustomScope?{scopeOverride}:{}),
   }
   const baseBundle=buildAuthoringBundle(authoringInput)
   const baseBlueprintKey=baseBundle.spec.blueprintSource?.id||""
@@ -488,24 +599,102 @@ export function Start(p:Props){
         </div>
         <textarea ref={area} aria-label="出题要求" value={text} onChange={e=>{setText(e.target.value);setError("")}}
           placeholder={scene?scenes[scene]:"比如，初二英语，现在完成时和一般过去时总是分不清，来份 15 分钟的小练习。"} />
-        {(bundle.spec.sections.length>0||(baseBundle.spec.sections.length>0&&excludedSectionIds.length>0))&&<div className="blueprintStrip" aria-label="参考卷面结构">
-          <div className="blueprintMeta">
-            {bundle.spec.blueprintSource&&<span className={`blueprintBadge is-${bundle.spec.blueprintSource.status}`}>{BLUEPRINT_SOURCE_LABELS[bundle.spec.blueprintSource.status]}</span>}
-            {bundle.spec.sections.length>0
-              ? <strong>{bundle.summary.totalQuestions??"?"} 题 · {bundle.summary.totalPoints??"?"} 分</strong>
-              : <span>已切换为自由模式</span>}
-            {excludedSectionIds.length>0&&<button type="button" className="blueprintRestore" onClick={restoreDefaultSections}>恢复默认结构</button>}
+        {(()=>{
+          const showBlueprint=bundle.spec.sections.length>0||(baseBundle.spec.sections.length>0&&excludedSectionIds.length>0)
+          const showScopeBar=Boolean(defaultScope||hasCustomScope||showBlueprint)
+          if(!showBlueprint&&!showScopeBar)return null
+          const defaultUnits=defaultScope?.units??[]
+          const activeUnits=scopeOverride.selectedUnits?.length?scopeOverride.selectedUnits:defaultUnits
+          const defaultForbiddenCount=defaultScope?.forbiddenTopics.length??0
+          const customForbidden=scopeOverride.extraForbiddenTopics??[]
+          const scopeSummaryParts:string[]=[]
+          if(defaultUnits.length>0){
+            scopeSummaryParts.push(scopeOverride.selectedUnits?.length
+              ? `已选 ${activeUnits.length}/${defaultUnits.length} 单元`
+              : `${defaultUnits.length} 单元`)
+          }else if(defaultScope){
+            scopeSummaryParts.push(`${defaultScope.stageLabel}上限`)
+          }else{
+            scopeSummaryParts.push(`${STAGE_LABELS[effectiveStage]}默认`)
+          }
+          if(defaultForbiddenCount>0||customForbidden.length>0){
+            scopeSummaryParts.push(customForbidden.length>0
+              ? `${defaultForbiddenCount}+${customForbidden.length} 项禁考`
+              : `${defaultForbiddenCount} 项禁考`)
+          }
+          if(scopeOverride.focusNote?.trim())scopeSummaryParts.push("含重点备注")
+          const scopeSummaryText=`范围：${hasCustomScope?"已微调（":"默认（"}${scopeSummaryParts.join(" · ")}）`
+          return <div className={`blueprintStrip${showBlueprint?"":" is-scope-only"}`} aria-label="参考卷面结构与命题范围">
+            {showBlueprint&&<>
+              <div className="blueprintMeta">
+                {bundle.spec.blueprintSource&&<span className={`blueprintBadge is-${bundle.spec.blueprintSource.status}`}>{BLUEPRINT_SOURCE_LABELS[bundle.spec.blueprintSource.status]}</span>}
+                {bundle.spec.sections.length>0
+                  ? <strong>{bundle.summary.totalQuestions??"?"} 题 · {bundle.summary.totalPoints??"?"} 分</strong>
+                  : <span>已切换为自由模式</span>}
+                {excludedSectionIds.length>0&&<button type="button" className="blueprintRestore" onClick={restoreDefaultSections}>恢复默认结构</button>}
+              </div>
+              {bundle.spec.sections.length>0&&<div className="blueprintChips">
+                {bundle.summary.sections.map(sec=><button key={sec.sectionId} type="button" className="blueprintChip"
+                  title={`点击去掉「${sec.title}」`} onClick={()=>toggleSectionExclusion(sec.sectionId)}>
+                  <span>{formatBlueprintChipLabel(sec)}</span>
+                  <span aria-hidden="true">×</span>
+                </button>)}
+              </div>}
+              {bundle.summary.targetTotalConflict&&<p className="blueprintConflict" role="alert">{bundle.summary.targetTotalConflict}</p>}
+              {bundle.spec.unresolvedNotes&&bundle.spec.unresolvedNotes.length>0&&<p className="blueprintNote">部分文字要求未转为硬核对条件，已原话传给 AI</p>}
+            </>}
+            <div className={`scopeTuneBar${showBlueprint?" has-divider":""}`}>
+              <div className="scopeTuneHead">
+                <span className={`scopeSummaryText${hasCustomScope?" is-custom":""}`}>{scopeSummaryText}</span>
+                <button type="button" className="scopeTuneToggle" aria-expanded={scopeOpen} onClick={()=>setScopeOpen(v=>!v)}>
+                  {scopeOpen?"收起微调 ▴":"微调范围 ▾"}
+                </button>
+              </div>
+              {scopeOpen&&<div className="scopeTunePanel">
+                {defaultUnits.length>0&&<div className="scopeField">
+                  <span className="scopeFieldLabel">考查单元（点选增减）</span>
+                  <div className="scopeUnitChips" role="group" aria-label="考查单元勾选">
+                    {defaultUnits.map(u=>{
+                      const checked=activeUnits.includes(u)
+                      return <button key={u} type="button" className={`scopeUnitChip${checked?" is-selected":""}`}
+                        aria-pressed={checked} onClick={()=>toggleScopeUnit(u)}>
+                        <span aria-hidden="true">{checked?"✓":"+"}</span>
+                        <span>{u}</span>
+                      </button>
+                    })}
+                  </div>
+                </div>}
+                <div className="scopeField">
+                  <span className="scopeFieldLabel">自定义禁考知识点{defaultForbiddenCount>0?`（已自带 ${defaultForbiddenCount} 项默认超纲禁令）`:""}</span>
+                  {customForbidden.length>0&&<div className="scopeTagList">
+                    {customForbidden.map(tag=><span key={tag} className="scopeForbiddenTag">
+                      <span>{tag}</span>
+                      <button type="button" aria-label={`移除禁考词 ${tag}`} onClick={()=>removeForbiddenTag(tag)}>×</button>
+                    </span>)}
+                  </div>}
+                  <div className="scopeTagInputRow">
+                    <input type="text" aria-label="新增禁考知识点" value={forbiddenInput}
+                      placeholder="输入禁考词（如：二次函数、被动语态），回车添加"
+                      onChange={e=>setForbiddenInput(e.target.value)}
+                      onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addForbiddenTag()}}}/>
+                    <button type="button" className="scopeAddBtn" disabled={!forbiddenInput.trim()} onClick={addForbiddenTag}>添加</button>
+                  </div>
+                </div>
+                <div className="scopeField">
+                  <label className="scopeFieldLabel">重点考查备注
+                    <input type="text" aria-label="重点考查备注" value={scopeOverride.focusNote??""}
+                      placeholder="例如：侧重基础计算与生活情境，压轴题控制中等偏上"
+                      onChange={e=>updateScopeFocusNote(e.target.value)}/>
+                  </label>
+                </div>
+                <div className="scopeTuneFoot">
+                  <small>已按「{STAGE_LABELS[effectiveStage]} · {getSubjectLabel(kind)}{selectedGrade?` · ${selectedGrade}`:""}」记住</small>
+                  <button type="button" className="scopeResetBtn" disabled={!hasCustomScope} onClick={resetScopeOverride}>恢复默认</button>
+                </div>
+              </div>}
+            </div>
           </div>
-          {bundle.spec.sections.length>0&&<div className="blueprintChips">
-            {bundle.summary.sections.map(sec=><button key={sec.sectionId} type="button" className="blueprintChip"
-              title={`点击去掉「${sec.title}」`} onClick={()=>toggleSectionExclusion(sec.sectionId)}>
-              <span>{formatBlueprintChipLabel(sec)}</span>
-              <span aria-hidden="true">×</span>
-            </button>)}
-          </div>}
-          {bundle.summary.targetTotalConflict&&<p className="blueprintConflict" role="alert">{bundle.summary.targetTotalConflict}</p>}
-          {bundle.spec.unresolvedNotes&&bundle.spec.unresolvedNotes.length>0&&<p className="blueprintNote">部分文字要求未转为硬核对条件，已原话传给 AI</p>}
-        </div>}
+        })()}
         {(error||busy||conflict)&&<div className="entryFeedback" role="status">{busy||error||"文字和快捷选项不一致，请修改要求或取消冲突的年级、时长。"}</div>}
         <div className="entryPaths">
           <div><button className={model ? "entrySecondaryBtn" : "stamp"} disabled={review} onClick={()=>start(false)}>生成外部 AI 提示词</button>

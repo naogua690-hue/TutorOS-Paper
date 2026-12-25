@@ -1,5 +1,11 @@
 import { getSectionTypeLabel } from "../constants.ts";
 import { resolveJuniorHighScope } from "./data/scopes/juniorHigh.ts";
+import {
+  resolveEducationStage,
+  resolveStageCeiling,
+  STAGE_LABELS,
+  type EducationStage,
+} from "./data/scopes/stages.ts";
 import { resolveBlueprint } from "./resolveBlueprint.ts";
 import type {
   AuthoringInput,
@@ -10,6 +16,62 @@ import type {
   PaperSpecScope,
   PaperSpecSummary,
 } from "./types.ts";
+
+export interface DefaultScopeInfo {
+  stage: EducationStage;
+  stageLabel: string;
+  source: "grade_card" | "stage_ceiling";
+  units: string[];
+  forbiddenTopics: string[];
+  notes: string[];
+}
+
+/**
+ * Resolve default curriculum scope for UI inspection & spec compilation:
+ * - L2: fine-grained junior-high semester card (units + notes + forbiddenTopics)
+ * - L1: universal primary (1-6) / junior (7-9) / senior (10-12) stage hard ceiling when L2 is absent
+ */
+export function resolveDefaultScope(
+  subjectId?: string,
+  grade?: string,
+  requirement?: string,
+): DefaultScopeInfo | null {
+  const gradeScope = resolveJuniorHighScope(subjectId, grade, requirement);
+  if (gradeScope) {
+    return {
+      stage: "junior",
+      stageLabel: STAGE_LABELS.junior,
+      source: "grade_card",
+      units: gradeScope.units ? [...gradeScope.units] : [],
+      forbiddenTopics: [...gradeScope.forbiddenTopics],
+      notes: [...gradeScope.notes],
+    };
+  }
+  const ceiling = resolveStageCeiling(subjectId, grade, requirement);
+  if (ceiling) {
+    return {
+      stage: ceiling.stage,
+      stageLabel: ceiling.stageLabel,
+      source: "stage_ceiling",
+      units: [],
+      forbiddenTopics: [...ceiling.forbiddenTopics],
+      notes: [...ceiling.notes],
+    };
+  }
+  return null;
+}
+
+function dedupeStrings(items: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of items) {
+    const val = raw.trim();
+    if (!val || seen.has(val)) continue;
+    seen.add(val);
+    out.push(val);
+  }
+  return out;
+}
 
 function cleanSectionTitle(type: string, title?: string): string {
   if (title && title.trim()) return title.trim();
@@ -37,27 +99,50 @@ function groupCount(g: PaperSpecGroup): number | null {
 }
 
 /**
- * Derive grade-appropriate scope guardrails without copying Zhongkao difficulty.
- * Covers all 5 core junior-high subjects (english, math, science/zj_science, chinese, social/zj_social)
- * across grades 7a–9b with explicit learned units/boundary notes and forbidden out-of-scope topics.
+ * Derive 3-layer curriculum scope guardrails without copying Zhongkao/Gaokao difficulty:
+ * - L1: Universal primary (1-6) / junior (7-9) / senior (10-12) stage hard ceiling
+ * - L2: Fine-grained junior-high 5-subject semester cards (7a-9b)
+ * - L3: Teacher scopeOverride (selectedUnits, extraForbiddenTopics, focusNote)
  */
 function buildScope(input: AuthoringInput): PaperSpecScope | undefined {
   const scope: PaperSpecScope = {};
   if (input.edition?.trim()) scope.edition = input.edition.trim();
-  const explicitUnits = input.units?.map((u) => u.trim()).filter(Boolean) ?? [];
-  if (explicitUnits.length > 0) scope.units = explicitUnits;
 
-  const gradeScope = resolveJuniorHighScope(input.subjectId, input.grade, input.requirement);
-  if (gradeScope) {
-    if (!scope.units?.length && gradeScope.units?.length) {
-      scope.units = gradeScope.units;
-    }
-    if (gradeScope.forbiddenTopics.length > 0) {
-      scope.forbiddenTopics = gradeScope.forbiddenTopics;
-    }
-    if (gradeScope.notes.length > 0) {
-      scope.notes = gradeScope.notes;
-    }
+  const defaultScope = resolveDefaultScope(input.subjectId, input.grade, input.requirement);
+  const stage = defaultScope?.stage ?? resolveEducationStage(input.grade, input.requirement);
+  if (stage) scope.stage = stage;
+
+  const override = input.scopeOverride;
+  const overrideUnits = dedupeStrings(override?.selectedUnits ?? []);
+  const explicitUnits = dedupeStrings(input.units ?? []);
+
+  if (overrideUnits.length > 0) {
+    scope.units = overrideUnits;
+  } else if (explicitUnits.length > 0) {
+    scope.units = explicitUnits;
+  } else if (defaultScope?.units.length) {
+    scope.units = [...defaultScope.units];
+  }
+
+  const extraForbidden = dedupeStrings(override?.extraForbiddenTopics ?? []);
+  const mergedForbidden = dedupeStrings([
+    ...(defaultScope?.forbiddenTopics ?? []),
+    ...extraForbidden,
+  ]);
+  if (mergedForbidden.length > 0) {
+    scope.forbiddenTopics = mergedForbidden;
+  }
+  if (extraForbidden.length > 0) {
+    scope.customForbiddenTopics = extraForbidden;
+  }
+
+  const focusNote = (override?.focusNote || "").trim();
+  if (focusNote) {
+    scope.focusNote = focusNote;
+  }
+
+  if (defaultScope?.notes.length) {
+    scope.notes = [...defaultScope.notes];
   }
 
   return Object.keys(scope).length > 0 ? scope : undefined;

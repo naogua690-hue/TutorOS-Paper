@@ -60,6 +60,20 @@ function countEnglishWords(text: string): number {
   return matches ? matches.length : 0;
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchesCustomKeyword(haystack: string, keyword: string): boolean {
+  if (!haystack || !keyword) return false;
+  const kw = keyword.trim();
+  if (kw.length < 2) return false;
+  if (/^[A-Za-z0-9_.\s-]+$/.test(kw)) {
+    return new RegExp(`\\b${escapeRegExp(kw)}\\b`, "i").test(haystack);
+  }
+  return haystack.toLowerCase().includes(kw.toLowerCase());
+}
+
 /**
  * Zero-token deterministic quality advisories (non-blocking).
  * Surfaces practical teacher warnings without ever locking out edit/export.
@@ -69,6 +83,10 @@ export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | nu
   const forbiddenText = (spec?.scope?.forbiddenTopics ?? []).join(" ");
   const forbidPassive = /被动语态/.test(forbiddenText);
   const forbidPresentPerfect = /现在完成时/.test(forbiddenText);
+  const customForbidden = (spec?.scope?.customForbiddenTopics ?? [])
+    .map((k) => k.trim())
+    .filter((k) => k.length >= 2);
+  const customHits = new Map<string, { sectionId: string; places: string[] }>();
 
   let qIndex = 0;
   for (const sec of doc.sections) {
@@ -97,6 +115,17 @@ export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | nu
             sectionId: sec.id,
             message: `「${sec.title}」材料中疑似出现被动语态，与当前禁考范围冲突，建议人工复核。`,
           });
+        }
+      }
+
+      if (customForbidden.length > 0 && grp.passage_body) {
+        for (const kw of customForbidden) {
+          if (matchesCustomKeyword(grp.passage_body, kw)) {
+            const entry = customHits.get(kw) ?? { sectionId: sec.id, places: [] };
+            const label = `「${sec.title}」材料`;
+            if (!entry.places.includes(label)) entry.places.push(label);
+            customHits.set(kw, entry);
+          }
         }
       }
 
@@ -137,6 +166,26 @@ export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | nu
           }
         }
 
+        if (customForbidden.length > 0) {
+          const qText = [
+            q.stem,
+            ...q.options.map((o) => o.text),
+            ...q.subparts.map((sp) => sp.stem),
+            ...q.answers,
+            q.explanation,
+          ]
+            .filter(Boolean)
+            .join(" ");
+          for (const kw of customForbidden) {
+            if (matchesCustomKeyword(qText, kw)) {
+              const entry = customHits.get(kw) ?? { sectionId: sec.id, places: [] };
+              const label = `第 ${qIndex} 题`;
+              if (!entry.places.includes(label)) entry.places.push(label);
+              customHits.set(kw, entry);
+            }
+          }
+        }
+
         if (sec.section_type === "writing" && spec?.subject === "english" && q.answers.length > 0) {
           const wc = countEnglishWords(q.answers.join(" "));
           if (wc > 0 && wc < 55) {
@@ -151,6 +200,22 @@ export function runZeroTokenAdvisories(doc: PaperDocument, spec?: PaperSpec | nu
         }
       }
     }
+  }
+
+  let customIdx = 0;
+  for (const [kw, hit] of customHits.entries()) {
+    customIdx += 1;
+    const where =
+      hit.places.length <= 3
+        ? hit.places.join("、")
+        : `${hit.places.slice(0, 3).join("、")}等 ${hit.places.length} 处`;
+    advisories.push({
+      id: `adv_custom_forbidden_${customIdx}`,
+      code: "suspected_out_of_scope",
+      level: "warning",
+      sectionId: hit.sectionId,
+      message: `${where}疑似命中自定义禁考词「${kw}」，与当前微调范围冲突，建议人工复核。`,
+    });
   }
 
   return advisories;

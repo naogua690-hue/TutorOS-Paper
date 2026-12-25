@@ -548,3 +548,129 @@ test("M3 P2-1: externalAiAttributionHint matches actual Start.tsx reconcile butt
   assert.equal(hint.includes("一键复制补全指令"), false);
   assert.equal(externalAiAttributionHint(0), "");
 });
+
+test("M4 L1: universal primary (1-6) / junior (7-9) / senior (10-12) stage hard ceilings inject cross-stage prohibitions when L2 unit card is absent", () => {
+  // Primary 1-6: no L2 unit card -> automatic primary ceiling
+  const p3Math = buildAuthoringBundle({
+    subjectId: "math",
+    grade: "三年级",
+    requirement: "两位数乘法练习",
+  });
+  assert.equal(p3Math.spec.scope?.stage, "primary");
+  assert.ok(p3Math.spec.scope?.notes?.some((n) => n.includes("小学阶段（1–6年级）")));
+  assert.ok(p3Math.spec.scope?.forbiddenTopics?.some((t) => t.includes("二次函数")));
+  assert.ok(p3Math.externalPrompt.split("【二、")[0].includes("小学阶段（1–6年级）"));
+  assert.ok(p3Math.apiPrompt.split("【二、")[0].includes("小学阶段（1–6年级）"));
+
+  // Junior 7-9 without L2 unit card (e.g., physics or unspecified junior semester) -> automatic junior ceiling
+  const jPhysics = buildAuthoringBundle({
+    subjectId: "physics",
+    grade: "八年级",
+    requirement: "力学基础测验",
+  });
+  assert.equal(jPhysics.spec.scope?.stage, "junior");
+  assert.ok(jPhysics.spec.scope?.notes?.some((n) => n.includes("初中阶段（7–9年级）")));
+  assert.ok(jPhysics.spec.scope?.forbiddenTopics?.some((t) => t.includes("牛顿第二定律")));
+  assert.ok(jPhysics.externalPrompt.includes("牛顿第二定律"));
+  assert.ok(jPhysics.apiPrompt.includes("牛顿第二定律"));
+
+  // Senior 10-12: no L2 unit card -> automatic senior ceiling
+  const s1Math = buildAuthoringBundle({
+    subjectId: "math",
+    grade: "高一",
+    requirement: "函数单调性与奇偶性练习",
+  });
+  assert.equal(s1Math.spec.scope?.stage, "senior");
+  assert.ok(s1Math.spec.scope?.notes?.some((n) => n.includes("普通高中课程标准（10–12年级）")));
+  assert.ok(s1Math.spec.scope?.forbiddenTopics?.some((t) => t.includes("大学微积分")));
+  assert.ok(s1Math.externalPrompt.includes("大学微积分"));
+  assert.ok(s1Math.apiPrompt.includes("大学微积分"));
+});
+
+test("M4 L2: english 7a-9b units and zj_social geography units are complete while preserving notes & forbiddenTopics", () => {
+  const semesters = ["七年级上", "七年级下", "八年级上", "八年级下", "九年级上", "九年级下"];
+  for (const grade of semesters) {
+    const eng = compilePaperSpec({ subjectId: "english", grade, requirement: "" });
+    assert.ok(
+      (eng.spec.scope?.units?.length ?? 0) >= 5,
+      `english ${grade} should have >=5 default units`,
+    );
+    assert.ok(
+      (eng.spec.scope?.forbiddenTopics?.length ?? 0) > 0,
+      `english ${grade} should preserve forbiddenTopics`,
+    );
+    assert.ok(
+      (eng.spec.scope?.notes?.length ?? 0) > 0,
+      `english ${grade} should preserve notes`,
+    );
+
+    const soc = compilePaperSpec({ subjectId: "zj_social", grade, requirement: "" });
+    assert.ok(
+      (soc.spec.scope?.units ?? []).some((u) => u.includes("地理")),
+      `zj_social ${grade} should include geography module unit`,
+    );
+    assert.ok(
+      (soc.spec.scope?.forbiddenTopics?.length ?? 0) > 0,
+      `zj_social ${grade} should preserve forbiddenTopics`,
+    );
+    assert.ok(
+      (soc.spec.scope?.notes?.length ?? 0) > 0,
+      `zj_social ${grade} should preserve notes`,
+    );
+  }
+});
+
+test("M4 L3: scopeOverride compiles into Section 1 of both prompts and scans custom forbidden keywords in zero-token advisory", () => {
+  const bundle = buildAuthoringBundle({
+    subjectId: "math",
+    grade: "八年级上",
+    region: "浙江温州",
+    mode: "综合试卷",
+    examType: "综合试卷",
+    requirement: "",
+    scopeOverride: {
+      selectedUnits: ["三角形与全等", "一次函数基础"],
+      extraForbiddenTopics: ["坐标系旋转", "韦达定理"],
+      focusNote: "侧重全等三角形辅助线入门，暂不考动点综合",
+    },
+  });
+
+  assert.deepEqual(bundle.spec.scope?.units, ["三角形与全等", "一次函数基础"]);
+  assert.ok(bundle.spec.scope?.forbiddenTopics?.includes("坐标系旋转"));
+  assert.ok(bundle.spec.scope?.forbiddenTopics?.includes("韦达定理"));
+  assert.deepEqual(bundle.spec.scope?.customForbiddenTopics, ["坐标系旋转", "韦达定理"]);
+  assert.equal(bundle.spec.scope?.focusNote, "侧重全等三角形辅助线入门，暂不考动点综合");
+
+  const extSec1 = bundle.externalPrompt.split("【二、")[0];
+  const apiSec1 = bundle.apiPrompt.split("【二、")[0];
+  for (const sec1 of [extSec1, apiSec1]) {
+    assert.ok(sec1.includes("考查单元：三角形与全等、一次函数基础"));
+    assert.ok(sec1.includes("坐标系旋转"));
+    assert.ok(sec1.includes("韦达定理"));
+    assert.ok(sec1.includes("重点考查备注：侧重全等三角形辅助线入门，暂不考动点综合"));
+  }
+
+  // Zero-token reconcile advisory detects custom forbidden keywords
+  const docWithForbidden = parsePasteTextOffline(
+    [
+      "标题：八上数学测试",
+      "大题：选择题 | 选择题 | 3",
+      "1. 利用韦达定理求两根之和，下列正确的是（ ）",
+      "A. 1",
+      "B. 2",
+      "C. 3",
+      "D. 4",
+      "答案：A",
+      "解析：略。",
+      "试卷结束",
+    ].join("\n"),
+    { subject_id: "math" },
+  );
+  const rec = reconcileDocument(docWithForbidden.draft, bundle.spec);
+  assert.ok(
+    (rec.advisories ?? []).some(
+      (a) => a.code === "suspected_out_of_scope" && a.message.includes("韦达定理"),
+    ),
+    "reconcile advisories must flag custom forbidden keyword hit",
+  );
+});

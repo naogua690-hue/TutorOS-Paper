@@ -446,6 +446,16 @@ class _Writer:
                 return "#block(width: 100%, breakable: false, above: 9pt)[" + cloze_rows + "]"
             return cloze_rows
 
+        if not n.headers and len(n.rows) == 1 and len(n.rows[0]) == 1 and not n.caption:
+            cell = n.rows[0][0]
+            above = "3pt" if self.profile.compact else "5pt"
+            below = "3pt" if self.profile.compact else "5pt"
+            return (
+                f"#block(width: 100%, breakable: false, sticky: true, stroke: 0.55pt + luma(90), "
+                f"inset: (x: 8pt, y: 5pt), above: {above}, below: {below})["
+                f"#align({cell.align})[{self.inlines(cell.inlines)}]]"
+            )
+
         def cells(rows):
             return array(f"table.cell(colspan: {c.colspan}, rowspan: {c.rowspan}, align: {c.align}, "
                          f"fill: {'luma(236)' if c.is_header or rows is n.headers else 'none'})[{self.inlines(c.inlines)}]"

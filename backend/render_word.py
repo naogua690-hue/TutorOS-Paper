@@ -209,7 +209,7 @@ def _styles(doc, profile: dict) -> None:
             fmt.space_after = Pt(0)
             fmt.line_spacing = Mm(profile["answer_mm"])
             fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    for name in ("TOSCloze", "TOSChoices", "TOSEssay"):
+    for name in ("TOSCloze", "TOSChoices", "TOSEssay", "TOSWordBank"):
         doc.styles.add_style(name, WD_STYLE_TYPE.TABLE)
 
 
@@ -410,6 +410,61 @@ def _strip_leading_passage_label(body: str, label: str) -> str:
     return body
 
 
+_WORD_BANK_LINE_RE = re.compile(r"^(?:备选词(?:库)?|方框选词|选词)\s*[:：]\s*(.+)$")
+
+
+def _format_word_bank_items(raw_items: str) -> str:
+    text = (raw_items or "").strip()
+    if re.search(r"[|｜,，、\u3000]", text):
+        parts = [p.strip() for p in re.split(r"[|｜,，、\u3000]+", text) if p.strip()]
+    else:
+        parts = [p.strip() for p in text.split() if p.strip()]
+    return "   ".join(parts) if parts else text
+
+
+def _word_bank_box(doc, line: str, profile: dict) -> None:
+    """Render a word bank line inside a clean single-cell bordered box."""
+    m = _WORD_BANK_LINE_RE.match(line.strip())
+    body_text = _format_word_bank_items(m.group(1)) if m else line.strip()
+    grid = doc.add_table(rows=1, cols=1, style="TOSWordBank")
+    grid.alignment = WD_TABLE_ALIGNMENT.CENTER
+    grid.autofit = False
+    section = doc.sections[0]
+    width = section.page_width - section.left_margin - section.right_margin
+    grid.columns[0].width = width
+    tblPr = grid._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right"):
+        edge = OxmlElement("w:" + side)
+        for key, value in {"val": "single", "sz": "6", "color": "444444"}.items():
+            edge.set(qn("w:" + key), value)
+        borders.append(edge)
+    tblPr.append(borders)
+    cell_mar = OxmlElement("w:tblCellMar")
+    for side, val in (("top", "70"), ("bottom", "70"), ("left", "140"), ("right", "140")):
+        edge = OxmlElement("w:" + side)
+        edge.set(qn("w:w"), val)
+        edge.set(qn("w:type"), "dxa")
+        cell_mar.append(edge)
+    tblPr.append(cell_mar)
+    row = grid.rows[0]
+    row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+    cell = row.cells[0]
+    cell.width = width
+    cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    p = cell.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = Pt(max(13.0, profile["line_pt"] * 0.9))
+    p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
+    p.paragraph_format.keep_together = True
+    p.paragraph_format.keep_with_next = True
+    label_run = p.add_run("备选词：")
+    label_run.bold = True
+    rich_text(p, _native(body_text, profile))
+
+
 def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict, q_count: int = 0, show_label: bool = True, keep_with_questions: bool = False) -> None:
     if kind == "reading" and show_label:
         label = chr(65 + index)
@@ -442,6 +497,9 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
             lines_in_blk = [s.strip() for s in blk.splitlines() if s.strip()]
             next_is_table = b_idx + 1 < len(blocks) and not isinstance(blocks[b_idx + 1], str)
             for l_idx, line in enumerate(lines_in_blk):
+                if _WORD_BANK_LINE_RE.match(line):
+                    _word_bank_box(doc, line, profile)
+                    continue
                 p = doc.add_paragraph(style="TOSPassage")
                 if kind == "reading":
                     p.paragraph_format.first_line_indent = Pt(2 * profile["body_pt"])
@@ -459,6 +517,9 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
     )
     count = 0
     for pos, line in enumerate(lines):
+        if _WORD_BANK_LINE_RE.match(line):
+            _word_bank_box(doc, line, profile)
+            continue
         role = "Passage"
         is_endnote = False
         if profile.get("numbered_paragraphs"):

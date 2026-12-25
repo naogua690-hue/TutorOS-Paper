@@ -116,3 +116,53 @@ def test_p2_3_cloze_and_multi_passage_reading_flow_naturally_without_orphan_page
     # No near-blank orphan page (<150 chars) anywhere in the middle of the paper
     for idx, txt in enumerate(page_texts[:-1], 1):
         assert len(txt) >= 150, f"Page {idx} is an unexpectedly sparse orphan page ({len(txt)} chars): {txt!r}"
+
+
+def test_word_bank_renders_bordered_box_in_docx_and_pdf():
+    raw = (
+        "标题：选词填空方框回归测试\n"
+        "大题：词汇运用（A. 选词填空） | 填空 | 1\n"
+        "说明：用方框中所给单词的适当形式填空。\n"
+        "材料：\n"
+        "备选词：help | busy | friend | early | play\n\n"
+        "I have a good (1)____ called Eric. He often (2)____ others.\n"
+        "材料结束\n"
+        "1. (1)____\n答案：friend\n解析：名词。\n"
+        "2. (2)____\n答案：helps\n解析：三单。\n"
+        "组结束\n"
+    )
+    doc = parse_paste_text(raw, subject_id="english")["draft"]
+    doc["meta"].update(id="m4_wb_box", revision=1, version_digest="w" * 64, updated_at="2026-12-25T00:00:00Z")
+    mat = to_material(doc, audience="student")
+    docx_bytes = render_word_bytes(mat, "student")
+    parsed = Document(io.BytesIO(docx_bytes))
+
+    wb_tables = [t for t in parsed.tables if getattr(t.style, "style_id", "") == "TOSWordBank"]
+    assert len(wb_tables) == 1
+    assert len(wb_tables[0].rows) == 1 and len(wb_tables[0].columns) == 1
+    cell_text = wb_tables[0].cell(0, 0).text
+    assert "备选词：" in cell_text and "help" in cell_text and "friend" in cell_text
+    tbl_xml = wb_tables[0]._tbl.xml
+    assert "w:tblBorders" in tbl_xml
+    for side in ("w:top", "w:left", "w:bottom", "w:right"):
+        assert side in tbl_xml
+
+    # Also verify PDF bridge keeps the bordered block in Typst compilation & compiles cleanly
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    from backend.word_edition import read_edition
+    from tutoros_typst.ast import RenderProfile
+    from tutoros_typst.compiler.ast_compiler import ASTToTypstCompiler
+
+    with TemporaryDirectory() as tmpdir:
+        edition = read_edition(docx_bytes, Path(tmpdir), "选词填空方框回归测试")
+        compiled = ASTToTypstCompiler.compile(edition.ast, RenderProfile(mode="student_exam", paper="a4", columns=1))
+        assert "stroke: 0.55pt" in compiled.typst_code
+        assert "备选词：" in compiled.typst_code
+
+    pdf_out = render_locked_document(doc, audience="student", fmt="pdf", preset="a4_1", show_binding_line=False)
+    reader = PdfReader(io.BytesIO(pdf_out.content))
+    assert len(reader.pages) == 1
+    pdf_text = reader.pages[0].extract_text() or ""
+    assert "备选词：" in pdf_text and "friend" in pdf_text
+

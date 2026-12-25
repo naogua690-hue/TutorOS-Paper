@@ -11,6 +11,14 @@ export interface GradeScopeRule {
 const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRule>> = {
   english: {
     "7a": {
+      units: [
+        "校园生活与自我介绍（be动词/人称代词）",
+        "家庭与日常作息（一般现在时基础）",
+        "兴趣爱好与社团活动（There be句型/名词单复数）",
+        "饮食健康与购物（可数与不可数名词/some与any）",
+        "自然与动物保护（频率副词/一般现在时三单）",
+        "节日文化与校园活动（现在进行时基础）",
+      ],
       notes: [
         "知识点、词汇与语法严格控制在七年级上册已学范围内，严禁超纲引入七年级下册及八、九年级核心语法。",
       ],
@@ -26,6 +34,14 @@ const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRu
       ],
     },
     "7b": {
+      units: [
+        "校园与社区生活（情态动词can/must/have to）",
+        "出行与方位问路（祈使句/方位介词）",
+        "周末与假期计划（be going to一般将来时）",
+        "童年与过去经历（一般过去时基础）",
+        "人物故事与传统文化（规则与不规则动词过去式）",
+        "旅行见闻与感叹表达（形容词基础/感叹句）",
+      ],
       notes: ["知识点、词汇与语法严格控制在七年级已学范围内。"],
       forbiddenTopics: [
         "现在完成时",
@@ -37,6 +53,14 @@ const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRu
       ],
     },
     "8a": {
+      units: [
+        "学习方法与提建议（should/Why not/How about）",
+        "家乡变化与地理对比（形容词比较级与最高级）",
+        "体育运动与健康习惯（副词比较级/方式副词）",
+        "交通出行与野生动物保护（动词不定式作宾语与目的状语）",
+        "文学故事与人物传记（过去进行时与when/while）",
+        "天气气候与安全常识（情态动词may/might/can表推测与建议）",
+      ],
       notes: [
         "知识点、词汇与语法严格控制在八年级上已学范围内，严禁超纲引入八年级下及九年级核心语法（如现在完成时、被动语态、定语从句）。",
       ],
@@ -50,6 +74,14 @@ const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRu
       ],
     },
     "8b": {
+      units: [
+        "感官体验与人物外貌（系动词feel/look/smell/sound/taste）",
+        "个人经历与旅行故事（现在完成时基础）",
+        "太空探索与科技生活（现在完成时与already/yet/just）",
+        "健康饮食与就医建议（since/for与延续性动词）",
+        "卡通文学与幽默故事（宾语从句基础）",
+        "兴趣爱好与友谊成长（简单句五大基本句型）",
+      ],
       notes: [
         "知识点、词汇与语法严格控制在八年级已学范围内，严禁超纲引入九年级核心语法（如被动语态、定语从句）。",
       ],
@@ -62,6 +94,14 @@ const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRu
       ],
     },
     "9a": {
+      units: [
+        "自然奇观与公共假期（六大基础时态综合/时间状语从句）",
+        "榜样人物与独自生活（原因、结果、让步状语从句）",
+        "博物馆规则与人际沟通（条件状语从句if）",
+        "伟大著作与体育精神（一般现在时与一般过去时被动语态）",
+        "发明创造与科技改变生活（一般将来时被动语态）",
+        "摄影艺术与绿色环保（定语从句初步that/which/who）",
+      ],
       notes: [
         "知识点、词汇与语法严格控制在九年级上册及以前已学范围内，严禁超纲引入高中语法结构与超纲词表。",
       ],
@@ -74,6 +114,13 @@ const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRu
       ],
     },
     "9b": {
+      units: [
+        "旅行见闻与校园教育（名词、冠词、数词与代词总复习）",
+        "社会变迁与生活规则（形容词、副词与情态动词总复习）",
+        "健康生活与餐饮文化（时态语态综合复习）",
+        "语言学习与未来展望（状语从句、宾语从句与定语从句综合）",
+        "初中英语中考综合复习（阅读/完形/语篇填空/书面表达）",
+      ],
       notes: [
         "知识点、词汇与语法严格控制在初中英语课标及中考总复习边界内，严禁超纲引入高中英语语法与超纲词表。",
       ],
@@ -488,6 +535,7 @@ const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRu
       units: [
         "中国近代史八上时段（鸦片战争、近代化探索、辛亥革命、新民主主义革命、抗日战争、人民解放战争）",
         "道德与法治八上（走进社会生活、遵守社会规则、勇担社会责任、维护国家利益）",
+        "中国地理八上（疆域与行政区划、地形地势、气候与河流、自然资源与自然灾害）",
       ],
       notes: [
         "知识范围严格控制在浙江统编八年级上册社会·道德与法治已学内容内，严禁超纲考查八年级下册宪法专章/公民基本权利义务及九年级中国特色社会主义建设、世界史与国情国策模块。",
@@ -503,6 +551,7 @@ const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRu
       units: [
         "道德与法治八下（坚持宪法至上、理解权利义务、人民当家作主/基本制度与国家机构、崇尚法治精神）",
         "中国现代史八下时段（新中国成立、社会主义制度建立、改革开放与中国特色社会主义）",
+        "中国区域地理八下（四大地理区域、北方/南方/西北/青藏地区、浙江乡土地理）",
       ],
       notes: [
         "知识范围严格控制在浙江统编八年级已学内容内，严禁超纲考查九年级国情国策与九年级世界史模块。",
@@ -517,6 +566,7 @@ const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRu
       units: [
         "道德与法治九上（富强与创新、民主与法治、文明与家园、和谐与梦想）",
         "世界古代史与世界近代史（古代文明、文艺复兴、新航路开辟、早期资产阶级革命、工业革命、马克思主义诞生）",
+        "世界区域地理与人地协调（大洲地区特征、资源环境与可持续发展）",
       ],
       notes: [
         "知识范围严格控制在浙江统编九年级上册及以前已学内容内，严禁超纲考查九年级下册世界现代史（一战/二战/冷战/多极化）及高中思想政治、高中历史选修内容。",
@@ -532,6 +582,7 @@ const JUNIOR_HIGH_SCOPES: Record<string, Record<JuniorHighSemester, GradeScopeRu
       units: [
         "道德与法治九下（我们共同的世界、世界舞台上的中国、走向未来的少年）",
         "世界现代史九下时段（一战、二战、冷战后世界格局）",
+        "地理模块中考总复习（经纬网与地图判读、中国与世界区域地理综合）",
         "初中社会·道德与法治中考总复习",
       ],
       notes: [

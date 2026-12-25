@@ -50,6 +50,9 @@ export function renderApiPrompt(
   if (spec.scope?.forbiddenTopics?.length) {
     lockLines.push(`严禁超纲语法/知识点：${spec.scope.forbiddenTopics.join("、")}`);
   }
+  if (spec.scope?.focusNote?.trim()) {
+    lockLines.push(`重点考查备注：${spec.scope.focusNote.trim()}`);
+  }
   if (spec.referenceMaterial) {
     lockLines.push("【参考原题 / 素材】\n" + spec.referenceMaterial);
   }

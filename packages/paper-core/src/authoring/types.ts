@@ -35,10 +35,19 @@ export type ReconcileStatus =
 
 export type RepairScope = "question" | "group" | "section";
 
+export interface ScopeOverride {
+  selectedUnits?: string[];
+  extraForbiddenTopics?: string[];
+  focusNote?: string;
+}
+
 export interface PaperSpecScope {
+  stage?: "primary" | "junior" | "senior";
   edition?: string;
   units?: string[];
   forbiddenTopics?: string[];
+  customForbiddenTopics?: string[];
+  focusNote?: string;
   notes?: string[];
 }
 
@@ -181,6 +190,8 @@ export interface AuthoringInput {
   requirement: string;
   referenceMaterial?: string;
   units?: string[];
+  /** Optional teacher fine-tuning overrides (L3): selected units, extra forbidden topics, and focus note. */
+  scopeOverride?: ScopeOverride;
   targetTotal?: number;
   /** Teacher-confirmed explicit sections (highest precedence). */
   explicitSections?: PaperSpecSection[];

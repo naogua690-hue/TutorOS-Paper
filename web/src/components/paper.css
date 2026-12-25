@@ -529,6 +529,34 @@
 .blueprintNote {margin:0;font-size:12px;color:#746444;line-height:1.45}
 .blueprintConflict {margin:0;font-size:12px;color:#9b2c1d;background:#fef3f2;border-left:3px solid #d92d20;padding:4px 8px;border-radius:3px;line-height:1.45}
 
+/* V1.1 M4: Default-collapsed scope fine-tuning strip */
+.blueprintStrip.is-scope-only {padding:7px 11px;gap:4px}
+.scopeTuneBar {display:grid;gap:8px}
+.scopeTuneBar.has-divider {padding-top:6px;border-top:1px dashed #dfd0a8}
+.scopeTuneHead {display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.scopeSummaryText {font-size:12px;color:#5a4e36;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
+.scopeSummaryText.is-custom {color:#174f40;font-weight:600}
+.desk .scopeTuneToggle:not(.btn) {flex:0 0 auto;padding:2px 8px;border-radius:5px;border:1px solid #d3c297;background:#fffdf6;color:#2c4d45;font-size:12px;font-weight:600;white-space:nowrap}
+.desk .scopeTuneToggle:not(.btn):hover {background:#e8f1ee;border-color:#9fc0b5;color:#14493c}
+.scopeTunePanel {display:grid;gap:9px;padding-top:6px;border-top:1px solid #eadec0}
+.scopeField {display:grid;gap:5px}
+.scopeFieldLabel {font-size:12px;font-weight:600;color:#4a3f2d;display:grid;gap:4px}
+.scopeFieldLabel input {width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #d5c59c;border-radius:5px;background:#fff;font-size:12.5px;font-weight:400;color:#2e281d}
+.scopeUnitChips {display:flex;flex-wrap:wrap;gap:5px}
+.desk .scopeUnitChip:not(.btn) {display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;border:1px solid #d5c6a1;background:#fffdf6;color:#5c5240;font-size:11.5px;line-height:1.4;max-width:100%;text-align:left;white-space:normal}
+.desk .scopeUnitChip:not(.btn).is-selected {border-color:#8fb1a7;background:#e5efeb;color:#14493c;font-weight:600}
+.scopeTagList {display:flex;flex-wrap:wrap;gap:5px}
+.scopeForbiddenTag {display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;border:1px solid #e3b2a5;background:#fef3f2;color:#8a2c1d;font-size:11.5px;line-height:1.4;max-width:100%}
+.desk .scopeForbiddenTag button:not(.btn) {border:0;background:none;padding:0 2px;color:#8a2c1d;font-size:13px;line-height:1;cursor:pointer}
+.scopeTagInputRow {display:flex;gap:6px;align-items:center}
+.scopeTagInputRow input {flex:1 1 auto;min-width:0;padding:5px 8px;border:1px solid #d5c59c;border-radius:5px;background:#fff;font-size:12.5px;color:#2e281d}
+.desk .scopeAddBtn:not(.btn) {flex:0 0 auto;padding:5px 10px;border-radius:5px;border:1px solid #9fc0b5;background:#e5efeb;color:#14493c;font-size:12px;font-weight:600;white-space:nowrap}
+.desk .scopeAddBtn:not(.btn):disabled {opacity:0.45;cursor:not-allowed}
+.scopeTuneFoot {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px dashed #e6d8b3}
+.scopeTuneFoot small {font-size:11.5px;color:#74674f}
+.desk .scopeResetBtn:not(.btn) {padding:2px 8px;border-radius:5px;border:1px solid #d5c59c;background:#fffdf6;color:#5a4d36;font-size:12px}
+.desk .scopeResetBtn:not(.btn):disabled {opacity:0.45;cursor:not-allowed}
+
 .reconcileBar {margin:0 0 14px;padding:10px 12px;border-radius:7px;border:1px solid #dfd3b0;background:#fbf8ef;text-align:left;display:grid;gap:8px}
 .reconcileBar.is-complete {border-color:#abefc6;background:#ecfdf3}
 .reconcileBar.is-incomplete_draft {border-color:#fedf89;background:#fffbeb}
@@ -558,6 +586,8 @@
 @media screen and (max-width:540px){
   .blueprintStrip {padding:8px}
   .desk .blueprintChip:not(.btn) {font-size:11.5px;padding:2px 7px}
+  .scopeSummaryText {white-space:normal;font-size:11.5px}
+  .scopeTagInputRow {flex-wrap:wrap}
   .reconcileBar {padding:9px}
   .desk .reconcileIssueActions button:not(.btn) {flex:1 1 auto;text-align:center}
 }
