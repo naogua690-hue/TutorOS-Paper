@@ -403,6 +403,15 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                 lines.append("组结束")
         if number:
             result = {"text": "\n".join(lines)}
+            prior = limits.get("priorPassages") if isinstance(limits, dict) else None
+            if isinstance(prior, str) and prior and limits.get("fragment") is True:
+                from backend.quality.vocabulary import vocabulary_leaks
+                from backend.text_parser import parse_paste_text
+
+                draft = parse_paste_text(result["text"], subject_id="english")["draft"]
+                hits = vocabulary_leaks(draft, prior)
+                if hits:
+                    result["vocabulary_leaks"] = sorted({w for h in hits for w in (h.target, h.source)})
             for key, actual, unit in (("count", number, "题"), ("points", score, "分")):
                 requested = target.get(key)
                 confirmed = limits.get(key) if isinstance(limits, dict) else None

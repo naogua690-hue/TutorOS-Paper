@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {planPaper,unitPrompt,type PaperJob} from "../../../../packages/paper-core/src/generation/planner";
-import {assemble,checkUnit} from "../../../../packages/paper-core/src/generation/assembler";
+import {assemble,checkUnit,priorEnglishPassages} from "../../../../packages/paper-core/src/generation/assembler";
 import {execute,requestUnit} from "../../../../packages/paper-core/src/generation/executor";
 import type {PaperSpec} from "../../../../packages/paper-core/src/authoring";
 
@@ -72,7 +72,12 @@ export function Batch({spec,canStart,connected,busy,working,review}:{
       await execute(copy,async (_,signal)=>{
         const saved=restore();
         if(saved && (saved.id!==j.id || saved.results.length!==copy.results.length)) throw Error("进度已变化，请刷新页面。");
-        const text=await requestUnit(unitPrompt(copy),copy.spec.subject,signal);
+        const text=await requestUnit(unitPrompt(copy),copy.spec.subject,signal,priorEnglishPassages(copy),()=>{
+          if(copy.vocabularyRetryUsed || superseded.current) return false;
+          copy.vocabularyRetryUsed=true;
+          save({...copy});
+          return !superseded.current;
+        },setRaw);
         signal.throwIfAborted();
         setRaw(text);
         const accepted=checkUnit(copy,text);

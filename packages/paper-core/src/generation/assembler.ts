@@ -13,6 +13,17 @@ function segmentBody(raw:string) {
   return text.slice(0,end.index).trimEnd();
 }
 
+// Only local validation needs the full passages. Never append these to the LLM prompt.
+export function priorEnglishPassages(job: PaperJob): string {
+  if (job.spec.subject !== "english" ||
+      !["word_bank", "fill", "spelling", "vocabulary"].includes(job.spec.sections[job.results.length].type)) return "";
+  return job.results.flatMap((text, i) => {
+    if (!["reading", "task_reading", "cloze"].includes(job.spec.sections[i].type)) return [];
+    const {draft} = parsePasteTextOffline(segmentBody(text), {subject_id: "english"});
+    return draft.sections.flatMap(s => s.groups.map(g => g.passage_body));
+  }).join("\n");
+}
+
 export function checkUnit(job:PaperJob,text:string) {
   const unit=job.plan[job.results.length];
   const {draft}=parsePasteTextOffline(segmentBody(text),{subject_id:job.spec.subject});

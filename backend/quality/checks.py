@@ -13,6 +13,7 @@ from backend.quality.duplicates import (
     _section_has_shared_passage,
     stem_similarity,
 )
+from backend.quality.vocabulary import vocabulary_leaks
 from backend.quality.language import (
     _is_passage_blank_placeholder_stem,
     has_missing_english_essay_scaffold,
@@ -78,6 +79,12 @@ def check_paper(
             if "$$" not in text and not re.search(r"\\[A-Za-z]+", text):
                 return []
         return check_math_syntax(text)
+
+    # Imported and saved papers remain exportable. New batch generation blocks these hits.
+    for hit in vocabulary_leaks(doc):
+        add_issue("warning", "vocabulary_leak", hit.question, "answers",
+                  f"第 {hit.number} 题答案 {hit.target} 与前文《{hit.title}》中的 {hit.source} 同词或同根，请换词。",
+                  hit.number, hit.group)
 
     if doc.get("unparsed_blocks"):
         for idx, ub in enumerate(doc["unparsed_blocks"]):

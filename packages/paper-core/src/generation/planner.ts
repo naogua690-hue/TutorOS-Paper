@@ -2,7 +2,7 @@ import {renderApiPrompt,renderExternalPrompt,resolveMethods,summarizePaperSpec,t
 import {createJob,type Job} from "./jobs.ts";
 
 type Unit={index:number;title:string;count:number;points:number};
-export type PaperJob=Job<Unit,string> & {spec:PaperSpec;id:string};
+export type PaperJob=Job<Unit,string> & {spec:PaperSpec;id:string;vocabularyRetryUsed?:boolean};
 
 export function planPaper(input:PaperSpec):PaperJob {
   const spec=structuredClone(input);
@@ -12,7 +12,25 @@ export function planPaper(input:PaperSpec):PaperJob {
   return {...createJob<Unit,string>(units),spec,id:crypto.randomUUID()};
 }
 
-export function extractPriorSummary(results: string[]): string {
+// English units need topic cues and vocabulary, not every earlier explanation.
+function englishSummary(results: string[], vocabulary: boolean) {
+  const words = new Set<string>();
+  const topics: string[] = [];
+  for (const raw of results) {
+    for (const block of raw.matchAll(/^材料[:：]([\s\S]*?)(?=^材料结束|^\d+[.．、]\s|(?![\s\S]))/gm)) {
+      const terms = (block[1].toLowerCase().match(/[a-z]{3,}/g) ?? [])
+        .filter(w => !/^(the|and|not|you|her|him|his|she|our|for|but|are|was|has|had|did|can|how|who|its|all|out|too|this|that|with|from|they|have|were|will|what|when|their|there|then|some|about|would|your|them|into|which|could|after|also)$/.test(w));
+      if (terms.length) topics.push([...new Set(terms)].slice(0, 6).join(" "));
+      if (vocabulary) for (const word of terms) words.add(word);
+    }
+    for (const m of raw.matchAll(/^(?:参考)?答案[:：]\s*([a-z]{3,})[ \t]*$/gim)) words.add(m[1].toLowerCase());
+  }
+  const cues = [...new Set([...topics.join(" ").split(" "), ...words])].filter(Boolean);
+  return cues.length ? "\n前文主题与禁复现词（避开同根词）：" + cues.slice(0, vocabulary ? 500 : 55).join(" ") : "";
+}
+
+export function extractPriorSummary(results: string[], english = false, vocabulary = false): string {
+  if (english) return englishSummary(results, vocabulary);
   const sections = results.map(raw => {
     const passages: Set<string>[] = [new Set()];
     let topics = passages[0];
@@ -43,7 +61,7 @@ export function extractPriorSummary(results: string[]): string {
         for (const m of line.matchAll(/(?:^|\s)([A-H])[.．、)）]\s*(.*?)(?=\s+[A-H][.．、)）]|$)/g)) options.set(m[1], m[2]);
       } else if (line && !/^(组结束|材料结束|评分[:：])/.test(line)) {
         for (const word of line.match(/[A-Za-z]{4,}|[\u4e00-\u9fff]{2,10}|\d+(?:[.+*/=<>-]\d+)*/g) ?? []) {
-          if (!/^(this|that|with|from|they|have|were|材料)$/i.test(word)) topics.add(word);
+          if (!/^(the|and|not|you|her|him|his|she|our|for|but|are|was|has|had|did|can|how|who|its|all|out|too|this|that|with|from|they|have|were|材料)$/i.test(word)) topics.add(word);
         }
       }
     }
@@ -56,7 +74,7 @@ export function extractPriorSummary(results: string[]): string {
 
 export function unitPrompt(job:PaperJob,external=false) {
   const {index,points}=job.plan[job.results.length];
-  const priorNote = job.results.length > 0 ? extractPriorSummary(job.results) : "";
+  const priorNote = job.results.length > 0 ? extractPriorSummary(job.results, job.spec.subject === "english", ["word_bank", "fill", "spelling", "vocabulary"].includes(job.spec.sections[index].type)) : "";
   const spec={...job.spec,fullSectionCount:job.spec.sections.length,sections:[job.spec.sections[index]],targetTotal:points,
     requirement:job.spec.requirement+priorNote+"\n以上为全卷背景。只生成下列大题，题号从 1 开始，不输出其他大题。"};
   return (external?renderExternalPrompt:renderApiPrompt)(spec,summarizePaperSpec(spec),resolveMethods(spec));

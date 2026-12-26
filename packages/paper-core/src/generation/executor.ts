@@ -29,14 +29,33 @@ export async function execute<T,R>(
   }
 }
 
-export async function requestUnit(prompt:string,subject_id:string,signal:AbortSignal):Promise<string> {
+async function fetchUnit(prompt:string, subject_id:string, signal:AbortSignal, priorPassages:string) {
+  signal.throwIfAborted();
   const res=await fetch("/api/ai/generate",{
     method:"POST",signal:AbortSignal.any([signal,AbortSignal.timeout(300000)]),
     headers:{"Content-Type":"application/json","X-Paper-Action":"generate"},
-    body:JSON.stringify({prompt,subject_id,authoring_v2:true,limits:{fragment:true}})
+    body:JSON.stringify({prompt,subject_id,authoring_v2:true,limits:{fragment:true, priorPassages:priorPassages || undefined}})
   });
   const data=await res.json();
   if (!res.ok || data.clarify || data.truncated || !data.text?.trim())
     throw Error(data.clarify || data.detail || "未收到完整试题，请检查要求后重试。");
-  return data.text;
+  return {text: data.text as string, words: (data.vocabulary_leaks ?? []) as string[]};
+}
+
+export async function requestUnit(
+  prompt:string, subject_id:string, signal:AbortSignal,
+  priorPassages = "", reserveRetry?: () => boolean, preserveDraft?: (text:string) => void,
+):Promise<string> {
+  const first = await fetchUnit(prompt, subject_id, signal, priorPassages);
+  if (!first.words.length) return first.text;
+  signal.throwIfAborted();
+  preserveDraft?.(first.text);
+  if (reserveRetry?.()) {
+    const instruction = "\n仅重出本段，保持题量和分值。答案及词库禁用以下词及其同根变形：" + first.words.join(", ");
+    const retry = await fetchUnit(prompt + instruction, subject_id, signal, priorPassages);
+    if (!retry.words.length) return retry.text;
+    preserveDraft?.(retry.text);
+    throw Error("重出后仍与前文重复，请人工换词：" + retry.words.join(", "));
+  }
+  throw Error("答案与前文重复，请人工换词：" + first.words.join(", "));
 }
