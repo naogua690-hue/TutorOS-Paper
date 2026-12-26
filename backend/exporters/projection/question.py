@@ -80,7 +80,11 @@ def _project_question(
         if lines == 0:
             payload["answer_area"] = {"kind": "none", "lines": 0}
         else:
-            area_kind = "working" if subject_id in _MATH_BRANCH_SUBJECTS else "lines"
+            from backend.print_rules import needs_working_prefix, print_profile
+            task = dict(q, section_title=sec.get("title"), payload=payload)
+            area_kind = "working" if needs_working_prefix(
+                task, sec.get("section_type"), print_profile(subject_id)
+            ) else "lines"
             payload["answer_area"] = {"kind": area_kind, "lines": lines}
 
     blank_widths = _blank_widths_for_question(q, uniform_blank_width)

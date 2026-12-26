@@ -7,9 +7,7 @@ from backend.docx_helpers import unescape_literal_newlines
 from backend.text_parser import split_outside_math, strip_rubric_prefix
 
 
-_INLINE_BLANK_TOKEN_RE = re.compile(
-    r"(?:[（(](\d+)[)）]\s*[＿_]{2,}|[＿_]{2,}(\d+)[＿_]{2,}|\[\[(\d+)\]\])"
-)
+from backend.domain.slots import TOKEN as _INLINE_BLANK_TOKEN_RE
 
 
 def _extract_cloze_answer_text(q: dict) -> str:
@@ -33,7 +31,7 @@ def _extract_cloze_answer_text(q: dict) -> str:
     return raw_ans
 
 
-def _auto_blank_cloze_passage(passage_text: str, questions: list, sec_name: str) -> tuple[str, list[str]]:
+def _auto_blank_cloze_passage(passage_text: str, questions: list, sec_name: str, first: int = 1) -> tuple[str, list[str]]:
     """Deterministically replace unblanked cloze answer words with (k)____ in question order."""
     if not passage_text or not questions:
         return passage_text, []
@@ -49,8 +47,9 @@ def _auto_blank_cloze_passage(passage_text: str, questions: list, sec_name: str)
     filled_slots: list[int] = []
     missing_slots: list[int] = []
 
+    start = first if existing_nums and min(existing_nums) >= first else 1
     for idx, q in enumerate(questions):
-        slot = idx + 1
+        slot = idx + start
         if slot in existing_nums:
             m_exist = re.search(
                 rf"(?:[（(]{slot}[)）]\s*[＿_]{{2,}}|[＿_]{{2,}}{slot}[＿_]{{2,}}|\[\[{slot}\]\])",
@@ -78,12 +77,14 @@ def _auto_blank_cloze_passage(passage_text: str, questions: list, sec_name: str)
         blocked_spans = [m.span() for m in _INLINE_BLANK_TOKEN_RE.finditer(updated)]
 
         def _find_after_cursor(flags: int):
+            limit = _INLINE_BLANK_TOKEN_RE.search(updated, cursor)
             for match in re.finditer(pat, updated, flags):
                 if match.start() < cursor:
                     continue
                 if any(not (match.end() <= bs or match.start() >= be) for bs, be in blocked_spans):
                     continue
-                return match
+                if not limit or match.end() <= limit.start():
+                    return match
             return None
 
         hit = _find_after_cursor(0) or _find_after_cursor(re.IGNORECASE)

@@ -2,12 +2,33 @@
 from __future__ import annotations
 
 from PIL import Image, ImageOps
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.opc.part import Part
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from lxml import etree
+from backend.figures.quantities import native_svg
 from backend.figures.overlay import composite
 from backend.diagrams import verify_image_bytes
 from backend.exporters.word.common import ImageResolver
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Mm
 from io import BytesIO
+
+
+def _attach_vector(p, pic, svg):
+    # Office 2016+ reads the SVG extension. Older Word keeps the PNG fallback.
+    package = p.part.package
+    name = package.next_partname("/word/media/quantity%d.svg")
+    rel = p.part.relate_to(Part(name, "image/svg+xml", svg, package), RT.IMAGE)
+    extensions = OxmlElement("a:extLst")
+    ext = OxmlElement("a:ext")
+    ext.set("uri", "{96DAC541-7B7A-43D3-8B79-37D633B846F1}")
+    namespace = "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
+    node = etree.SubElement(ext, "{%s}svgBlip" % namespace, nsmap={"asvg": namespace})
+    node.set(qn("r:embed"), rel)
+    extensions.append(ext)
+    pic._inline.graphic.graphicData.pic.blipFill.blip.append(extensions)
 
 
 def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: bool = False, ultra_compact: bool = False) -> None:
@@ -32,5 +53,8 @@ def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: b
             target_w *= 95.0 / target_h
         pic = p.add_run().add_picture(BytesIO(raw), width=Mm(target_w))
         pic._inline.docPr.set("descr", block.get("alt", "题图"))
+        svg = native_svg(raw)
+        if svg:
+            _attach_vector(p, pic, svg)
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.keep_together = True

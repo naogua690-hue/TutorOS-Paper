@@ -1,4 +1,4 @@
-import {computeNumbering,knownQuestionScore} from "../numbering.ts";
+import {computeNumbering,knownQuestionScore, PASSAGE_BLANK_RE} from "../numbering.ts";
 import {parsePasteTextOffline} from "../parser.ts";
 import type {PaperJob} from "./planner.ts";
 import type {PaperDocument} from "../types.ts";
@@ -49,6 +49,20 @@ export function checkUnit(job:PaperJob,text:string) {
     throw Error("共享材料数量或组内题数不符，请完整回填。");
   if (passages.some((g,i)=>g.wordBankSize && g.wordBankSize!==actual[i]?.word_bank?.length))
     throw Error("备选词库不完整，请核对词数。");
+  if (groups.some(g => g.hasPassage) && numberedPassages.has(section.type)) {
+    const offset = job.plan.slice(0, unit.index).reduce((n, u) => n + u.count, 0);
+    for (const group of actual) {
+      const first = refs.questions.findIndex(r => r.question.id === group.questions[0]?.id) + 1;
+      const numbers = [...group.passage_body.matchAll(PASSAGE_BLANK_RE)].map(m => Number(m[1] || m[2] || m[3]));
+      const coversAll = ["cloze", "grammar", "word_bank"].includes(section.type);
+      if (coversAll && numbers.length !== group.questions.length)
+        throw Error(unit.title + " 的正文空数和组内题数不一致，请核对空位。");
+      const valid = (start:number) => numbers.every((n,i) =>
+        n >= start && n < start + group.questions.length && (!i || numbers[i-1] < n));
+      if (!valid(first) && !valid(first + offset))
+        throw Error(unit.title + " 的正文空号有重复、越界或错序，请核对空位。");
+    }
+  }
   return text;
 }
 
@@ -59,21 +73,21 @@ function cleanAssembledTitle(text: string): string {
   );
 }
 
+const numberedPassages = new Set(["grammar", "word_bank", "cloze", "task_reading", "fill", "translation"]);
+
 function shiftSegmentBlankMarkers(text: string, offset: number, unitCount: number): string {
-  if (offset <= 0 || unitCount <= 0) return text;
-  // Only shift when the segment uses 1-based blank markers like (1)____ or ____(1)
-  const hasOneBased =
-    /[（(]\s*1\s*[）)]\s*_{2,}/.test(text) || /_{2,}\s*[（(]\s*1\s*[）)]/.test(text);
-  if (!hasOneBased) return text;
-  let out = text.replace(/([（(]\s*)(\d{1,2})(\s*[）)]\s*_{2,})/g, (m, pre, numStr, post) => {
-    const k = Number(numStr);
-    return k >= 1 && k <= unitCount ? `${pre}${k + offset}${post}` : m;
+  if (!offset) return text;
+  const material = /^材料[：:]([\s\S]*?)(?=^材料结束\s*$)/gm;
+  const ids = new Set([...text.matchAll(material)].flatMap(block =>
+    [...block[1].matchAll(PASSAGE_BLANK_RE)].map(m => Number(m[1] || m[2] || m[3]))));
+  // Preserve global numbering and unrelated numbers in the explanation, key and subquestions.
+  if (!ids.has(1) || [...ids].some(n => n > unitCount)) return text;
+  const shift = (s:string) => s.replace(PASSAGE_BLANK_RE, (m, a, b, c) => {
+    const n = Number(a || b || c);
+    return ids.has(n) ? m.replace(/\d+/, String(offset + n)) : m;
   });
-  out = out.replace(/(_{2,}\s*[（(]\s*)(\d{1,2})(\s*[）)])/g, (m, pre, numStr, post) => {
-    const k = Number(numStr);
-    return k >= 1 && k <= unitCount ? `${pre}${k + offset}${post}` : m;
-  });
-  return out;
+  return text.replace(material, shift)
+    .replace(/^(\d+[.．、]\s*)([^\n]*)$/gm, (_, prefix, stem) => prefix + shift(stem));
 }
 
 export function assemble(job:PaperJob) {
@@ -97,7 +111,10 @@ export function assemble(job:PaperJob) {
         for(let j=1;j<m[2].length;j++) chars[at+m[1].length+j]="";
       }
     }
-    return shiftSegmentBlankMarkers(chars.join(""),offset,questions.length);
+    const section = job.spec.sections[i];
+    return numberedPassages.has(section.type) && section.groups.some(g => g.hasPassage)
+      ? shiftSegmentBlankMarkers(chars.join(""),offset,questions.length)
+      : chars.join("");
   }).join("\n");
 }
 

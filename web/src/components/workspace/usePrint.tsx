@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import type { ExportFormat } from "../../../../contracts/types";
 import { ApiError, exportPaper, type UnreadyP0Item } from "../../api";
 import { collectSingleQuestionGateIssues } from "../../../../packages/paper-core/src/authoring/reconcile";
-import { projectDocumentForAudience } from "../../../../packages/paper-core/src/filter";
+import { hasTeacherSection, projectDocumentForAudience } from "../../../../packages/paper-core/src/filter";
 import { saveOrShareFile } from "../../nativeExport";
 import { type P0BlockItem } from "./printIdentity";
 import type { usePaperHistory } from "./usePaperHistory";
@@ -77,6 +77,10 @@ export function usePrint(
   }, [doc, issues]);
 
   function beforePrint(run: (allowUnready?: boolean) => void, actionLabel = "导出/打印"){
+    if (hasTeacherSection(doc)) {
+      setStatusError("参考答案区或听力稿混入题目，请先分卷再导出。");
+      return;
+    }
     if (p0UnreadyItems.length > 0) {
       setP0BlockModal({
         items: p0UnreadyItems,

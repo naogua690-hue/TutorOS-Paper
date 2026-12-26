@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import re
+from backend.domain.slots import cloze_collision, direction_for, exceeds_limit, resolve
+from backend.figures.construction import right_triangle_from_text
+from backend.figures.normalize import canonical_kind
 from backend.generation.fields import field
 from backend.generation.illustrations import _synthesize_stats_diagram_from_passage
 from backend.generation.json_repair import _loads_json_tolerant
@@ -186,6 +189,12 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                 and prev_section_base_pts is not None
                 and abs(sec_points_num - prev_section_base_pts) > 0.001
             )
+            slots = resolve(_strip_passage_wrappers(section.get("passage") or ""), questions, number + 1, kind)
+            warnings.extend(f"大题“{sec_name}”：{msg}。" for msg in slots.errors)
+            calibrated = direction_for(kind, sec_instr, questions, slots, number + 1)
+            if calibrated != sec_instr and not (kind == "grammar" and re.search("每空(?:只|仅)?(?:填|限填|填入|限)?(?:一|1)(?:个)?(?:单)?词", raw_req)):
+                sec_instr = calibrated
+                warnings.append(f"大题“{sec_name}”作答说明已按题目与空位校正，请核对。")
             if not is_merged_continuation:
                 emit_sec_name = base_sec_name if (label_match and kind in _MERGEABLE_GROUP_TYPES) else sec_name
                 lines.append("大题：" + emit_sec_name + " | " + _SECTION_TYPE_LABELS.get(kind, kind) + " | " + field(points))
@@ -193,11 +202,11 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                     lines.append("说明：" + sec_instr)
                 prev_section_base_pts = sec_points_num if bool(section.get("passage")) else None
             prev_section_group_key = cur_group_key if bool(section.get("passage")) else None
-            passage_text = _strip_passage_wrappers(section.get("passage")) if section.get("passage") else ""
+            passage_text = slots.body
             if passage_text and passage_tag and not re.match(rf"^(?:{re.escape(passage_tag)}|Passage\s+[A-E]|[A-E]\s*[:：.])", passage_text, re.I):
                 passage_text = f"{passage_tag}\n{passage_text}"
             if kind == "cloze" and passage_text and questions:
-                passage_text, cloze_notes = _auto_blank_cloze_passage(passage_text, questions, sec_name)
+                passage_text, cloze_notes = _auto_blank_cloze_passage(passage_text, questions, sec_name, first=number + 1)
                 warnings.extend(cloze_notes)
             if passage_text and questions:
                 passage_text, break_notes = _strip_classical_break_punctuation(passage_text, questions, sec_name)
@@ -210,16 +219,12 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                 syn_spec, cleaned_passage = _synthesize_stats_diagram_from_passage(passage_text, sec_stems_preview)
                 if syn_spec is not None:
                     raw_sec_diag = syn_spec
-                    passage_text = cleaned_passage
                     synthesized_diag_note = f"大题“{sec_name}”材料引用图表但缺 diagram，已自动合成{syn_spec['kind']}统计图。"
             bank = section.get("word_bank")
             if kind == "word_bank" and passage_text and isinstance(bank, list) and bank:
                 if not re.match(r"^(备选词|方框选词|选词|word bank)", passage_text, re.I):
                     lines.append("备选词：" + " | ".join(field(item) for item in bank))
-            if passage_text:
-                lines.extend(["材料：", passage_text, "材料结束"])
-            if synthesized_diag_note:
-                warnings.append(synthesized_diag_note)
+            passage_position = len(lines)
             sec_diagram_item = None
             has_sec_passage_img = False
             if raw_sec_diag is not None and raw_sec_diag != "":
@@ -249,6 +254,11 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                         has_sec_passage_img = True
                     else:
                         sec_diagram_item = sec_imgs
+            if synthesized_diag_note and has_sec_passage_img:
+                warnings.append(synthesized_diag_note)
+                passage_text = cleaned_passage
+            if passage_text:
+                lines[passage_position:passage_position] = ["材料：", passage_text, "材料结束"]
             # Detect exact section-total-in-section.points mistake when model wrote explicit per-question rubrics.
             inferred_q_points: dict[int, float] = {}
             if (
@@ -312,11 +322,12 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                 q_expl = field(q.get("explanation"))
                 if not q_answer:
                     warnings.append(f"第 {number} 题缺答案。")
-                elif "每空一词" in sec_instr and not q.get("options"):
-                    words = sum(len(v.split()) for v in q_answer.split("|"))
-                    slots = len(re.findall(r"_{2,}", q_stem))
-                    if slots and words > slots:
-                        warnings.append(f"第 {number} 题的答案词数超过空格数，请核对作答要求。")
+                elif not q.get("options") and exceeds_limit(
+                    kind, sec_name, sec_instr, q_stem, q_answer.split("|"), slots.entries.get(q_idx)
+                ):
+                    warnings.append(f"第 {number} 题的答案词数超过空格数，请核对作答要求。")
+                if kind == "cloze" and cloze_collision(passage_text, slots.entries.get(q_idx), q):
+                    warnings.append(f"第 {number} 题代回短文后冠词重复，请核对答案键。")
                 if not q.get("options"):
                     if repeated_boundary(q_stem, q_answer):
                         warnings.append(f"第 {number} 题答案末尾与空后单词重复，请核对。")
@@ -328,7 +339,7 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                 has_shared_img = bool(sec_diagram_item is not None or has_sec_passage_img)
                 if raw_q_diag is not None and raw_q_diag != "":
                     diag_kind = (
-                        str(raw_q_diag.get("kind") or "").strip().lower()
+                        canonical_kind(raw_q_diag)
                         if isinstance(raw_q_diag, dict)
                         else ""
                     )
@@ -354,7 +365,13 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                     )
                     warnings.extend(q_notes)
                     if not q_imgs and not has_shared_img:
-                        q_stem = re.sub(r"^如图(?:所示)?[，,、]\s*", "", q_stem)
+                        # A reconstructed diagram is evidence only for its own known points.
+                        # Never erase a required figure reference just because rendering failed.
+                        if re.match(r"^如图(?:所示)?[，,、]", q_stem) and not q.get("subparts"):
+                            geometry = right_triangle_from_text(q_stem)
+                            if geometry and not re.search(r"[D-Z]|阴影|图中|图上|看图|读图", q_stem.replace("Rt", "")):
+                                q_stem = re.sub(r"^如图(?:所示)?[，,、]\s*", "", q_stem)
+                        warnings.append(f"第 {number} 题配图未保存，请核对题面是否可独立作答。")
                 warnings.extend(lint_student_question(number, q_stem, kind, sec_instr))
                 lines.append(f"{number}. " + q_stem)
                 raw_subparts = q.get("subparts")
@@ -411,6 +428,10 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                 draft = parse_paste_text(result["text"], subject_id="english")["draft"]
                 hits = vocabulary_leaks(draft, prior)
                 if hits:
+                    result["vocabulary_retry_eligible"] = all(
+                        re.search("拼写|首字母", str(s.get("title") or ""))
+                        and s.get("section_type") != "word_bank" for s in draft["sections"]
+                    )
                     result["vocabulary_leaks"] = sorted({w for h in hits for w in (h.target, h.source)})
             for key, actual, unit in (("count", number, "题"), ("points", score, "分")):
                 requested = target.get(key)

@@ -9,9 +9,10 @@ import {
   isTrueFalseQuestion,
   mapTfAnswerFromOptions,
   normalizeTrueFalseStem,
+  passageHasInlineBlanks,
   stripLeadingSectionNumeral,
 } from "./constants.ts";
-import { computeNumbering, resolvePassageBlanks } from "./numbering.ts";
+import { computeNumbering, resolvePassageBlanks, PASSAGE_BLANK_RE } from "./numbering.ts";
 import type {
   Audience,
   FilteredGroup,
@@ -75,10 +76,26 @@ export function projectDocumentForAudience(
   doc: PaperDocument,
   audience: Audience
 ): FilteredPaperSnapshot {
+  if (hasTeacherSection(doc)) throw Error("独立参考答案区或听力稿混入题目，请先分卷再导出。");
+  return projectSafeDocument(doc, audience);
+}
+
+export function hasTeacherSection(doc: PaperDocument): boolean {
+  const key = /^(?:参考答案|答案(?:与|及)?解析|答案汇总|评分标准|听力(?:录音稿?|原文|材料|稿)|录音稿)(?:[与及和、].{1,18}|[（(].{1,20}[）)])?[：:]?$/;
+  const mixed = (s: string) => s?.split(/\r?\n/).some(line => key.test(stripLeadingSectionNumeral(line.trim().replace(/[*#]/g, ""))));
+  for (const sec of doc.sections) {
+    if (mixed(sec.title) || sec.groups.some(g => mixed(g.passage_body) || g.questions.some(q => mixed(q.stem))))
+      return true;
+  }
+  return false;
+}
+
+function projectSafeDocument(doc: PaperDocument, audience: Audience): FilteredPaperSnapshot {
   const numbering = computeNumbering(doc);
   let qNo = 0;
 
   const sections: FilteredSection[] = doc.sections.map((sec, sIdx) => {
+    let direction = sec.student_direction;
     const groups: FilteredGroup[] = sec.groups.map((grp) => {
       const firstNo = qNo + 1;
       const questions: FilteredQuestion[] = grp.questions.map((q) => {
@@ -128,10 +145,31 @@ export function projectDocumentForAudience(
         return base;
       });
 
+      let passage = grp.passage_body;
+      if (passage && sec.section_type === "task_reading") {
+        const last = questions[questions.length - 1];
+        const slots = [...passage.matchAll(PASSAGE_BLANK_RE)];
+        const tail = slots[slots.length - 1];
+        if (last && !last.options.length && /[?？]|回答|简述|说明理由/.test(last.stem) && !passageHasInlineBlanks(last.stem)) {
+          const base = slots[0]?.[1] || slots[0]?.[2] || slots[0]?.[3];
+          if (tail && [1,firstNo].includes(Number(base)) && slots.length === questions.length &&
+              slots.every((m,i) => Number(m[1] || m[2] || m[3]) === Number(base) + i) &&
+              /^[\s。.]*$/.test(passage.slice(tail.index! + tail[0].length))) {
+            passage = passage.slice(0, tail.index).trimEnd();
+          }
+          if (direction && sec.groups.length === 1)
+            direction = direction.replace(/第\s*(\d+)\s*题/g, (m,n) => Number(n) === questions.length ? "第" + qNo + "题" : m);
+        }
+      }
+      if (sec.section_type === "grammar" && direction && grp.questions.some(q =>
+          q.answers.some(a => a.trim().split(/\s+/).length > 1) &&
+          /[_＿]{2,}\s*[（(][a-z][a-z,，'’/ -]*[)）]/i.test(q.stem || ""))) {
+        direction = direction.replace(/每空(?:只|仅)?(?:填|限填|填入|限)?(?:一|1)(?:个)?(?:单)?词/, "无提示词的空只填一词，有提示词的空可填多词");
+      }
       const resolvedPassage =
         audience === "student"
-          ? resolvePassageBlanks(grp.passage_body, sec.section_type, firstNo, questions.length)
-          : grp.passage_body;
+          ? resolvePassageBlanks(passage, sec.section_type, firstNo, questions.length)
+          : passage;
 
       const projectedGroup: FilteredGroup = {
         id: grp.id,
@@ -154,7 +192,7 @@ export function projectDocumentForAudience(
       clean_title: stripLeadingSectionNumeral(sec.title) || `大题 ${sIdx + 1}`,
       display_heading: formatSectionHeading(sIdx, sec.title),
       section_type: sec.section_type,
-      student_direction: sec.student_direction,
+      student_direction: direction,
       groups,
     };
     if (sec.score_each !== undefined) {

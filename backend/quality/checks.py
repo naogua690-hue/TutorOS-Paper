@@ -36,6 +36,10 @@ from decimal import Decimal
 from typing import Any, Callable
 
 
+from backend.response_layout import grid_for
+from backend.domain.slots import cloze_collision, direction_for, exceeds_limit, resolve, teacher_boundary
+
+
 def check_paper(
     doc: dict[str, Any],
     *,
@@ -79,6 +83,11 @@ def check_paper(
             if "$$" not in text and not re.search(r"\\[A-Za-z]+", text):
                 return []
         return check_math_syntax(text)
+
+    boundary = teacher_boundary(doc)
+    if boundary:
+        add_issue("error", "mixed_editions", boundary, "title",
+                  "独立参考答案区或听力稿混入学生题目，请重新分卷后再印。")
 
     # Imported and saved papers remain exportable. New batch generation blocks these hits.
     for hit in vocabulary_leaks(doc):
@@ -151,6 +160,13 @@ def check_paper(
             grp_id = grp["id"]
             passage = grp.get("passage_body") or ""
             grp_questions = grp.get("questions", [])
+            slots = resolve(passage, grp_questions, q_no + 1, sec_type)
+            direction = sec.get("student_direction") or ""
+            for issue in slots.errors:
+                add_issue("error", "inline_number_conflict", grp_id, "passage_body", issue, group_id=grp_id)
+            if slots.body != passage or direction_for(sec_type, direction, grp_questions, slots, q_no + 1) != direction:
+                add_issue("warning", "slot_projection", grp_id, "passage_body",
+                          "请核对卷面空位与作答说明，原稿和排版规则存在差异。", group_id=grp_id)
             if passage.strip():
                 all_passages.append((grp_id, sec_id, sec_title, _norm_leak_text(passage)))
                 if sec_type in ("cloze", "grammar") and grp_questions:
@@ -180,7 +196,7 @@ def check_paper(
                     if not rows or any(len(r) != len(rows[0]) for r in rows):
                         add_issue("error", "invalid_table", grp_id, f"media[{m_idx}]", "共享材料表格行列不齐。", group_id=grp_id)
 
-            for q in grp.get("questions", []):
+            for local_idx, q in enumerate(grp_questions):
                 q_no += 1
                 qid = q["id"]
                 stem = (q.get("stem") or "").strip()
@@ -188,6 +204,13 @@ def check_paper(
                 answers = q.get("answers") or []
                 subparts = q.get("subparts") or []
 
+                entry = slots.entries.get(local_idx)
+                if not options and exceeds_limit(sec_type, sec_title, direction, stem, answers, entry):
+                    add_issue("warning", "word_limit", qid, "answers",
+                              f"第 {q_no} 题答案与每空一词要求不符，请核对。", q_no, grp_id)
+                if sec_type == "cloze" and cloze_collision(passage, entry, q):
+                    add_issue("warning", "cloze_article_collision", qid, "answers",
+                              f"第 {q_no} 题选项代回后冠词重复，请核对答案键。", q_no, grp_id)
                 # Stem required unless question body lives in numbered subparts or passage-based cloze/grammar/word_bank blank
                 has_subpart_stems = any((p.get("stem") or "").strip() for p in subparts)
                 if not stem and not has_subpart_stems and not (passage and sec_type in ("cloze", "grammar", "word_bank", "translation")):
@@ -338,6 +361,7 @@ def check_paper(
                     "sec_type": sec_type,
                     "qtype": qtype,
                     "has_passage": bool(passage),
+                    "practice": not passage and not grp.get("media") and grid_for(q, sec_type, f"{sec_title} {direction}"),
                     "stem": stem,
                     "options": options,
                     "answers": answers,
@@ -406,7 +430,8 @@ def check_paper(
             )
             continue
         matched_near = None
-        if dup_sig and len(norm_stem) >= 6:
+        # Drill variants deliberately repeat operations. Keep exact matches above.
+        if dup_sig and len(norm_stem) >= 6 and not qm["practice"]:
             for prev_no, prev_stem, prev_sig in seen_sigs:
                 if abs(len(dup_sig) - len(prev_sig)) > max(len(dup_sig), len(prev_sig)) * 0.55:
                     continue

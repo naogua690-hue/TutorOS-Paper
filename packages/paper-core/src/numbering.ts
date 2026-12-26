@@ -100,8 +100,7 @@ export function computeNumbering(doc: PaperDocument): NumberingSummary {
   };
 }
 
-const PASSAGE_BLANK_RE = /(?:[（(](\d+)[)）]\s*_{2,}|_{2,}(\d+)_{2,}|\[\[(\d+)\]\])/g;
-
+export const PASSAGE_BLANK_RE = /(?:[（(]\s*(\d+)\s*[)）]\s*[_＿]{2,}|[_＿]{2,}(\d+)[_＿]{2,}|\[\[\s*(\d+)\s*\]\])/g;
 /**
  * Resolve passage blanks for cloze / grammar / word_bank / translation.
  * Preserves already-global numbering (e.g. (5)____, (6)____ when first=5)
@@ -113,7 +112,7 @@ export function resolvePassageBlanks(
   firstQuestionNo: number,
   questionCount: number
 ): string {
-  if (!body || !["cloze", "grammar", "word_bank", "translation"].includes(sectionType)) {
+  if (!body || !["cloze", "grammar", "word_bank", "translation", "task_reading", "fill"].includes(sectionType)) {
     return body;
   }
 

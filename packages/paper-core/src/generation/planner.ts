@@ -23,10 +23,10 @@ function englishSummary(results: string[], vocabulary: boolean) {
       if (terms.length) topics.push([...new Set(terms)].slice(0, 6).join(" "));
       if (vocabulary) for (const word of terms) words.add(word);
     }
-    for (const m of raw.matchAll(/^(?:参考)?答案[:：]\s*([a-z]{3,})[ \t]*$/gim)) words.add(m[1].toLowerCase());
+    if (vocabulary) for (const m of raw.matchAll(/^(?:参考)?答案[:：]\s*([a-z]{3,})[ \t]*$/gim)) words.add(m[1].toLowerCase());
   }
   const cues = [...new Set([...topics.join(" ").split(" "), ...words])].filter(Boolean);
-  return cues.length ? "\n前文主题与禁复现词（避开同根词）：" + cues.slice(0, vocabulary ? 500 : 55).join(" ") : "";
+  return cues.length ? (vocabulary ? "前文可见词，独立拼写避开同根词，已给词库允许复用：" : "前文主题线索，允许复用常用词：") + cues.slice(0, vocabulary ? 500 : 55).join(" ") : "";
 }
 
 export function extractPriorSummary(results: string[], english = false, vocabulary = false): string {
@@ -69,13 +69,13 @@ export function extractPriorSummary(results: string[], english = false, vocabula
     const keywords = passages.filter(p => p.size).map(p => "材料关键词：" + [...p].slice(0, 32).join(" "));
     return [...keywords, ...items].filter(Boolean).join("\n");
   });
-  return sections.some(Boolean) ? "\n【已生成前序大题摘要（避免重复考点、数值关系及泄答）】\n" + sections.join("\n") : "";
+  return sections.some(Boolean) ? "\n避免重复题干、相同数值关系及泄答：\n" + sections.join("\n") : "";
 }
 
 export function unitPrompt(job:PaperJob,external=false) {
   const {index,points}=job.plan[job.results.length];
   const priorNote = job.results.length > 0 ? extractPriorSummary(job.results, job.spec.subject === "english", ["word_bank", "fill", "spelling", "vocabulary"].includes(job.spec.sections[index].type)) : "";
-  const spec={...job.spec,fullSectionCount:job.spec.sections.length,sections:[job.spec.sections[index]],targetTotal:points,
-    requirement:job.spec.requirement+priorNote+"\n以上为全卷背景。只生成下列大题，题号从 1 开始，不输出其他大题。"};
-  return (external?renderExternalPrompt:renderApiPrompt)(spec,summarizePaperSpec(spec),resolveMethods(spec));
+  const spec = {...job.spec, fullSectionCount:job.spec.sections.length, sections:[job.spec.sections[index]], targetTotal:points};
+  const render = external ? renderExternalPrompt : renderApiPrompt;
+  return render(spec, summarizePaperSpec(spec), resolveMethods(spec), {index, total:job.plan.length, prior:priorNote});
 }

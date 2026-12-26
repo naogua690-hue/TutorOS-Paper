@@ -29,30 +29,31 @@ export async function execute<T,R>(
   }
 }
 
-async function fetchUnit(prompt:string, subject_id:string, signal:AbortSignal, priorPassages:string) {
+async function fetchUnit(prompt:string, subject_id:string, signal:AbortSignal, priorPassages:string, target?: {count:number; points:number}) {
   signal.throwIfAborted();
   const res=await fetch("/api/ai/generate",{
     method:"POST",signal:AbortSignal.any([signal,AbortSignal.timeout(300000)]),
     headers:{"Content-Type":"application/json","X-Paper-Action":"generate"},
-    body:JSON.stringify({prompt,subject_id,authoring_v2:true,limits:{fragment:true, priorPassages:priorPassages || undefined}})
+    body:JSON.stringify({prompt,subject_id,authoring_v2:true,limits:{fragment:true, count:target?.count, points:target?.points, priorPassages:priorPassages || undefined}})
   });
   const data=await res.json();
   if (!res.ok || data.clarify || data.truncated || !data.text?.trim())
     throw Error(data.clarify || data.detail || "未收到完整试题，请检查要求后重试。");
-  return {text: data.text as string, words: (data.vocabulary_leaks ?? []) as string[]};
+  return {text: data.text as string, words: (data.vocabulary_retry_eligible === false ? [] : data.vocabulary_leaks ?? []) as string[]};
 }
 
 export async function requestUnit(
   prompt:string, subject_id:string, signal:AbortSignal,
   priorPassages = "", reserveRetry?: () => boolean, preserveDraft?: (text:string) => void,
+  target?: {count:number; points:number},
 ):Promise<string> {
-  const first = await fetchUnit(prompt, subject_id, signal, priorPassages);
+  const first = await fetchUnit(prompt, subject_id, signal, priorPassages, target);
   if (!first.words.length) return first.text;
   signal.throwIfAborted();
   preserveDraft?.(first.text);
   if (reserveRetry?.()) {
-    const instruction = "\n仅重出本段，保持题量和分值。答案及词库禁用以下词及其同根变形：" + first.words.join(", ");
-    const retry = await fetchUnit(prompt + instruction, subject_id, signal, priorPassages);
+    const instruction = "\n仅重出本段，保持题量和分值。独立拼写答案避开以下词及其同根变形：" + first.words.join(", ");
+    const retry = await fetchUnit(prompt + instruction, subject_id, signal, priorPassages, target);
     if (!retry.words.length) return retry.text;
     preserveDraft?.(retry.text);
     throw Error("重出后仍与前文重复，请人工换词：" + retry.words.join(", "));

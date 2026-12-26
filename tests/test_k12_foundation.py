@@ -1,0 +1,196 @@
+"""Offline regressions across response shapes, figures and shared blanks."""
+import io
+import json
+import zipfile
+
+import pypdfium2 as pdfium
+import pytest
+from docx import Document
+
+from backend.diagrams import render_diagram
+from backend.domain.slots import cloze_collision, direction_for, exceeds_limit, resolve
+from backend.exporters.preflight import plan_export
+from backend.exporters.word.shared import _is_passage_inline_blank_only
+from backend.figures.normalize import _normalize_diagram_spec
+from backend.figures.quantities import native_svg
+from backend.figures.registry import RENDERERS
+from backend.generation.illustrations import _synthesize_stats_diagram_from_passage, route_quantity
+from backend.generation.requirements import extract_teacher_requirement
+from backend.print_rules import needs_working_prefix, print_profile
+from backend.render_pdf import _density_warning, render_locked_document
+from backend.response_layout import grid_for
+from backend.schema import compute_version_digest
+from backend.structured import unpack
+from backend.text_parser import parse_paste_text
+from backend.to_material import to_material
+
+
+def paper(text, subject="math"):
+    return parse_paste_text(text, subject_id=subject)["draft"]
+
+
+def render(doc, fmt="word", images=None):
+    doc["meta"].update(id="test-k12", revision=1)
+    doc["meta"]["version_digest"] = compute_version_digest(doc)
+    return render_locked_document(doc, audience="student", fmt=fmt, preset="a4_1",
+                                  show_binding_line=False, image_resolver=images).content
+
+
+@pytest.mark.parametrize("title, stem, cols", [
+    ("听写", "春天", 4), ("词形转换", "beautiful ____", 3),
+    ("直接写得数", "360÷6=", 4), ("解方程", "2x+3=7", 2),
+    ("化简求值", "2(x+3)−4x", 2), ("配平", "H2+O2→H2O", 2),
+    ("计算", "求证两条直线平行", 0), ("实验探究", "说明理由", 0),
+])
+def test_response_shape_protects_manual_space_and_context(title, stem, cols):
+    q = dict(stem=stem, points_value=2)
+    grid = grid_for(q, "general", title)
+    assert (grid.columns if grid else 0) == cols
+    for override in [dict(payload={"answer_area": {"kind": "none"}}), dict(passage_id="p"),
+                     dict(payload={"subparts": [{"text": "求证"}]}), dict(options=["A", "B"]),
+                     dict(payload={"content": [{"type": "image"}]})]:
+        assert grid_for({**q, **override}, "general", title) is None
+
+
+def test_grid_rows_keep_working_height_and_survive_word_to_typst():
+    lines = ["标题：运算", "大题：口算 | 计算题 | 1"]
+    lines += [f"{n}. {n}+5=\n答案：{n+5}" for n in range(1, 9)]
+    lines += ["大题：竖式计算 | 计算题 | 3", "9. 213×5\n答案：1065", "10. 215×5\n答案：1075"]
+    doc = paper("\n".join(lines))
+    tables = [t for t in Document(io.BytesIO(render(doc))).tables if t.style.name == "TOSPractice"]
+    assert [(len(t.columns), len(t.rows)) for t in tables] == [(4, 2), (2, 1)]
+    assert tables[1].rows[0].height.mm > 36 and "cantSplit" in tables[1].rows[0]._tr.xml
+    with pdfium.PdfDocument(render(doc, "pdf")) as pdf:
+        assert len(pdf) == 1
+        text = pdf[0].get_textpage().get_text_bounded()
+        assert "解：" not in text and "213" in text and "215" in text
+    assert _density_warning(to_material(doc), 5, .78)
+    assert not _density_warning(to_material(doc), 1, .78)
+
+
+def test_senior_proof_keeps_prefix_beside_question_in_both_outputs():
+    doc = paper("标题：高二证明练习\n大题：证明题 | 解答题 | 8\n" + "\n".join(
+        f"{i}. 已知实数 x，证明第{i}式：x²+{i}≥0。\n答案：平方非负。" for i in range(1, 10)))
+    ps = Document(io.BytesIO(render(doc))).paragraphs
+    heads = [i for i, p in enumerate(ps) if p.text == "解："]
+    assert len(heads) == 9
+    assert all(ps[i-1].paragraph_format.keep_with_next and ps[i].paragraph_format.keep_with_next for i in heads)
+    with pdfium.PdfDocument(render(doc, "pdf")) as pdf:
+        assert len(pdf) > 1
+        pages = [page.get_textpage().get_text_bounded() for page in pdf]
+        assert sum(t.count("解：") for t in pages) == 9
+        assert all(t.count("证明第") == t.count("解：") for t in pages)
+
+
+@pytest.mark.parametrize("subject", ["math", "physics", "chemistry", "science", "zj_science"])
+def test_quantitative_work_but_not_generic_questions(subject):
+    p = print_profile(subject)
+    assert needs_working_prefix(dict(section_title="计算题", stem="求物体的质量"), "solution", p)
+    assert not needs_working_prefix(dict(section_title="实验探究", stem="解释现象"), "solution", p)
+    assert not needs_working_prefix(dict(section_title="配平方程式"), "calculation", p)
+    assert not needs_working_prefix(dict(section_title="解答题"), "solution", print_profile("history"))
+
+
+SPECS = {
+    "triangle": dict(type="right_triangle", legs=[3, 4]),
+    "quadrilateral": dict(kind="rectangle", width=7, height=3),
+    "circle": dict(kind="圆", radius=4),
+    "number_line": dict(kind="数轴", range=[-3, 3], interval=dict(start=-1, end=2, left_open=True, right_open=False)),
+    "function": dict(type="plot", formula="y=2*x-1", domain=[-2, 3], range=[-5, 6]),
+    "conic": dict(kind="ellipse", a=4, b=3),
+    "solid_geometry": dict(kind="cube", side=5),
+    "force_diagram": dict(kind="受力图", scene="horizontal", forces=[dict(label="G", angle=-90)]),
+    "meter": dict(type="ammeter", range=[0, 3], reading=1.2, unit="A"),
+    "circuit": dict(kind="simple_circuit", switch="open"),
+    "timeline": dict(kind="时间轴", events=[dict(year=1900, label="甲"), dict(year=1950, label="乙")]),
+    "ticket": dict(kind="ticket", event="Show", date="May 1", time="9 AM", seat="A", price="$3"),
+    "segment": dict(kind="bar_model", relation="sum", data={"上午": 15, "下午": 25}),
+    "objects": dict(type="object_count", counts=[4, 12]),
+    **{k:dict(kind=k+"_chart", data={"红": 3, "黄": 4, "蓝": 5}) for k in ("bar", "line", "pie")},
+}
+
+
+@pytest.mark.parametrize("expected", list(SPECS))
+def test_registered_route_with_real_parameters(expected):
+    assert set(SPECS) == set(RENDERERS)
+    spec = SPECS[expected]
+    norm = _normalize_diagram_spec(spec)
+    assert norm["kind"] == expected
+    assert _normalize_diagram_spec(norm) == norm
+    raw = render_diagram(spec, sanitize=True)
+    assert raw.startswith(b"\x89PNG")
+    if expected in {"segment", "objects"}:
+        svg = native_svg(raw)
+        assert b"<svg" in svg and not native_svg(raw + b"extra")
+        if expected == "objects":
+            assert svg.count(b"<circle") == 16
+
+
+def test_quantity_svg_embedded_and_referenced_in_both_formats():
+    raw = render_diagram(SPECS["segment"])
+    doc = paper("标题：练习\n大题：看图列式 | 计算题 | 2\n1. 两段共多少米？\n答案：40")
+    doc["sections"][0]["groups"][0]["questions"][0]["media"] = [
+        dict(type="image", asset_id="a"*64, alt="两段")]
+    with zipfile.ZipFile(io.BytesIO(render(doc, images=lambda _:raw))) as z:
+        assert any(n.endswith(".svg") and z.read(n) == native_svg(raw) for n in z.namelist())
+        assert b"svgBlip" in z.read("word/document.xml")
+    with pdfium.PdfDocument(render(doc, "pdf", lambda _:raw)) as pdf:
+        assert len(pdf) == 1
+
+
+def test_no_fabricated_chart_on_unsupported_or_failed_diagram():
+    for spec in [dict(kind="unknown"), dict(kind="circuit", branches=2, closed=True),
+                 dict(kind="objects", values=[1.5, 2]), dict(kind="segment", values=[4, 6])]:
+        with pytest.raises(ValueError):
+            render_diagram(spec)
+    bar = dict(kind="bar", data={"甲": 4, "乙": 12})
+    assert route_quantity(bar, "看图列式，线段全长多少米？")["kind"] == "segment"
+    assert route_quantity(bar, "看图列式，实物个数图")["kind"] == "objects"
+    assert route_quantity(bar, "根据条形统计图计算总量。")["kind"] == "bar"
+    with pytest.raises(ValueError):
+        route_quantity(bar, "观察化学装置图")
+    for prefix in ["图1", "装置图1", "电路图1", "图1 线段图"]:
+        passage = prefix + "\n甲：2\n乙：4\n丙：5"
+        assert _synthesize_stats_diagram_from_passage(passage) == (None, passage)
+    raw = json.dumps(dict(sections=[dict(name="材料", type="reading", points=2,
+        passage="条形统计图\n甲：2\n乙：4\n丙：5", questions=[dict(stem="如图，求和。", answer="11")])]))
+    result = unpack(raw, save_asset=lambda _: "bad-id")
+    assert all(t in result["text"] for t in ("甲：2", "乙：4", "丙：5"))
+
+
+@pytest.mark.parametrize("answer,clue", [("more beautiful", "beautiful"), ("to do", "do"), ("don't forget", "not, forget")])
+def test_clue_scope_word_limits_and_duplicate_numbers(answer, clue):
+    stem = f"(1)____ ({clue})"
+    qs = [dict(stem=stem, answers=[answer])]
+    slots = resolve(f"He (51)____ ({clue}).", qs, 51, "grammar")
+    entry = slots.entries[0]
+    assert not slots.errors
+    assert _is_passage_inline_blank_only(qs[0], slots.body, entry=entry, numbers=(1, 51))
+    assert not exceeds_limit("grammar", "", "每空一词", stem, [answer], entry)
+    assert exceeds_limit("fill", "单词拼写", "", stem, [answer], entry)
+    assert exceeds_limit("grammar", "", "每空只填一个单词", "(1)____", [answer])
+    assert "可填多词" in direction_for("grammar", "每空只填一个单词", qs, slots)
+    assert resolve("He (51)____ (have).", qs, 51, "grammar").errors
+    assert resolve("He (51)____.", [dict(stem="(20)____")], 51, "grammar").errors
+
+
+def test_open_task_tail_and_cloze_have_independent_evidence():
+    qs = [dict(stem="(1)____"), dict(stem="Why?")]
+    slots = resolve("A (16)____ B.\n(17)____", qs, 16, "task_reading")
+    assert slots.body == "A (16)____ B." and set(slots.entries) == {0}
+    assert direction_for("task_reading", "第2题回答问题", qs, slots, 16) == "第17题回答问题"
+    assert resolve("(1)____ and (1)____ then (2)____.", qs, 1, "cloze").errors
+    assert cloze_collision("(20)____ a day!", (20, ""), dict(options=["What a"], answers=["A"]))
+    assert not cloze_collision("(20)____ a day!", (20, ""), dict(options=["What"], answers=["A"]))
+
+
+def test_mixed_key_cannot_be_exported_as_draft_and_source_scope_is_closed():
+    doc = paper("标题：卷\n大题：填空题 | fill | 1\n1. 2+2=____\n大题：听力录音稿（教师朗读用） | general | 1\n2. A secret.")
+    assert not plan_export(doc)["can_export"]
+    with pytest.raises(ValueError, match="分卷"):
+        to_material(doc)
+    req = "共61题\n【补充】第1题需配图"
+    assert extract_teacher_requirement("【本次教师原话（最高优先）】" + req + "\n【教师原话结束】\n【二、结构】") == req
+    wordbank = json.dumps({"sections":[dict(name="选词填空", type="word_bank", points=1,
+        passage="A (1)____.", questions=[dict(stem="(1)____", answer="gift")])]})
+    assert unpack(wordbank, {"fragment":True, "priorPassages":"gift"})["vocabulary_retry_eligible"] is False

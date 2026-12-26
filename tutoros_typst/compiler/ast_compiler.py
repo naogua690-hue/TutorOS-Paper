@@ -128,6 +128,8 @@ class _Writer:
         return "".join(parts)
 
     def _text_run(self, n, text):
+        if self.printed:
+            text = re.sub(r"(\(\d{1,4}\)) (?=_{2,}|$)", r"\1" + "\u00a0", text)
         if n.emphasis_dot:
             value = "".join(
                 f"#text({string(ch)})" if ch.isspace() else
@@ -429,6 +431,15 @@ class _Writer:
         if n.essay_rows:
             return (f'#answer-area("grid", {n.essay_rows}, columns: {n.essay_columns}, '
                     f'height-mm: {n.essay_rows * n.essay_cell_mm:g}mm, start-cells: {n.essay_start_cells})')
+        if n.practice_mm:
+            rows = []
+            for row in n.rows:
+                cells = ", ".join("[" + self.inlines(c.inlines) + "]" for c in row)
+                # Invisible strut sets a minimum. Longer rows can still wrap.
+                rows.append(f"#block(width: 100%, spacing: 0pt, breakable: false)["
+                            f"#grid(columns: (0pt,) + (1fr,) * {len(row)}, align: left + top, "
+                            f"[#box(width: 0pt, height: {n.practice_mm:g}mm)], {cells})]")
+            return "\n".join(rows)
         if n.choice_grid:
             cells = ", ".join("[" + self.inlines(c.inlines) + "]" for row in n.rows for c in row)
             above = "1.5pt" if self.profile.compact else "3pt"

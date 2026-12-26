@@ -639,6 +639,9 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             )
 
         plan = plan_export(doc, has_asset=store.has_asset)
+        mixed = next((e for e in plan["errors"] if e["code"] == "mixed_editions"), None)
+        if mixed:
+            return JSONResponse(status_code=422, content={"error_code": mixed["code"], "message": mixed["message"]})
         unready_items = plan.get("unready_items") or []
         unready_ids = plan.get("unready_question_ids") or []
         unready_nos = plan.get("unready_question_nos") or []

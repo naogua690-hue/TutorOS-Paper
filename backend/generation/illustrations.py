@@ -9,6 +9,36 @@ def _clean_diagram_alt(value, default="题图"):
     return text[:100] or default
 
 
+def route_quantity(spec, stem):
+    """Only reinterpret a chart when the task explicitly requests a quantity model."""
+    from backend.figures.normalize import _normalize_diagram_spec
+    spec = _normalize_diagram_spec(spec)
+    if spec.get("kind") not in {"bar", "line", "pie", "segment"}:
+        return spec
+    context = f"{stem} {spec.get('alt', '')} {spec.get('title', '')}"
+    if spec["kind"] != "segment":
+        if re.search("统计图|柱状图|条形图|折线图|扇形图|饼图", stem):
+            return spec
+        if re.search("装置图|细胞结构图|电路图|光路图|受力图|实验装置示意图", stem):
+            raise ValueError("结构或装置示意图不能用统计图代替。")
+        if spec["kind"] != "bar":
+            return spec
+        if not re.search("线段图|实物(?:个数)?图|看图列式|看图计算", context):
+            return spec
+        if re.search("线段|全长|米|路程|已修|未修|相差|比.{1,12}[长短]", context):
+            spec["kind"] = "segment"
+        elif re.search("实物|个数图|多少倍|几倍|每盒|[盒箱袋朵支颗枚本]", context):
+            spec["kind"] = "objects"
+        else:
+            raise ValueError("看图列式缺少明确的数量关系，请提供线段或实物分组。")
+    if spec["kind"] == "segment" and not spec.get("mode"):
+        if re.search("一共|共长|全长|总长|合计|总数", context):
+            spec["mode"] = "sum"
+        elif re.search("相差|差多少|比.{1,15}[长短多少]", context):
+            spec["mode"] = "difference"
+    return spec
+
+
 def _try_render_diagram(raw_spec, *, alt, stem="", answers=None, save_asset=None, label="题图"):
     """Validate/sanitize/render a diagram spec (with student/teacher split when applicable). Never raises."""
     if raw_spec is None or raw_spec == "":
@@ -25,6 +55,7 @@ def _try_render_diagram(raw_spec, *, alt, stem="", answers=None, save_asset=None
             check_diagram_completeness,
             render_diagram,
         )
+        raw_spec = route_quantity(raw_spec, stem)
         student_spec, teacher_spec, split_notes = build_split_diagram_specs(raw_spec, stem=stem, answers=answers)
         notes.extend(f"{label}：{msg}" for msg in split_notes)
         if student_spec is not None:
@@ -61,7 +92,7 @@ def _try_render_diagram(raw_spec, *, alt, stem="", answers=None, save_asset=None
         return [], notes
 
 
-_STATS_FIG_REF_RE = re.compile(r"图\s*\d+|柱状图|折线图|统计图")
+_STATS_FIG_REF_RE = re.compile(r"图\s*\d+|柱状图|条形图|折线图|统计图")
 _STATS_DATA_LINE_RE = re.compile(
     r"^\s*([^\s:：|,，\t\u3000]{1,14})\s*(?:[:：\t\u3000 ]+)\s*(\d+(?:\.\d+)?)\s*(亿元|万元|万人|万家|%|％|元|人|吨)?\s*$"
 )
@@ -94,13 +125,21 @@ def _synthesize_stats_diagram_from_passage(passage_text: str, extra_text: str = 
                 units.append("%" if unit == "％" else unit)
     if len(labels) < 3 or len(labels) > 12 or max(values) <= 0:
         return None, passage_text
+    if len(set(units)) > 1 or len(set(labels)) != len(labels):
+        return None, passage_text
+    if re.search("线段图|实物图|看图列式|装置图|电路图|结构图|受力图|扇形图|饼图", combined):
+        return None, passage_text
+    # A figure number plus numbers can just as easily describe a device or a sketch.
+    if not re.search("柱状图|条形图|条形统计图|折线图|折线统计图|统计图", combined):
+        if not (re.search("变化|趋势", combined) and re.search("数据|单位|统计", title_line)):
+            return None, passage_text
     unit = units[0] if units else ""
     if not unit and title_line:
         um = re.search(r"单位\s*[:：]?\s*([亿元万家%人吨]+)", title_line)
         if um:
             unit = um.group(1)
-    chart_kind = "line" if ("折线图" in combined or "变化" in title_line or "趋势" in title_line) else "bar"
-    if "柱状图" in combined:
+    chart_kind = "line" if (re.search("折线(?:统计)?图", combined) or "变化" in title_line or "趋势" in title_line) else "bar"
+    if re.search("柱状图|条形(?:统计)?图", combined):
         chart_kind = "bar"
     spec: dict = {
         "kind": chart_kind,

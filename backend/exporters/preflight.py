@@ -161,7 +161,7 @@ def plan_export(
             filtered["sections"].append(new_sec)
 
     return {
-        "can_export": new_no > 0,
+        "can_export": new_no > 0 and not any(e["code"] == "mixed_editions" for e in errors),
         "original_question_count": orig_no,
         "printable_question_count": new_no,
         "skipped": skipped,

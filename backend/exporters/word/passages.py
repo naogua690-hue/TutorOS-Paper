@@ -12,9 +12,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 
 
-_INLINE_BLANK_TOKEN_RE = re.compile(
-    r"(?:[（(](\d+)[)）]\s*_{2,}|_{2,}(\d+)_{2,}|\[\[(\d+)\]\])"
-)
+from backend.domain.slots import TOKEN as _INLINE_BLANK_TOKEN_RE
 
 
 def _passage_has_inline_blank(body: str) -> bool:

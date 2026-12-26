@@ -125,6 +125,7 @@ class TableBlock(Model):
     essay_start_cells: int = Field(default=0, ge=0, le=10000)
     cloze_grid: bool = False
     choice_grid: bool = False
+    practice_mm: float = Field(default=0, ge=0, le=120)
 
 
 class MediaBlock(Model):

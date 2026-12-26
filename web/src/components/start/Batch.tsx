@@ -69,7 +69,7 @@ export function Batch({spec,canStart,connected,busy,working,review}:{
     working("正在分段出卷…");setNote("");
     const copy=structuredClone(j);
     try {
-      await execute(copy,async (_,signal)=>{
+      await execute(copy,async (unit,signal)=>{
         const saved=restore();
         if(saved && (saved.id!==j.id || saved.results.length!==copy.results.length)) throw Error("进度已变化，请刷新页面。");
         const text=await requestUnit(unitPrompt(copy),copy.spec.subject,signal,priorEnglishPassages(copy),()=>{
@@ -77,7 +77,7 @@ export function Batch({spec,canStart,connected,busy,working,review}:{
           copy.vocabularyRetryUsed=true;
           save({...copy});
           return !superseded.current;
-        },setRaw);
+        },setRaw,unit);
         signal.throwIfAborted();
         setRaw(text);
         const accepted=checkUnit(copy,text);

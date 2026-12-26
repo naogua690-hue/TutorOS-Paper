@@ -21,6 +21,7 @@ from backend.figures.contracts import (
     stem_asks_intercepts_without_figure,
     validate_diagram_contract,
 )
+from backend.figures.normalize import _normalize_diagram_spec
 from backend.figures.images import inspect_diagram_image, verify_image_bytes
 from backend.figures.variants import (
     _CONCRETE_DEGREE_RE,
@@ -35,6 +36,7 @@ def render_diagram(spec: dict, *, alt: str = "题图", stem: str = "", answers=N
     """Validate/sanitize a declarative diagram spec and render verified PNG bytes."""
     if not isinstance(spec, dict):
         raise ValueError("题图声明必须是 JSON 对象。")
+    spec = _normalize_diagram_spec(spec)
     spec_to_use = sanitize_diagram_contract(spec, stem=stem, answers=answers) if sanitize else spec
     validate_diagram_contract(spec_to_use, alt, stem=stem, answers=answers)
     try:

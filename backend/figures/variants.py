@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from backend.figures.normalize import _normalize_diagram_spec
 from backend.figures.contracts import sanitize_diagram_contract, stem_asks_intercepts_without_figure
 
 
@@ -62,6 +63,7 @@ def build_split_diagram_specs(spec, *, stem: str = "", answers=None):
     if not isinstance(spec, dict):
         return spec, None, []
     notes: list[str] = []
+    spec = _normalize_diagram_spec(spec)
     sanitized = sanitize_diagram_contract(spec, stem=stem, answers=answers)
     if sanitized != spec:
         notes.append("题图已自动移除可能泄题的待证结论或答案标注。")

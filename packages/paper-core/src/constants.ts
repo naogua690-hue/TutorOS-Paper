@@ -189,7 +189,7 @@ export function isPassageInlineBlankOnly(q: {
   const clue = /^[（(](\d+)[)）]\s*[_＿]{2,}\s*[（(]([^()（）]+)[)）]$/.exec(stem);
   if (clue) {
     return [...passage.matchAll(/[（(](\d+)[)）]\s*[_＿]{2,}\s*[（(]([^()（）]+)[)）]/g)]
-      .some(m => m[1] === clue[1] && m[2].trim() === clue[2].trim());
+      .some(m => m[1] === clue[1] && m[2].trim().replace(/[\s,，]+/g, " ") === clue[2].trim().replace(/[\s,，]+/g, " "));
   }
   return !stem || INLINE_BLANK_ONLY_STEM_RE.test(stem);
 }

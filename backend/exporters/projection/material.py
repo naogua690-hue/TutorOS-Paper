@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from backend.domain.slots import direction_for, resolve, teacher_boundary
 from backend.domain.media import _filter_media_images_for_audience
 from backend.exporters.projection.formatting import (
     _MATH_BRANCH_SUBJECTS,
@@ -21,6 +22,8 @@ def to_material(doc: dict[str, Any], audience: str = "student") -> dict[str, Any
     if audience not in ("student", "teacher", "teacher_quick"):
         raise ValueError(f"不支持的受众版本：{audience}")
 
+    if teacher_boundary(doc):
+        raise ValueError("检测到独立答案区或教师录音稿混入题目，请先核对分卷与题号。")
     meta = doc["meta"]
     subject_id = meta.get("subject_id") or "general"
     subject_name = _SUBJECT_NAMES.get(subject_id, subject_id)
@@ -42,6 +45,13 @@ def to_material(doc: dict[str, Any], audience: str = "student") -> dict[str, Any
         if score_each is None:
             score_each = 0
         direction = sec.get("student_direction") or ""
+
+        groups = sec.get("groups") or []
+        if len(groups) == 1:
+            group = groups[0]
+            qs = group.get("questions") or []
+            layout = resolve(group.get("passage_body") or "", qs, q_no + 1, sec_type)
+            direction = direction_for(sec_type, direction, qs, layout, q_no + 1)
 
         spec_sections.append(
             {

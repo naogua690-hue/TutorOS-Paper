@@ -89,7 +89,7 @@ def generate(
             use_reasoning = needs_reasoning(subject_id, prompt, task)
         effective_limits = dict(limits) if isinstance(limits, dict) else {}
         source_req = raw_requirement if isinstance(raw_requirement, str) and raw_requirement.strip() else extract_teacher_requirement(prompt)
-        if task == "generate" and not effective_limits.get("count"):
+        if task == "generate" and not effective_limits.get("count") and not effective_limits.get("fragment"):
             inferred_count = detect_requested_count(source_req)
             if inferred_count:
                 effective_limits["count"] = inferred_count

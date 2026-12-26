@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from backend.domain.slots import TOKEN, clue_after, number
 from backend.docx_helpers import paper_text, unescape_literal_newlines
 from backend.exporters.word.directions import _norm_dup
 from backend.exporters.word.passages import _passage_has_inline_blank
@@ -85,7 +86,7 @@ def _passage_has_inline_blank_clue(passage: str, blank_num: str, clue: str) -> b
     return False
 
 
-def _is_passage_inline_blank_only(q: dict, passage: str = "") -> bool:
+def _is_passage_inline_blank_only(q: dict, passage: str = "", *, entry=None, numbers=()) -> bool:
     """Only skip per-question student body when the question lives purely inside passage blanks."""
     stem = (q.get("stem") or "").strip()
     options = q.get("options") or []
@@ -94,6 +95,17 @@ def _is_passage_inline_blank_only(q: dict, passage: str = "") -> bool:
     content = payload.get("content") or []
     if options or subparts or content:
         return False
+    if entry:
+        clean = _LEADING_STEM_NO_RE.sub("", stem).strip()
+        marker = TOKEN.match(clean)
+        if marker:
+            if number(marker) not in (*numbers, entry[0]):
+                return False
+            rest = clean[marker.end():].strip()
+            if not rest:
+                return True
+            if re.fullmatch(r"[（(][^()（）\n]{1,40}[)）][。.．]?", rest):
+                return clue_after(clean, marker.end()) == entry[1]
     if not stem or _INLINE_BLANK_ONLY_STEM_RE.match(stem):
         return True
     if passage:

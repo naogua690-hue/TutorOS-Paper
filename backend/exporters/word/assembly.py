@@ -4,12 +4,15 @@ from __future__ import annotations
 import json
 import re
 from backend.diagrams import passage_payload
+from backend.domain.slots import resolve
 from backend.docx_helpers import _scale_math, setup_document
 from backend.exporters.word.choices import _cloze_grid, _group_choice_columns
 from backend.exporters.word.common import ImageResolver
 from backend.exporters.word.directions import _is_redundant_direction
 from backend.exporters.word.images import _picture
-from backend.exporters.word.passages import _passage, _passage_has_inline_blank
+from backend.exporters.word.grid import practice_grid
+from backend.response_layout import grid_for, grid_runs
+from backend.exporters.word.passages import _passage
 from backend.exporters.word.sections import _sections
 from backend.exporters.word.shared import (
     _detect_shared_option_blanks,
@@ -51,7 +54,14 @@ def render_word_bytes(
         for s, bundles, _ in all_sections
         for g in bundles
     )
-    if student and not compact and not ultra_compact and 1 <= total_q <= 8 and not has_long:
+    practice_count = sum(
+        grid_for(q, s["section_type"], s["title"] + "\n" + (direction or "")) is not None
+        for s, bundles, direction in all_sections for g in bundles for q in g["questions"]
+    ) if student and not has_long else 0
+    if practice_count >= 4 and not compact and not ultra_compact:
+        # Exercise sheets keep normal type and handwriting size, with less paragraph furniture.
+        profile.update(line_pt=18, gap_pt=2, stem_space_pt=2, margin_y_mm=15, margin_x_mm=16)
+    elif student and not compact and not ultra_compact and 1 <= total_q <= 8 and not has_long:
         profile["line_pt"] = max(profile["line_pt"], 24)
         profile["stem_space_pt"] = 10
     elif not student:
@@ -162,15 +172,24 @@ def render_word_bytes(
             doc.add_paragraph(direction, "TOSDirection").paragraph_format.keep_with_next = True
 
         section_choice_cols = _group_choice_columns(rows) if kind == "reading" else None
-        for index, group in enumerate(bundles):
+        groups = grid_runs(bundles, kind, section["title"] + "\n" + (direction or "")) if student else bundles
+        for index, group in enumerate(groups):
             questions = group["questions"]
+            if group.get("grid"):
+                practice_grid(doc, questions, no + 1, group["grid"], profile, len(set(scores)) > 1)
+                no += len(questions)
+                continue
             passage = group.get("passage_body")
             group_choice_cols = _group_choice_columns(questions) if (kind == "reading" or passage) else section_choice_cols
             shared = passage_payload(questions[0])
             shared_opts: list[str] = []
             shared_blank_idxs: set[int] = set()
+            slots = resolve(passage or "", questions, no + 1, kind)
+            passage = slots.body
             if student and passage and kind != "cloze":
                 shared_opts, shared_blank_idxs = _detect_shared_option_blanks(questions, passage)
+                if shared_blank_idxs - slots.entries.keys():
+                    shared_opts, shared_blank_idxs = [], set()
             keep_reading_group = bool(
                 student
                 and kind == "reading"
@@ -233,8 +252,8 @@ def render_word_bytes(
                     continue
                 elif not (
                     passage
-                    and (kind in {"translation", "grammar", "word_bank"} or _passage_has_inline_blank(passage))
-                    and _is_passage_inline_blank_only(q, passage)
+                    and qi in slots.entries
+                    and _is_passage_inline_blank_only(q, passage, entry=slots.entries[qi], numbers=(qi + 1, no))
                 ):
                     _student(
                         doc,

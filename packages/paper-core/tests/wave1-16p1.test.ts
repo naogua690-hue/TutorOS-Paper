@@ -92,8 +92,9 @@ test("Module D: prompt redlines include subject establishment and workload guida
   assert.match(zh, /踢足球和打篮球/);
   assert.match(zh, /多次写到/);
   assert.match(zh, /正反合理表态/);
-  assert.match(zh, /根\/树\/灯\/家\/守望/);
-  assert.match(zh, /60–70 分钟/);
+  assert.match(zh, /教师指定联读写作时保留关联/);
+  assert.match(zh, /按学段、阅读量和步骤合理估时/);
+  assert.doesNotMatch(zh, /作文禁再写|60–70 分钟/);
 
   const en = buildAiQuestionPrompt({ subjectId: "english", mode: "free", extraRequirements: "八年级英语" });
   assert.match(en, /had \+ done/);

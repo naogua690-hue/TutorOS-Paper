@@ -258,11 +258,16 @@ def verify_deterministic_gates(
         if _is_choice_question(q, sec_type, subject_id=subject_id):
             raw_opts = q.get("options") or []
             norm_opts = [_normalize_option_item(o, idx) for idx, o in enumerate(raw_opts)]
-            if len(norm_opts) < 4:
+            instruction = item["section"].get("student_direction") or ""
+            explicit_four = re.search(r"四个选项|4\s*个选项|A[、,，\s]+B[、,，\s]+C[、,，\s]+D", instruction, re.I)
+            required = 4 if explicit_four else 2
+            if len(norm_opts) < required or len({k for k, _ in norm_opts}) < required or (
+                len({k for k, _ in norm_opts}) < len(norm_opts)
+            ):
                 add_issue(
                     "P0",
                     "insufficient_options",
-                    f"第 {q_no} 题为选择题，但选项不足 4 项（当前 {len(norm_opts)} 项）。",
+                    f"第 {q_no} 题可用选项不足或字母重复（要求至少 {required} 项，当前 {len(norm_opts)} 项）。",
                     question_no=q_no,
                     question_id=qid,
                     section_id=sec_id,
@@ -309,7 +314,7 @@ def verify_deterministic_gates(
                     add_issue(
                         "P0",
                         "invalid_choice_answer",
-                        f"第 {q_no} 题选择题答案 {bad_ans} 不在合法选项 A–D 范围内。",
+                        f"第 {q_no} 题选择题答案 {bad_ans} 不在本题选项范围内。",
                         question_no=q_no,
                         question_id=qid,
                         section_id=sec_id,

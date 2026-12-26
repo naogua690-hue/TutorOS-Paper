@@ -19,6 +19,19 @@ def draw_axes(spec: dict, surface: Drawing) -> None:
         x = at(v)
         line(((x, 467), (x, 493)))
         label((x, 551), f"{v:g}")
+    if "interval" not in spec and spec.get("points"):
+        points = spec["points"]
+        if not isinstance(points, list) or len(points) > 12:
+            raise ValueError("数轴需给出 1–12 个标记点。")
+        for item in points:
+            point = item if isinstance(item, dict) else {"x": item}
+            value = _number(point.get("x", point.get("value")))
+            if not low <= value <= high:
+                raise ValueError("标记点在数轴范围以外。")
+            x = at(value)
+            draw.ellipse((x-10, 470, x+10, 490), fill=0)
+            label((x, 408), point.get("label", f"{value:g}"))
+        return
     a, b, a_open, b_open = spec["interval"]
     a, b = _number(a), _number(b)
     if not low <= a < b <= high or type(a_open) is not bool or type(b_open) is not bool:

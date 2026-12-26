@@ -53,7 +53,7 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         stem = normalize_true_false_stem(stem)
     elif kind == "choice" and not re.search(r"[（(][\s　]*[）)]|_{2,}|[?？:：]$", stem):
         stem += "（　　）"
-    if not is_tf and kind == "fill" and not parts and not re.search(r"_{2,}|[（(]\s+[）)]|\\underline", stem):
+    if not is_tf and kind == "fill" and not parts and not re.search(r"[_＿]{2,}|[（(]\s*[）)]|\\underline|○|〇", stem):
         stem += "　________"
     if score is not None and not parts:
         score_str = f"{score:g}"

@@ -26,7 +26,7 @@ export const CHINESE_METHOD_CARDS: MethodCard[] = [
     goals: ["comprehensive_exam", "pre_exam_review"],
     priority: 30,
     instructions: [
-      "作文题须给出清晰情境导语、文体要求、字数要求（如不少于600字）及避雷要求（不得抄袭、不得出现真实校名姓名），并附分档评分标准与写作立意思路。",
+      "作文题须给出清晰情境导语、文体要求、符合学段和教师要求的字数及必要的匿名要求，并附分档评分标准与写作立意思路。",
     ],
   },
 ];

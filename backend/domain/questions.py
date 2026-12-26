@@ -50,7 +50,7 @@ def _is_choice_question(q: dict[str, Any], sec_type: str, subject_id: str = "") 
     qtype = str(q.get("qtype") or "").strip().lower()
     if qtype in ("true_false", "tf") or sec_type == "true_false":
         return False
-    if sec_type == "reading" and str(subject_id or "").strip().lower() in _CHINESE_SUBJECT_IDS:
+    if sec_type in {"reading", "cloze"}:
         return qtype == "choice" or bool(q.get("options"))
     if qtype == "choice" or sec_type in _CHOICE_SECTION_TYPES:
         return True

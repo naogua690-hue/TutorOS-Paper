@@ -15,7 +15,7 @@ from tutoros_typst.renderer.fonts import discover_font_dirs
 from tutoros_typst.renderer.pdf_renderer import TypstCompilationError, TypstPDFRenderer
 
 
-RENDERER_VERSION = "p2-diagrams-v1"
+RENDERER_VERSION = "k12-response-v1"
 _FONT_VERSION = f"fonts-{len(discover_font_dirs())}"
 
 
@@ -120,6 +120,23 @@ def _pdf_tail_content_ratio(pdf_bytes: bytes) -> float:
                 page.close()
     except Exception:
         return 1.0
+
+
+def _density_warning(material: dict, pages: int, tail_ratio: float) -> str:
+    """A review signal only. Long essays, multi-step work and media need their space."""
+    from backend.response_layout import grid_for
+    total = small = 0
+    for spec, section in zip(material["resolved_spec"]["sections"], material["paper"]["sections"]):
+        for group in section["groups"]:
+            for q in group["questions"]:
+                total += 1
+                if not group.get("passage_body") and grid_for(q, spec["section_type"], spec["title"]):
+                    small += 1
+    if small >= 8 and small * 2 >= total and total < pages * 6:
+        return f"学生卷共 {pages} 页，含 {small} 道短练习，平均每页不足 6 题，请核对演算区和分页。"
+    if pages > 1 and tail_ratio < 0.18:
+        return f"学生卷末页正文较少（共 {pages} 页），请核对是否为必要作答区。"
+    return ""
 
 
 def render_locked_document(
@@ -233,6 +250,12 @@ def render_locked_document(
             if u_pages == 1:
                 result = ultra_result
                 extra_warnings.append("紧凑省纸模式已微调行距收束至单页，并保留主观题最低书写空间。")
+
+    if audience == "student" and pages > 1:
+        count, _, _ = _pdf_page_stats(result.pdf_bytes)
+        density = _density_warning(material, count, _pdf_tail_content_ratio(result.pdf_bytes))
+        if density:
+            extra_warnings.append(density)
 
     out = RenderOutput(
         content=result.pdf_bytes,

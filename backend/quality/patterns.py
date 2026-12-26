@@ -47,9 +47,7 @@ _SYNONYM_BASIC_SECTION_TITLES: dict[str, dict[str, str]] = {
 _BARE_NUMBERED_LINE_RE = re.compile(
     r"^\s*\d+\s*[.．、]\s*(?:[（(\[]\s*\d+\s*[)）\]]\s*(?:_{2,}|＿{2,})?|_{2,}\s*\d*\s*_{0,}|＿{2,}\s*\d*\s*＿{0,}|\[\[\s*\d+\s*\]\])?\s*$"
 )
-_INLINE_BLANK_TOKEN_RE = re.compile(
-    r"(?:[（(](\d+)[)）]\s*[＿_]{2,}|[＿_]{2,}(\d+)[＿_]{2,}|\[\[(\d+)\]\])"
-)
+from backend.domain.slots import TOKEN as _INLINE_BLANK_TOKEN_RE
 _PINYIN_SAME_STEM_RE = re.compile(r"读音.{0,6}(?:完全)?(?:相同|一致|一样)")
 _BRACKET_PINYIN_RE = re.compile(r"[（(]\s*([a-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]+)\s*[)）]", re.I)
 _DICTATION_HINT_RE = re.compile(r"默写|补写|名句|诗句|上句|下句|古诗文|填句|填入.{0,4}句")

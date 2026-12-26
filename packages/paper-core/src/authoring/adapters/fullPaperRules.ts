@@ -2,13 +2,11 @@ import type { PaperSpec } from "../types.ts";
 
 export function fullPaperRules(spec: PaperSpec): string[] {
   if ((spec.fullSectionCount ?? spec.sections.length) < 2) return [];
-  if (spec.subject === "english") return [
-    "主题隔离硬约束：指定主题限指定范围，词汇、语法各换独立场景，勿重复考点或泄答。填空避开前文原词及同根词。",
-    "难度梯度约束：由易到难，基础/中档/拔高默认7:2:1，教师指定优先。",
-  ];
+  const isolation = spec.subject === "english"
+    ? "默认用独立场景。独立拼写避开前文目标词及同根词，语法虚词和已给词库可复用。"
+    : "避免沿用前题的关键数值关系或已求出的结论，专项复练可换条件考同一概念。";
   return [
-    "[全卷通用] 主题隔离硬约束：教师指定主题仅用于指定范围，其他大题切换情境，避免重复考点、数值关系与题干。" +
-      "后题核心答案不得由前题材料直接泄露。",
-    "[全卷通用] 难度梯度约束：整卷由易到难，基础、中档、拔高默认约 70%、20%、10%，教师指定难度优先。",
+    "主题隔离硬约束：遵守教师指定的主题范围，跨题不得泄答。" + isolation,
+    "难度梯度约束：服从教师难度，综合卷按整卷递进，单个题组无需凑比例。",
   ];
 }

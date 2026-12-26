@@ -32,10 +32,11 @@ def extract_teacher_requirement(prompt):
     for marker in ("【本次教师原话（最高优先）】", "【本次教师原话，最高优先】"):
         if marker in prompt:
             tail = prompt.split(marker, 1)[1]
-            for stop in ("\n\n【", "\n【"):
-                if stop in tail:
-                    tail = tail.split(stop, 1)[0]
-            return tail.strip()
+            if "\n【教师原话结束】" in tail:
+                return tail.split("\n【教师原话结束】", 1)[0].strip()
+            return re.split(r"\n+【[二三四]、", tail, maxsplit=1)[0].strip()
+    if "【一、本次命题规格】" in prompt:
+        return ""
     if "【二、学科实操硬红线】" in prompt or "【四、严格输出协议】" in prompt:
         return ""
     return prompt.strip()
