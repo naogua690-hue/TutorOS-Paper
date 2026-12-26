@@ -36,6 +36,9 @@ def test_chinese_shared_passage_subpart_answer_not_hijacked():
 
 
 def test_multiline_indented_subpart_answers_never_leak_into_student_subparts():
+    from backend.draft_check import check_paper
+    from backend.stem_verifier import verify_deterministic_gates
+
     raw = """标题：八年级社会综合试卷
 大题：综合材料分析题 | 简答题 | 14
 材料：
@@ -55,12 +58,82 @@ def test_multiline_indented_subpart_answers_never_leak_into_student_subparts():
     parsed = parse_paste_text(raw, subject_id="social")
     assert parsed["summary"]["missing_answer_count"] == 0
     q = parsed["draft"]["sections"][0]["groups"][0]["questions"][0]
-    assert len(q["subparts"]) == 2
+    assert q["stem"] == ""
+    assert len(q["subparts"]) == 3
+    assert [sp.get("points_value") for sp in q["subparts"]] == [4, 4, 6]
+    assert q["points_value"] == 14
     assert all("森林覆盖率逐年提高" not in sp["stem"] and "植树造林" not in sp["stem"] and "河流短小" not in sp["stem"] for sp in q["subparts"])
     joined_ans = "\n".join(q["answers"])
     assert "森林覆盖率逐年提高" in joined_ans
     assert "河流短小" in joined_ans
     assert "植树造林" in joined_ans
+    chk = check_paper(parsed["draft"])
+    assert not any(iss["code"] in ("missing_stem", "score_check", "missing_answer") for iss in chk["issues"])
+    gate = verify_deterministic_gates(parsed["draft"])
+    assert gate["p0_count"] == 0 and gate["p1_count"] == 0
+
+
+def test_assembly_skips_unsolicited_function_diagram_without_figure_ref():
+    called = []
+
+    def _recording_render(spec, **kwargs):
+        called.append(spec.get("kind"))
+        return [("a" * 64, "函数图")], []
+
+    payload = {
+        "title": "九年级数学测试",
+        "target": {"count": 2, "points": 16, "minutes": 40},
+        "sections": [
+            {
+                "name": "解答题",
+                "type": "solution",
+                "points": 8,
+                "instruction": "写出解答过程。",
+                "questions": [
+                    {
+                        "stem": "用一段长为20m的篱笆围成矩形花圃（墙长8m），设垂直于墙的一边长为x m，求面积S关于x的函数关系式及最大值。",
+                        "answer": "S=-2x^2+20x，最大面积48",
+                        "explanation": "由墙长限制得6<=x<10。",
+                        "diagram": {"kind": "function", "expression": "-2*x**2+20*x", "x_range": [0, 10], "y_range": [0, 55]},
+                    },
+                    {
+                        "stem": "如图，抛物线 $y=-x^2+2x+3$ 与x轴交于A、B两点，求顶点坐标。",
+                        "answer": "(1,4)",
+                        "explanation": "配方得顶点。",
+                        "diagram": {"kind": "function", "expression": "-x**2+2*x+3", "x_range": [-2, 4], "y_range": [-1, 5]},
+                    },
+                ],
+            }
+        ],
+    }
+    res = assemble(json.dumps(payload, ensure_ascii=False), render_diagram=_recording_render)
+    assert len(called) == 1
+    assert any("跳过未要求的函数图" in w for w in res.get("warnings", []))
+    assert res["text"].count("图：") == 1
+
+
+def test_stem_verifier_does_not_flag_chinese_reading_subjective_questions_as_choice():
+    from backend.stem_verifier import verify_deterministic_gates
+
+    raw = """标题：九年级语文综合试卷
+大题：现代文阅读 | 阅读理解 | 4
+材料：
+一间四楼拐角的琴房，门牌掉了，靠墙立着一架旧钢琴。
+材料结束
+1. 下列关于文章内容的理解，不正确的一项是
+A. 琴房在四楼拐角
+B. 琴房门牌完好无损
+C. 屋里立着一架旧钢琴
+D. 琴房陈设简单
+答案：B
+2. 结合全文，分析开篇描写旧琴房细节的作用。
+答案：为下文写旧琴搬迁作铺垫，烘托惜别之情。
+组结束
+试卷结束
+"""
+    parsed = parse_paste_text(raw, subject_id="chinese")
+    gate = verify_deterministic_gates(parsed["draft"])
+    assert gate["p0_count"] == 0, gate["issues"]
 
 
 def test_assembly_merges_reading_passages_and_strips_double_number():

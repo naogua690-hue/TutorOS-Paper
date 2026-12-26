@@ -1,5 +1,5 @@
 import type { OptionKey, PaperSection, Question, QuestionGroup, UnparsedBlock } from "../types.ts";
-import { hasUpcomingAnswerLine, hasUpcomingSubpart } from "./context.ts";
+import { hasUpcomingAnswerLine, hasUpcomingNextSubpart, hasUpcomingSubpart } from "./context.ts";
 import type { ParsePasteOptions, ParsePasteResult, ParseWarning } from "./context.ts";
 import { splitAnswers, splitOutsideMath, stripRubricPrefix } from "./delimiters.ts";
 import { finishQuestion } from "./finalize.ts";
@@ -420,7 +420,15 @@ export function parsePasteTextOffline(
       const sec = ensureSection();
       const origNo = Number.parseInt(m[1], 10);
       seenQNumbers.push(origNo);
-      const extractedStem = extractInlineScore(m[2].trim());
+      const rawBody = m[2].trim();
+      const firstSubpartMatch = !NON_SUBPART_SECTION_TYPES.has(sec.section_type)
+        ? /^[（(]\s*1\s*[）)]\s*(.+)$/.exec(rawBody)
+        : null;
+      const promoteFirstSubpart = Boolean(firstSubpartMatch && hasUpcomingNextSubpart(lines, i));
+      const extractedFirstPart = promoteFirstSubpart && firstSubpartMatch
+        ? extractInlineScore(firstSubpartMatch[1].trim())
+        : null;
+      const extractedStem = promoteFirstSubpart ? { stem: "" } : extractInlineScore(rawBody);
       const stemText = extractedStem.stem;
       let targetGrp: QuestionGroup;
       if (currentSharedGroup !== null) {
@@ -436,6 +444,17 @@ export function parsePasteTextOffline(
         sec.groups.push(targetGrp);
       }
       qSeq += 1;
+      const initialSubparts: Question["subparts"] = [];
+      if (promoteFirstSubpart && extractedFirstPart) {
+        partSeq += 1;
+        initialSubparts.push({
+          id: `part_${partSeq}`,
+          stem: extractedFirstPart.stem,
+          answers: [],
+          ...(extractedFirstPart.points !== undefined ? { points_value: extractedFirstPart.points } : {}),
+          media: [],
+        });
+      }
       const qObj: Question = {
         id: `q_${qSeq}`,
         qtype: defaultQtype(sec.section_type, false),
@@ -444,7 +463,7 @@ export function parsePasteTextOffline(
         answers: [],
         explanation: "",
         ...(extractedStem.points !== undefined ? { points_value: extractedStem.points } : {}),
-        subparts: [],
+        subparts: initialSubparts,
         rubric: [],
         media: [],
         span: { source_id: sourceId, start, end },
@@ -453,7 +472,7 @@ export function parsePasteTextOffline(
       currentQuestion = qObj;
       currentQFields = new Set<string>();
       lastEntityId = qObj.id;
-      activeTarget = "stem";
+      activeTarget = promoteFirstSubpart ? "subpart" : "stem";
       i += 1;
       continue;
     }

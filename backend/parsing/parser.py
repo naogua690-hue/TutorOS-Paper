@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import re
-from backend.parsing.context import has_upcoming_answer_line, has_upcoming_subpart
+from backend.parsing.context import has_upcoming_answer_line, has_upcoming_next_subpart, has_upcoming_subpart
 from backend.parsing.delimiters import _split_answers, split_outside_math, strip_rubric_prefix
 from backend.parsing.finalize import finish_question
 from backend.parsing.grammar import (
@@ -418,7 +418,20 @@ def parse_paste_text(
             sec = ensure_section()
             orig_no = int(m.group(1))
             seen_q_numbers.append(orig_no)
-            stem_text, inline_pts = _extract_inline_score(m.group(2).strip())
+            raw_body = m.group(2).strip()
+            first_subpart_match = (
+                re.match(r"^[（(]\s*1\s*[）)]\s*(.+)$", raw_body)
+                if sec["section_type"] not in _NON_SUBPART_SECTION_TYPES
+                else None
+            )
+            promote_first_subpart = bool(
+                first_subpart_match and has_upcoming_next_subpart(lines, i)
+            )
+            if promote_first_subpart and first_subpart_match is not None:
+                part_stem, part_pts = _extract_inline_score(first_subpart_match.group(1).strip())
+                stem_text, inline_pts = "", None
+            else:
+                stem_text, inline_pts = _extract_inline_score(raw_body)
             if current_shared_group is not None:
                 target_grp = current_shared_group
             else:
@@ -443,13 +456,24 @@ def parse_paste_text(
                 "media": [],
                 "span": {"source_id": source_id, "start": start, "end": end},
             }
+            if promote_first_subpart:
+                part_seq += 1
+                p_obj: dict[str, Any] = {
+                    "id": f"part_{part_seq}",
+                    "stem": part_stem,
+                    "answers": [],
+                    "media": [],
+                }
+                if part_pts is not None:
+                    p_obj["points_value"] = part_pts
+                q_obj["subparts"].append(p_obj)
             if inline_pts is not None:
                 q_obj["points_value"] = inline_pts
             target_grp["questions"].append(q_obj)
             current_question = q_obj
             current_q_fields = set()
             last_entity_id = q_obj["id"]
-            active_target = "stem"
+            active_target = "subpart" if promote_first_subpart else "stem"
             i += 1
             continue
 

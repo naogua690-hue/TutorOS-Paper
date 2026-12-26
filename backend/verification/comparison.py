@@ -95,13 +95,14 @@ def compare_blind_solve_results(
     counts = {"MATCH": 0, "MISMATCH": 0, "UNSOLVABLE": 0, "NEEDS_HUMAN": 0}
     out_items: list[dict[str, Any]] = []
 
+    subject_id = str((paper_doc.get("meta") or {}).get("subject_id") or "").strip().lower()
     for item in _iter_questions(paper_doc):
         q = item["question"]
         q_no = item["question_no"]
         seq_no = item["seq_no"]
         qid = item["question_id"]
         sec_type = item["section_type"]
-        is_choice = _is_choice_question(q, sec_type)
+        is_choice = _is_choice_question(q, sec_type, subject_id=subject_id)
         norm_opts = [_normalize_option_item(o, idx) for idx, o in enumerate(q.get("options") or [])]
         expected_answers = [str(a or "").strip() for a in (q.get("answers") or []) if str(a or "").strip()]
         expected_joined = " | ".join(expected_answers)

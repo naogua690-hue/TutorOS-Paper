@@ -71,3 +71,25 @@ export function hasUpcomingSubpart(lines: Array<[number, number, string]>, fromI
   }
   return false;
 }
+
+export function hasUpcomingNextSubpart(lines: Array<[number, number, string]>, fromIdx: number): boolean {
+  for (let k = fromIdx + 1; k < lines.length; k += 1) {
+    const rawLine = lines[k][2];
+    const s = rawLine.trim();
+    if (!s) continue;
+    if (rawLine.startsWith(" ") || rawLine.startsWith("\t")) continue;
+    if (SUBPART_RE.test(s)) return true;
+    if (
+      SECTION_RE.test(s) ||
+      GROUP_END_RE.test(s) ||
+      PAPER_END_RE.test(s) ||
+      QUESTION_RE.test(s) ||
+      ANSWER_RE.test(s) ||
+      EXPLANATION_RE.test(s) ||
+      RUBRIC_RE.test(s)
+    ) {
+      return false;
+    }
+  }
+  return false;
+}

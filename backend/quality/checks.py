@@ -181,8 +181,9 @@ def check_paper(
                 answers = q.get("answers") or []
                 subparts = q.get("subparts") or []
 
-                # Stem required unless passage-based cloze/grammar/word_bank blank
-                if not stem and not (passage and sec_type in ("cloze", "grammar", "word_bank", "translation")):
+                # Stem required unless question body lives in numbered subparts or passage-based cloze/grammar/word_bank blank
+                has_subpart_stems = any((p.get("stem") or "").strip() for p in subparts)
+                if not stem and not has_subpart_stems and not (passage and sec_type in ("cloze", "grammar", "word_bank", "translation")):
                     add_issue("error", "missing_stem", qid, "stem", f"第 {q_no} 题缺题干", q_no, grp_id)
 
                 # Definite leakage in student-visible stem

@@ -8,6 +8,7 @@ from typing import Any
 
 _LEADING_QNO_RE = re.compile(r"^\s*(\d+)\s*[.．、)）]")
 _CHOICE_SECTION_TYPES = frozenset({"choice", "reading", "cloze"})
+_CHINESE_SUBJECT_IDS = frozenset({"chinese", "zj_chinese", "语文"})
 _VALID_CHOICE_LETTERS = frozenset({"A", "B", "C", "D"})
 
 
@@ -45,10 +46,12 @@ def _normalize_option_item(opt: Any, idx: int) -> tuple[str, str]:
     return chr(65 + idx), raw
 
 
-def _is_choice_question(q: dict[str, Any], sec_type: str) -> bool:
+def _is_choice_question(q: dict[str, Any], sec_type: str, subject_id: str = "") -> bool:
     qtype = str(q.get("qtype") or "").strip().lower()
     if qtype in ("true_false", "tf") or sec_type == "true_false":
         return False
+    if sec_type == "reading" and str(subject_id or "").strip().lower() in _CHINESE_SUBJECT_IDS:
+        return qtype == "choice" or bool(q.get("options"))
     if qtype == "choice" or sec_type in _CHOICE_SECTION_TYPES:
         return True
     return False

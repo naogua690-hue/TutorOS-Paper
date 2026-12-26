@@ -255,7 +255,7 @@ def verify_deterministic_gates(
             )
 
         # 2. P0/P1: Choice question integrity (4 options, no duplicates, answer in A-D)
-        if _is_choice_question(q, sec_type):
+        if _is_choice_question(q, sec_type, subject_id=subject_id):
             raw_opts = q.get("options") or []
             norm_opts = [_normalize_option_item(o, idx) for idx, o in enumerate(raw_opts)]
             if len(norm_opts) < 4:
@@ -354,7 +354,7 @@ def verify_deterministic_gates(
                     )
 
         # 5. Reuse deterministic equation solver sanity check for STEM subjects only (never misfire on humanities)
-        if not is_humanities and not _is_choice_question(q, sec_type):
+        if not is_humanities and not _is_choice_question(q, sec_type, subject_id=subject_id):
             eq_err = equation_answer_error(stem, [str(a or "") for a in (q.get("answers") or [])])
             if eq_err:
                 add_issue(

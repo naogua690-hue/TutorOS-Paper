@@ -144,3 +144,13 @@ test("checkUnit allows per-question materials for short_answer analysis groups",
   const seg="标题：社会综合\n大题：综合材料分析题|short_answer|12\n材料：\n材料一内容\n材料结束\n1. 问题一\n分值：12\n答案：答一\n组结束\n材料：\n材料二内容\n材料结束\n2. 问题二\n分值：14\n答案：答二\n组结束";
   assert.equal(checkUnit(job,seg),seg);
 });
+
+test("TS parser promotes (1)-led multi-subpart question into all subparts with exact scores",()=>{
+  const raw="标题：社会卷\n大题：综合材料分析题|short_answer|14\n材料：\n材料内容\n材料结束\n28. （1）概括变化特点。（4分）\n（2）说明水文特征。（4分）\n（3）提出措施。（6分）\n分值：14\n答案：（1）逐年提高。\n  （2）落差大。\n  （3）植树造林。\n组结束";
+  const parsed=parsePasteTextOffline(raw,{subject_id:"social"});
+  const q=parsed.draft.sections[0].groups[0].questions[0];
+  assert.equal(q.stem,"");
+  assert.equal(q.points_value,14);
+  assert.equal(q.subparts.length,3);
+  assert.deepEqual(q.subparts.map(s=>s.points_value),[4,4,6]);
+});

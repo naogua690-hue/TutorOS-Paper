@@ -30,6 +30,12 @@ from backend.docx_helpers import unescape_literal_newlines
 from backend.text_parser import KNOWN_SECTION_TYPES
 
 
+_FUNCTION_DIAGRAM_KINDS = frozenset({"function", "plot", "parabola", "quadratic", "curve"})
+_FUNCTION_FIG_REF_RE = re.compile(
+    r"如图|图\s*[0-9一二三四五]|下图|上图|左图|右图|图象|图像|坐标系|曲线|抛物线"
+)
+
+
 def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset=None):
     try:
         data = _loads_json_tolerant(raw)
@@ -320,6 +326,23 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                 raw_q_diag = q.get("diagram")
                 q_imgs: list[tuple[str, str]] = []
                 has_shared_img = bool(sec_diagram_item is not None or has_sec_passage_img)
+                if raw_q_diag is not None and raw_q_diag != "":
+                    diag_kind = (
+                        str(raw_q_diag.get("kind") or "").strip().lower()
+                        if isinstance(raw_q_diag, dict)
+                        else ""
+                    )
+                    if diag_kind in _FUNCTION_DIAGRAM_KINDS:
+                        sub_texts = [
+                            str(sp.get("stem") or sp.get("text") or "") if isinstance(sp, dict) else str(sp or "")
+                            for sp in (q.get("subparts") or [])
+                        ]
+                        ref_context = "\n".join([passage_text, q_stem, *sub_texts])
+                        if not _FUNCTION_FIG_REF_RE.search(ref_context):
+                            warnings.append(
+                                f"第 {number} 题题干及所属材料未提及配图或函数图象，已自动跳过未要求的函数图以避免超定义域误导或泄答。"
+                            )
+                            raw_q_diag = None
                 if raw_q_diag is not None and raw_q_diag != "":
                     q_imgs, q_notes = render_diagram(
                         raw_q_diag,
