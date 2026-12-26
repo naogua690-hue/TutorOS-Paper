@@ -1,3 +1,5 @@
+import { sourceOffsets } from "../sourceOffsets.ts";
+import { resolveQuestionScore } from "../numbering.ts";
 import { summarizePaperSpec } from "./compileSpec.ts";
 import {
   externalAiAttributionHint,
@@ -35,12 +37,7 @@ function sectionTotalPoints(sec: PaperSection): number {
   let total = 0;
   for (const grp of sec.groups) {
     for (const q of grp.questions) {
-      const pts =
-        typeof q.points_value === "number"
-          ? q.points_value
-          : typeof sec.score_each === "number"
-            ? sec.score_each
-            : 0;
+      const pts = resolveQuestionScore(q, sec);
       total += pts;
     }
   }
@@ -83,10 +80,10 @@ function extractObservedQuestionNumbers(
         sectionTitle: flatRefs[idx]?.sectionTitle ?? doc.sections[0]?.title ?? "",
       }));
   }
-  const sourceById = new Map<string, string>();
+  const sourceById = new Map<string, ReturnType<typeof sourceOffsets>>();
   for (const src of doc.sources ?? []) {
     if (src.id && typeof src.raw_source === "string") {
-      sourceById.set(src.id, src.raw_source);
+      sourceById.set(src.id, sourceOffsets(src.raw_source));
     }
   }
   const out: ObservedQuestionNumber[] = [];
@@ -94,8 +91,8 @@ function extractObservedQuestionNumbers(
     let found: number | null = null;
     if (ref.span) {
       const raw = sourceById.get(ref.span.source_id);
-      if (raw && ref.span.start >= 0 && ref.span.start < raw.length) {
-        const snippet = raw.slice(ref.span.start, Math.min(raw.length, ref.span.start + 32));
+      if (raw && ref.span.start >= 0) {
+        const snippet = raw.slice(ref.span.start, ref.span.start + 32);
         const m = LEADING_QNO_RE.exec(snippet);
         if (m) found = Number.parseInt(m[1], 10);
       }
@@ -173,7 +170,7 @@ export function collectSingleQuestionGateIssues(doc: PaperDocument): {
       for (const q of grp.questions) {
         qNo += 1;
         const stemWithSub = [q.stem, ...q.subparts.map((sp) => sp.stem)].filter(Boolean).join("\n");
-        if (stemRequiresDiagram(stemWithSub) && !hasBoundDiagram(q, grp)) {
+        if ((stemRequiresDiagram(stemWithSub) || stemRequiresDiagram(grp.passage_body)) && !hasBoundDiagram(q, grp)) {
           unready.add(q.id);
           issues.push({
             id: `missing_diagram_${q.id}`,
@@ -188,7 +185,7 @@ export function collectSingleQuestionGateIssues(doc: PaperDocument): {
             message: `第 ${qNo} 题引用了图形（如图/如图所示等）但未附题图，该题未就绪（P0 待修），其余题目不受影响。`,
           });
         }
-        if (stemRequiresTable(stemWithSub) && !hasBoundTable(q, grp)) {
+        if ((stemRequiresTable(stemWithSub) || stemRequiresTable(grp.passage_body)) && !hasBoundTable(q, grp)) {
           unready.add(q.id);
           issues.push({
             id: `missing_table_${q.id}`,

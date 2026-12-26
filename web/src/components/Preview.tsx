@@ -1,6 +1,7 @@
+import { filterMediaForAudience } from "../../../packages/paper-core/src/filter";
 import { audienceNames } from "../../../packages/paper-core/src/paperDisplay";
 import { Book } from "./Book"
-import { computeNumbering, resolveQuestionScore, resolvePassageBlanks } from "../../../packages/paper-core/src/numbering";
+import { knownQuestionScore, computeNumbering, resolveQuestionScore, resolvePassageBlanks } from "../../../packages/paper-core/src/numbering";
 import type {
   Audience,
   MediaItem,
@@ -41,7 +42,7 @@ export function renderMedia(media: MediaItem[]) {
       {media.map((m, idx) => {
         if (m.type === "image") {
           return (
-            <div key={idx} className="preview-figure">
+            <div key={m.asset_id + ":" + idx} className="preview-figure">
               <AssetImage
                 assetId={m.asset_id}
                 alt={m.alt || "题图"}
@@ -216,6 +217,8 @@ export function PaperSheet({
   const isFullTeacher = audience === "teacher";
   const isTwoCol = doc.meta.print_profile.preset === "b4_2";
   const { questionCount: count, totalScore, sections } = computeNumbering(doc);
+  const incompleteScores = doc.sections.map(sec => sec.groups.some(g =>
+    g.questions.some(q => knownQuestionScore(q, sec) === null)));
   let qCounter = 0;
 
   const audienceBadgeText = audienceNames[audience];
@@ -236,7 +239,7 @@ export function PaperSheet({
           <span>学科：{getSubjectLabel(doc.meta.subject_id)}</span>
           {doc.meta.grade && <span>年级：{doc.meta.grade}</span>}
           {doc.meta.minutes && <span>时长：{doc.meta.minutes} 分钟</span>}
-          {totalScore > 0 && <span>满分：{totalScore} 分</span>}
+          {totalScore > 0 && <span>{incompleteScores.some(Boolean) ? "已知分值" : "满分"}：{totalScore} 分</span>}
           <span>共 {count} 题</span>
           <span className={`edition-tag ${isTeacher ? "teacher" : "student"}`}>
             {audienceBadgeText}
@@ -262,7 +265,8 @@ export function PaperSheet({
               <div className="preview-section-title">
                 {sections[sIdx].displayHeading}
                 {(() => {
-                  const secScores = sec.groups.flatMap((g) =>
+                  if (incompleteScores[sIdx]) return "";
+                const secScores = sec.groups.flatMap((g) =>
                     g.questions.map((q) => resolveQuestionScore(q, sec))
                   );
                   const isUniform =
@@ -319,7 +323,7 @@ export function PaperSheet({
                       </div>
                     </div>
                   )}
-                  {renderMedia(grp.media)}
+                  {renderMedia(filterMediaForAudience(grp.media, audience))}
 
                   {grp.questions.map((q) => {
                     qCounter += 1;
@@ -359,7 +363,7 @@ export function PaperSheet({
                           <MathText text={displayStem} />
                         </div>
 
-                        {renderMedia(q.media)}
+                        {renderMedia(filterMediaForAudience(q.media, audience))}
 
                         {displayOptions.length > 0 && (
                           <div className="preview-options">
@@ -381,7 +385,7 @@ export function PaperSheet({
                                   <span className="muted">({sp.points_value}分) </span>
                                 )}
                                 <MathText text={sp.stem} />
-                                {renderMedia(sp.media)}
+                                {renderMedia(filterMediaForAudience(sp.media, audience))}
                                 {isTeacher && sp.answers.length > 0 && (
                                   <div className="preview-subpart-answer">
                                     答案：<MathText text={sp.answers.join("；")} />

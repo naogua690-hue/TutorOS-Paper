@@ -1,3 +1,4 @@
+import { mediaLabel, withCaption } from "../../../packages/paper-core/src/filter";
 import { importHint, removeBlockIssue } from "../../../packages/paper-core/src/importHints";
 import { useEffect, useRef, useState } from "react";
 import * as edit from "../../../packages/paper-core/src/document";
@@ -82,14 +83,16 @@ function MediaEditorList({
                 className="media-thumb"
               />
               <div className="media-chip-meta">
+                {mediaLabel(m.alt).prefix}
                 <input
                   className="input input-xs"
-                  value={m.alt || ""}
+                  value={mediaLabel(m.alt).caption}
+                aria-label={mediaLabel(m.alt).prefix + "图片说明"}
                   placeholder="图片说明"
                   onChange={(e) => {
                     const next = media.map((item, idx) =>
                       idx === mIdx && item.type === "image"
-                        ? { ...item, alt: e.target.value }
+                        ? { ...item, alt: withCaption(item.alt, e.target.value) }
                         : item
                     );
                     onUpdate(next);
@@ -310,6 +313,7 @@ export function Editor({
   ) {
     setUploadingId(entityId);
     try {
+      if (file.size > 20 * 1024 * 1024) throw new Error("图片超过 20 MB");
       const ext = inferImageExt(file);
       const bytes = new Uint8Array(await file.arrayBuffer());
       const assetId = await computeSha256Hex(bytes);

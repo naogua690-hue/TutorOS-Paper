@@ -247,7 +247,16 @@ def test_custom_ai_settings_and_no_secret_leak(tmp_path, monkeypatch):
         headers=headers,
         json={"provider": "Custom", "base_url": "https://proxy.example/v1", "model": "proxy-llm"},
     )
+    assert r.status_code == 422
+    assert secret_key not in r.text
+    assert fake_store["cfg"].text.base_url == "https://example.org/v1"
+    new_key = "sk-replacement-example"
+    r = c.post("/api/ai/config", headers=headers, json={
+        "provider": "Custom", "base_url": "https://proxy.example/v1", "model": "proxy-llm", "api_key": new_key,
+    })
     assert r.status_code == 200
+    assert new_key not in r.text
+    assert fake_store["cfg"].text.api_key == new_key
     assert r.json()["model"] == "proxy-llm"
     assert secret_key not in r.text
 

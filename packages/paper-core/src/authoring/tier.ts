@@ -31,7 +31,7 @@ export function stemRequiresTable(text: string): boolean {
 
 function mediaHasVisual(media?: MediaItem[]): boolean {
   if (!Array.isArray(media)) return false;
-  return media.some((m) => m && m.type === "image" && Boolean(m.asset_id));
+  return media.some((m) => m && m.type === "image" && Boolean(m.asset_id) && !(m.alt ?? "").trimStart().startsWith("【教师解析图】"));
 }
 
 function mediaHasTable(media?: MediaItem[]): boolean {
@@ -67,8 +67,7 @@ function textHasTablePayload(text: string): boolean {
 export function hasBoundDiagram(q: Question, grp: QuestionGroup): boolean {
   if (mediaHasVisual(q.media) || mediaHasVisual(grp.media)) return true;
   if (q.subparts.some((sp) => mediaHasVisual(sp.media))) return true;
-  const combined = `${q.stem || ""} ${grp.passage_body || ""}`;
-  return /<svg/i.test(combined);
+  return false;
 }
 
 export function hasBoundTable(q: Question, grp: QuestionGroup): boolean {

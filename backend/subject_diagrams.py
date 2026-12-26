@@ -713,7 +713,7 @@ def render(spec):
     canvas = Image.new("L", (1500, 900), 255)
     draw = ImageDraw.Draw(canvas)
     cjk_font = next(
-        (p for p in (Path("C:/Windows/Fonts/simsun.ttc"), Path("C:/Windows/Fonts/msyh.ttc")) if p.is_file()),
+        (p for p in (Path("C:/Windows/Fonts/simsun.ttc"), Path("C:/Windows/Fonts/msyh.ttc"), Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"), Path("/System/Library/Fonts/PingFang.ttc")) if p.is_file()),
         None,
     )
     font = ImageFont.truetype(str(cjk_font), 32) if cjk_font is not None else ImageFont.load_default(size=30)
@@ -722,7 +722,7 @@ def render(spec):
 
     latin_font = Path("C:/Windows/Fonts/arialbd.ttf")
     vertex_font = ImageFont.truetype(str(latin_font), 58) if latin_font.is_file() else ImageFont.load_default(size=54)
-    measure_font = ImageFont.truetype(str(cjk_font), 46) if cjk_font.is_file() else ImageFont.load_default(size=44)
+    measure_font = ImageFont.truetype(str(cjk_font), 46) if cjk_font is not None else ImageFont.load_default(size=44)
 
     def label(point, value, anchor="mm", face=None, *, halo=False):
         text = str(value)[:28]
@@ -786,65 +786,15 @@ def render(spec):
                 draw.ellipse((x-12, 468, x+12, 492), fill=255 if opened else 0, outline=0, width=4)
                 label((x, 346), f"{value:g}")
         elif kind == "function":
-            import sympy as sp
-            from sympy.parsing.sympy_parser import (
-                convert_xor,
-                implicit_multiplication_application,
-                parse_expr,
-                standard_transformations,
-            )
+            from backend.plot_expression import plot_function
 
             x_range, y_range = spec.get("x_range", [-5, 5]), spec.get("y_range", [-5, 5])
             xmin, xmax = _range(x_range)
             ymin, ymax = _range(y_range)
             xy = transform(x_range, y_range, equal=bool(spec.get("equal_aspect", True)))
-            variable = sp.Symbol("x", real=True)
-            _fn_locals = {
-                "x": variable,
-                "sin": sp.sin,
-                "cos": sp.cos,
-                "tan": sp.tan,
-                "exp": sp.exp,
-                "log": sp.log,
-                "ln": sp.log,
-                "sqrt": sp.sqrt,
-                "abs": sp.Abs,
-                "Abs": sp.Abs,
-                "pi": sp.pi,
-                "e": sp.E,
-            }
-            _fn_globals = {
-                "__builtins__": {},
-                "Integer": sp.Integer,
-                "Float": sp.Float,
-                "Rational": sp.Rational,
-                "Symbol": sp.Symbol,
-            }
-            _allowed_funcs = (sp.sin, sp.cos, sp.tan, sp.exp, sp.log, sp.Abs, sp.Pow)
-
-            def _parse_fn(expr_str):
-                cleaned = str(expr_str or "").strip().replace("$", "")
-                if cleaned.startswith("y="):
-                    cleaned = cleaned[2:].strip()
-                if not cleaned or len(cleaned) > 120:
-                    raise ValueError("函数表达式为空或过长。")
-                expr = parse_expr(
-                    cleaned,
-                    local_dict=_fn_locals,
-                    global_dict=_fn_globals,
-                    transformations=standard_transformations + (implicit_multiplication_application, convert_xor),
-                    evaluate=True,
-                )
-                if not isinstance(expr, sp.Basic):
-                    raise ValueError("函数表达式格式有误。")
-                for sym in expr.free_symbols:
-                    if sym != variable:
-                        raise ValueError(f"函数图仅支持单变量 x，不支持 {sym}。")
-                for node in expr.atoms(sp.Function):
-                    if not isinstance(node, _allowed_funcs):
-                        raise ValueError(f"不支持的函数：{type(node).__name__}")
-                return expr
-
+            for field in ("expressions", "pieces"):
+                if spec.get(field) and (not isinstance(spec[field], list) or len(spec[field]) > 12):
+                    raise ValueError("每幅函数图最多支持 12 条曲线或分段。")
             # Build normalized list of curve specs (backward compatible with single `expression`)
             curves = []
             if spec.get("pieces"):
@@ -881,18 +831,15 @@ def render(spec):
             else:
                 raise ValueError("函数图须提供 expression、expressions 或 pieces。")
 
+            if not curves:
+                raise ValueError("请至少提供一条有效曲线。")
             parsed_curves = []
             all_poly_deg1 = True
             for c_spec in curves:
-                formula = _parse_fn(c_spec["expression"])
-                is_poly = formula.is_polynomial(variable)
-                poly_obj = sp.Poly(formula, variable) if is_poly else None
-                if poly_obj and poly_obj.degree() > 8:
-                    raise ValueError("支持至多八次多项式。")
-                if not (poly_obj and poly_obj.degree() <= 1):
+                fn, degree = plot_function(c_spec["expression"])
+                if degree not in (0, 1):
                     all_poly_deg1 = False
-                fn = sp.lambdify(variable, formula, modules=["math"])
-                parsed_curves.append((c_spec, formula, poly_obj, fn))
+                parsed_curves.append((c_spec, degree, fn))
 
             y_axis, x_axis = min(max(0, xmin), xmax), min(max(0, ymin), ymax)
             x_ticks, x_step = _nice_axis_ticks(xmin, xmax, target_ticks=8)
@@ -954,7 +901,7 @@ def render(spec):
                                     ((px - 15, py - 28), "rm"), ((px + 15, py - 28), "lm")]))
 
             y_jump_limit = (ymax - ymin) * 0.45
-            for c_idx, (c_spec, _, _, fn) in enumerate(parsed_curves):
+            for c_idx, (c_spec, _, fn) in enumerate(parsed_curves):
                 c_xmin, c_xmax = c_spec["x_min"], c_spec["x_max"]
                 if c_xmax <= c_xmin:
                     continue
@@ -1000,9 +947,10 @@ def render(spec):
                     mx, my = _number(item["x"]), _number(item["y"])
                     if xmin <= mx <= xmax and ymin <= my <= ymax:
                         marked_points.append((mx, my, str(item.get("label") or f"({mx:g},{my:g})")))
-            if spec.get("mark_intercepts") and len(parsed_curves) == 1 and parsed_curves[0][2] and parsed_curves[0][2].degree() == 1:
-                coeffs = [float(v) for v in parsed_curves[0][2].all_coeffs()]
-                k, b = coeffs[0], coeffs[1]
+            if spec.get("mark_intercepts") and len(parsed_curves) == 1 and parsed_curves[0][1] == 1:
+                linear = parsed_curves[0][2]
+                b = linear(0.)
+                k = linear(1.) - b
                 if ymin <= b <= ymax and xmin <= 0 <= xmax:
                     marked_points.append((0.0, b, f"(0,{b:g})"))
                 if abs(k) > 1e-12:

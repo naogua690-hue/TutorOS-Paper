@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import json
 import zipfile
+import re
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -16,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from backend import paper_ai
-from backend.diagrams import render_diagram
+from backend.diagrams import render_diagram, verify_image_bytes
 from backend.draft_check import check_paper, plan_export
 from backend.region_specs import RegionSpecStore, extract_spec_summary
 from backend.render_pdf import render_locked_document
@@ -25,25 +28,25 @@ from backend.store import ConflictError, NotFoundError, PaperStore
 from backend.text_parser import parse_paste_text
 
 
-_ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
+_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
-def _host_without_port(raw_host: str) -> str:
-    host = (raw_host or "").strip().lower()
-    if host.startswith("["):
-        end = host.find("]")
-        return host[: end + 1] if end != -1 else host
-    return host.split(":", 1)[0]
-
-
-def _is_local_origin(origin_or_referer: str) -> bool:
+def _allowed_target(request: Request) -> bool:
+    """Trust only explicit host/port pairs outside loopback. No implicit LAN binding."""
+    host = request.headers.get("host", "")
     try:
-        parsed = urlparse(origin_or_referer)
+        target = urlparse(request.scope["scheme"] + "://" + host)
+        _ = target.port
+        if not host or target.netloc != host or target.username is not None or target.path:
+            return False
+        if target.hostname in _LOOPBACK:
+            return True
+        if target.hostname == "testserver" and request.client and request.client.host == "testclient":
+            return True
+        configured = {item.strip() for item in os.getenv("TUTOROS_PAPER_ALLOWED_ORIGINS", "").split(",")}
+        return f"{target.scheme}://{host}" in configured
     except ValueError:
         return False
-    if parsed.scheme not in ("http", "https"):
-        return False
-    return _host_without_port(parsed.netloc) in _ALLOWED_HOSTS
 
 
 def create_app(data_dir: Path | str | None = None) -> FastAPI:
@@ -55,24 +58,36 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def local_security_guard(request: Request, call_next):
-        host = _host_without_port(request.headers.get("host", ""))
-        if host and host not in _ALLOWED_HOSTS:
-            return JSONResponse(status_code=403, content={"detail": f"禁止非本机 Host 访问：{host}"})
+        if not _allowed_target(request):
+            return JSONResponse(status_code=403, content={"detail": "未授权的本机服务地址。"})
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            if request.url.path in {"/api/assets", "/api/papers/import-bundle"}:
+                # Reject before multipart parsing and temporary-file spooling.
+                limit_mb = 21 if request.url.path == "/api/assets" else 101
+                size = request.headers.get("content-length", "")
+                if not size.isascii() or not size.isdecimal() or len(size) > 12:
+                    return JSONResponse(status_code=411, content={"detail": "请提供上传长度。"})
+                if int(size) > limit_mb * 1024 * 1024:
+                    return JSONResponse(status_code=413, content={"detail": "上传文件过大。"})
             origin = request.headers.get("origin")
             referer = request.headers.get("referer")
-            if origin and not _is_local_origin(origin):
-                return JSONResponse(status_code=403, content={"detail": "禁止跨源写入请求。"})
-            if not origin and referer and not _is_local_origin(referer):
-                return JSONResponse(status_code=403, content={"detail": "禁止跨源 Referer 写入请求。"})
+            expected = str(request.base_url).rstrip("/")
+            if (origin and origin != expected) or (
+                not origin and referer and not referer.startswith(expected + "/")
+            ) or (not origin and not referer and request.headers.get("sec-fetch-site") != "same-origin"
+                  and not (request.client and request.client.host == "testclient")
+                  and request.headers.get("x-paper-action") != "local"):
+                return JSONResponse(status_code=403, content={"detail": "请从已授权的 Paper 页面操作。"})
         return await call_next(request)
 
     async def read_strict_json_body(request: Request) -> dict[str, Any]:
-        raw = await request.body()
-        if len(raw) > 16 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="请求体过大。")
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 16 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="请求体过大。")
+            raw.extend(chunk)
         try:
-            data = parse_strict_json(raw)
+            data = parse_strict_json(bytes(raw))
         except SchemaValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if not isinstance(data, dict):
@@ -375,7 +390,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
     @app.post("/api/assets")
     async def api_upload_asset(file: UploadFile = File(...)):
-        raw = await file.read()
+        raw = await file.read(20 * 1024 * 1024 + 1)
         if len(raw) > 20 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="图片文件过大（上限 20MB）。")
         try:
@@ -401,15 +416,20 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
     def _collect_asset_ids(doc: dict[str, Any]) -> list[str]:
         seen: list[str] = []
+
+        def include(owner):
+            for media in owner.get("media", []):
+                aid = media.get("asset_id")
+                if media.get("type") == "image" and aid and aid not in seen:
+                    seen.append(aid)
+
         for sec in doc.get("sections", []):
             for grp in sec.get("groups", []):
-                for m in grp.get("media", []):
-                    if m.get("type") == "image" and m.get("asset_id") and m["asset_id"] not in seen:
-                        seen.append(m["asset_id"])
+                include(grp)
                 for q in grp.get("questions", []):
-                    for m in q.get("media", []):
-                        if m.get("type") == "image" and m.get("asset_id") and m["asset_id"] not in seen:
-                            seen.append(m["asset_id"])
+                    include(q)
+                    for part in q.get("subparts", []):
+                        include(part)
         return seen
 
     @app.get("/api/papers/{paper_id}/bundle")
@@ -459,7 +479,9 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
     @app.post("/api/papers/import-bundle", status_code=201)
     async def api_import_paper_bundle(file: UploadFile = File(...)):
-        raw = await file.read()
+        raw = await file.read(100 * 1024 * 1024 + 1)
+        if len(raw) > 100 * 1024 * 1024:
+            raise HTTPException(413, "备份超过 100 MB。")
         try:
             zf = zipfile.ZipFile(io.BytesIO(raw), "r")
         except zipfile.BadZipFile as exc:
@@ -467,12 +489,30 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
 
         with zf:
             names = set(zf.namelist())
+            infos = zf.infolist()
+            if len(names) != len(infos):
+                raise HTTPException(422, "备份存在重复条目。")
+            if len(infos) > 500 or sum(i.file_size for i in infos) > 300 * 1024 * 1024:
+                raise HTTPException(413, "备份展开后过大或条目过多。")
+            for entry in infos:
+                is_json = entry.filename in ("manifest.json", "paper.json")
+                if not is_json and not re.fullmatch(r"assets/[a-f0-9]{64}\.(png|jpeg|jpg|webp)", entry.filename):
+                    raise HTTPException(422, "备份存在未知条目。")
+                if entry.file_size > (16 if is_json else 20) * 1024 * 1024:
+                    raise HTTPException(413, "备份条目过大。")
+
+            def read_entry(name):
+                try:
+                    return zf.read(name)
+                except (zipfile.BadZipFile, RuntimeError, EOFError, zlib.error, OSError, ValueError) as exc:
+                    raise HTTPException(422, "备份条目损坏或不支持。") from exc
+
             if "manifest.json" not in names or "paper.json" not in names:
                 raise HTTPException(status_code=422, detail="无效的 .paper.zip：缺少 manifest.json 或 paper.json。")
             try:
-                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-                paper_doc = json.loads(zf.read("paper.json").decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                manifest = parse_strict_json(read_entry("manifest.json"))
+                paper_doc = parse_strict_json(read_entry("paper.json"))
+            except (UnicodeDecodeError, SchemaValidationError, RecursionError) as exc:
                 raise HTTPException(status_code=422, detail="无效的 .paper.zip：JSON 解析失败。") from exc
 
             if not isinstance(manifest, dict) or manifest.get("format") != "tutoros-paper-bundle" or manifest.get("version") != 1:
@@ -488,19 +528,24 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
                 for name in names
                 if name.startswith("assets/") and "." in name.split("/", 1)[1]
             }
+            if len(asset_entries) != len(names) - 2 or len(asset_entries) > 200:
+                raise HTTPException(422, "备份图片重复或超过 200 张。")
+            pending = []
             for asset_id in _collect_asset_ids(paper_doc):
                 entry_name = asset_entries.get(asset_id)
                 if not entry_name:
                     raise HTTPException(status_code=422, detail=f"缺少引用的图片资产：{asset_id}")
-                asset_bytes = zf.read(entry_name)
+                asset_bytes = read_entry(entry_name)
                 actual_sha = hashlib.sha256(asset_bytes).hexdigest()
                 if actual_sha != asset_id:
                     raise HTTPException(status_code=422, detail=f"图片资产 SHA-256 校验不匹配：{asset_id}")
                 try:
-                    store.save_asset(asset_bytes)
+                    pending.append(verify_image_bytes(asset_bytes))
                 except ValueError as exc:
                     raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+        for asset_bytes in pending:
+            store.save_asset(asset_bytes)
         saved = store.create_paper(paper_doc)
         checks = check_paper(saved, has_asset=store.has_asset)
         return {"document": saved, "checks": checks}
@@ -548,7 +593,12 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
         audience = body.get("audience")
         print_profile = body.get("print_profile")
         fmt = "pdf" if is_preview else body.get("format")
-        skip_invalid = bool(body.get("skip_invalid", False))
+        for field in ("skip_invalid", "allow_unready", "compact"):
+            if field in body and type(body[field]) is not bool:
+                raise HTTPException(422, f"{field} 必须为布尔值。")
+        if isinstance(print_profile, dict) and type(print_profile.get("show_binding_line", False)) is not bool:
+            raise HTTPException(422, "show_binding_line 必须为布尔值。")
+        skip_invalid = body.get("skip_invalid", False)
         allow_unready = bool(body.get("allow_unready", False))
         compact = bool(body.get("compact", False))
 

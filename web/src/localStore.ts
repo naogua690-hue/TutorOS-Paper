@@ -1,3 +1,4 @@
+import { verifyBrowserImage } from "../../packages/paper-core/src/assetIntegrity.ts";
 import type { PaperDocument } from "../../packages/paper-core/src/types.ts";
 import {
   ackOutboxItem,
@@ -483,6 +484,7 @@ export async function saveLocalAsset(
   bytes: Uint8Array,
   ext = "png"
 ): Promise<LocalAssetRecord> {
+  await verifyBrowserImage(assetId, bytes);
   const record: LocalAssetRecord = {
     asset_id: assetId,
     ext,

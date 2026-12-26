@@ -24,23 +24,30 @@ import type {
 const STUDENT_ONLY_IMG_PREFIX = "【学生题图】";
 const TEACHER_ONLY_IMG_PREFIX = "【教师解析图】";
 
-function filterMediaForAudience(
+export function mediaLabel(value = "") {
+  const alt = value.trimStart();
+  const prefix = [TEACHER_ONLY_IMG_PREFIX, STUDENT_ONLY_IMG_PREFIX].find(p => alt.startsWith(p)) ?? "";
+  return { prefix, caption: alt.slice(prefix.length).trimStart() };
+}
+
+export function withCaption(original: string | undefined, caption: string) {
+  return mediaLabel(original).prefix + caption.replace(/^\s*(?:【学生题图】|【教师解析图】)+/, "");
+}
+
+export function filterMediaForAudience(
   media: PaperDocument["sections"][number]["groups"][number]["media"],
   audience: Audience
 ) {
-  const hasTeacherVariant = media.some(
-    (m) => m.type === "image" && (m.alt || "").startsWith(TEACHER_ONLY_IMG_PREFIX)
-  );
   const out: Array<
     | { type: "table"; rows: string[][] }
     | { type: "image"; asset_id: string; alt: string }
   > = [];
-  for (const m of media) {
+  for (const [index, m] of media.entries()) {
     if (m.type === "table") {
       out.push({ type: "table", rows: m.rows.map((r) => [...r]) });
       continue;
     }
-    const alt = m.alt || "题图";
+    const alt = m.alt?.trimStart() || "题图";
     const isT = alt.startsWith(TEACHER_ONLY_IMG_PREFIX);
     const isS = alt.startsWith(STUDENT_ONLY_IMG_PREFIX);
     if (audience === "student") {
@@ -48,7 +55,9 @@ function filterMediaForAudience(
       const clean = isS ? alt.slice(STUDENT_ONLY_IMG_PREFIX.length).trim() || "题图" : alt;
       out.push({ type: "image", asset_id: m.asset_id, alt: clean });
     } else {
-      if (isS && hasTeacherVariant) continue;
+      // Legacy split images are emitted in adjacent student/teacher pairs.
+      const next = media[index + 1];
+      if (isS && next?.type === "image" && mediaLabel(next.alt).prefix === TEACHER_ONLY_IMG_PREFIX) continue;
       const clean = alt
         .replace(TEACHER_ONLY_IMG_PREFIX, "")
         .replace(STUDENT_ONLY_IMG_PREFIX, "")

@@ -149,10 +149,12 @@ def inspect_diagram_image(
 
 def verify_image_bytes(raw: bytes) -> bytes:
     """Verify raw bytes represent a valid, decodable image."""
-    if not raw:
-        raise ValueError("题图内容为空。")
+    if not raw or len(raw) > 20 * 1024 * 1024:
+        raise ValueError("题图为空或超过 20 MB。")
     try:
-        with Image.open(BytesIO(raw)) as image:
+        with Image.open(BytesIO(raw), formats=("PNG", "JPEG", "WEBP")) as image:
+            if image.width * image.height > 24_000_000 or getattr(image, "is_animated", False):
+                raise ValueError("题图须为 2400 万像素以内的静态图片。")
             image.verify()
         with Image.open(BytesIO(raw)) as image:
             image.load()

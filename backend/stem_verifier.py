@@ -190,6 +190,8 @@ def _media_has_visual(media_list: Any) -> bool:
     for m in media_list:
         if not isinstance(m, dict):
             continue
+        if str(m.get("alt") or "").lstrip().startswith("【教师解析图】"):
+            continue
         mtype = str(m.get("type") or "").strip().lower()
         if mtype in ("image", "svg", "diagram", "figure"):
             return True
@@ -206,8 +208,7 @@ def _has_bound_diagram(q: dict[str, Any], grp: dict[str, Any]) -> bool:
     if isinstance(payload, dict):
         if _media_has_visual(payload.get("content")):
             return True
-    combined_raw = f"{q.get('stem') or ''} {grp.get('passage_body') or ''}"
-    if "<svg" in combined_raw.lower():
+    if any(_media_has_visual(p.get("media")) for p in q.get("subparts") or [] if isinstance(p, dict)):
         return True
     return False
 
@@ -241,6 +242,10 @@ def _iter_questions(paper_doc: dict[str, Any]):
                     pts = _to_decimal(q.get("points"))
                 if pts is None:
                     pts = score_each
+                if pts is None:
+                    parts = [_to_decimal(p.get("points_value")) for p in (q.get("subparts") or []) if isinstance(p, dict)]
+                    if parts and None not in parts:
+                        pts = sum(parts, Decimal("0"))
                 explicit_no: int | None = None
                 for k in ("original_number", "number", "question_no"):
                     v = q.get(k)
@@ -458,7 +463,7 @@ def verify_deterministic_gates(
         stem_with_sub = f"{stem}\n{subpart_text}".strip()
 
         # 1. P0 (single-question): Stem references figure ("如图/如图所示" etc.) without bound image/SVG
-        if _stem_requires_diagram(stem_with_sub) and not _has_bound_diagram(q, grp):
+        if (_stem_requires_diagram(stem_with_sub) or _stem_requires_diagram(str(grp.get("passage_body") or ""))) and not _has_bound_diagram(q, grp):
             add_issue(
                 "P0",
                 "missing_diagram",
@@ -469,7 +474,7 @@ def verify_deterministic_gates(
             )
 
         # 1b. P0 (single-question): Stem references table ("如下表/按表中条件" etc.) without table payload
-        if _stem_requires_table(stem_with_sub) and not _has_bound_table(q, grp):
+        if (_stem_requires_table(stem_with_sub) or _stem_requires_table(str(grp.get("passage_body") or ""))) and not _has_bound_table(q, grp):
             add_issue(
                 "P0",
                 "missing_table",
@@ -535,12 +540,11 @@ def verify_deterministic_gates(
                 )
             else:
                 valid_set = set(keys) if keys else set(_VALID_CHOICE_LETTERS)
-                allowed_universe = valid_set | _VALID_CHOICE_LETTERS
                 bad_ans: list[str] = []
                 for ans in answers:
                     cleaned = re.sub(r"[\s.．、,，;；]+", "", ans)
                     # Allow single or multi-choice combinations within the question's actual option keys
-                    if not cleaned or any(ch not in allowed_universe or ch not in valid_set for ch in cleaned):
+                    if not cleaned or len(set(cleaned)) != len(cleaned) or any(ch not in valid_set for ch in cleaned):
                         bad_ans.append(ans)
                 if bad_ans:
                     add_issue(

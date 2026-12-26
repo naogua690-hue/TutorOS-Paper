@@ -141,11 +141,13 @@ export async function parsePaperBundle(zipBytes: Uint8Array): Promise<ParsedPape
   const assets: Record<string, { bytes: Uint8Array; ext: string }> = {};
   for (const [entryName, bytes] of Object.entries(files)) {
     const match = /^assets\/([^/.]+)\.([A-Za-z0-9]+)$/.exec(entryName);
-    if (match) {
-      assets[match[1]] = { bytes, ext: match[2].toLowerCase() };
+    if (entryName === "manifest.json" || entryName === "paper.json") continue;
+    if (!match || !/^[a-f0-9]{64}$/.test(match[1]) || !/^(png|jpe?g|webp)$/i.test(match[2]) || assets[match[1]]) {
+      throw new Error("备份图片重复或格式无效");
     }
+    assets[match[1]] = { bytes, ext: match[2].toLowerCase() };
   }
-
+  if (Object.keys(assets).length > 200) throw new Error("备份图片超过 200 张");
   const requiredAssets = collectReferencedAssetIds(doc);
   for (const assetId of requiredAssets) {
     if (!assets[assetId]) {

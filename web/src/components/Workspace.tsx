@@ -1,3 +1,4 @@
+import { verifyBrowserImage } from "../../../packages/paper-core/src/assetIntegrity.ts";
 import { audienceNames, formatDraftTime } from "../../../packages/paper-core/src/paperDisplay";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -76,6 +77,11 @@ interface P0BlockItem {
   questionNo: number | null;
   code: string;
   message: string;
+}
+
+function previewIdentity(target: PaperDocument, audience: Audience, compact: boolean) {
+  const { id, revision, version_digest, print_profile } = target.meta;
+  return JSON.stringify([id, revision, version_digest, print_profile, audience, compact]);
 }
 
 export function Workspace() {
@@ -203,9 +209,7 @@ export function Workspace() {
   }
   const [compactLayout, setCompactLayout] = useState(false);
   // Keep the previous Book on its own layout until the replacement PDF is ready.
-  const [pdfCompact, setPdfCompact] = useState(false);
-  const [pdfAudience, setPdfAudience] = useState<Audience>("student");
-  const [pdfProfileKey, setPdfProfileKey] = useState("");
+  const [previewKey, setPreviewKey] = useState("");
   const [printing, setPrinting] = useState(false);
   const autoSaveTimerRef = useRef<number | null>(null);
   const failedAutoSaveSnapshotRef = useRef<PaperDocument | null>(null);
@@ -243,7 +247,7 @@ export function Workspace() {
     setStatusError(null);
     previewAbortRef.current?.abort();
     setPdfError(null);
-    setPdfProfileKey("");
+
     document.querySelector(".document-scroll")?.scrollTo(0, 0);
   }
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -282,6 +286,8 @@ export function Workspace() {
     preflight: PreflightResult;
     message: string;
     allowUnready?: boolean;
+    print?: boolean;
+    target: PaperDocument;
   } | null>(null);
 
   // Dirty guard modal
@@ -384,9 +390,7 @@ export function Workspace() {
         );
         if (seq !== previewSeqRef.current) return;
         const nextUrl = URL.createObjectURL(blob);
-        setPdfCompact(targetCompact);
-        setPdfAudience(targetAudience);
-        setPdfProfileKey(`${targetDoc.meta.print_profile.preset}:${targetDoc.meta.print_profile.show_binding_line}`);
+        setPreviewKey(previewIdentity(targetDoc, targetAudience, targetCompact));
         setPdfUrl((prev) => {
           revokePdfUrl(prev);
           return nextUrl;
@@ -706,7 +710,7 @@ export function Workspace() {
     }
   }
 
-  async function handleExport(format: ExportFormat, skipInvalid = false, target = doc, allowUnready = false) {
+  async function handleExport(format: ExportFormat, skipInvalid = false, target = doc, allowUnready = false, print = false) {
     let resolvedTarget = target;
     if (resolvedTarget === doc && (!isPersisted || isDirty)) {
       const saved = await handleSave({ silent: true });
@@ -726,6 +730,11 @@ export function Workspace() {
         allow_unready: allowUnready,
         compact: compactLayout,
       });
+      if (print) {
+        setPreflightModal(null);
+        await printConfirmedPdf(blob);
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -748,13 +757,14 @@ export function Workspace() {
         }));
         setP0BlockModal({
           items: mappedItems.length > 0 ? mappedItems : p0UnreadyItems,
-          actionLabel: format === "word" ? "导出 Word" : "导出 PDF",
+          actionLabel: print ? "打印试卷" : format === "word" ? "导出 Word" : "导出 PDF",
           confirmStep: false,
-          run: (forceDraft) => void handleExport(format, skipInvalid, resolvedTarget, Boolean(forceDraft)),
+          run: (forceDraft) => void handleExport(format, skipInvalid, resolvedTarget, Boolean(forceDraft), print),
         });
       } else if (err instanceof ApiError && err.error_code === "export_confirmation_required" && err.preflight) {
         setPreflightModal({
           format,
+          print, target: resolvedTarget,
           preflight: err.preflight,
           message: err.message,
           allowUnready,
@@ -924,13 +934,11 @@ export function Workspace() {
     try {
       if (runtimeMode === "offline") {
         const { parsePaperBundle } = await import("../../../packages/paper-core/src/bundle");
+        if (file.size > 100 * 1024 * 1024) throw new Error("备份超过 100 MB");
         const bytes = new Uint8Array(await file.arrayBuffer());
         const parsed = await parsePaperBundle(bytes);
-        await Promise.all(
-          Object.entries(parsed.assets).map(([assetId, asset]) =>
-            saveLocalAsset(assetId, asset.bytes, asset.ext)
-          )
-        );
+        for (const [id, asset] of Object.entries(parsed.assets)) await verifyBrowserImage(id, asset.bytes);
+        for (const [id, asset] of Object.entries(parsed.assets)) await saveLocalAsset(id, asset.bytes, asset.ext);
         const incomingId = parsed.document.meta.id;
         const existing = incomingId ? await getLocalPaper(incomingId) : null;
         let docToSave = parsed.document;
@@ -974,90 +982,29 @@ export function Workspace() {
 
   const handleOfflineMobileDocx = async () => {
     try {
-      const [{ collectReferencedAssetIds }, { generateMobileDocx }] = await Promise.all([
-        import("../../../packages/paper-core/src/bundle"),
-        import("../../../packages/paper-core/src/ooxml"),
-      ]);
-      const assets: Record<string, { bytes: Uint8Array; ext?: string }> = {};
-      const missingAssetIds: string[] = [];
-      const ids = collectReferencedAssetIds(doc as any);
-      await Promise.all(
-        ids.map(async (id) => {
-          const local = await getLocalAsset(id);
-          if (local) {
-            assets[id] = { bytes: local.bytes, ext: local.ext };
-            return;
-          }
-          if (runtimeMode === "desktop") {
-            try {
-              const resp = await fetch(`/api/assets/${encodeURIComponent(id)}`);
-              if (resp.ok) {
-                const ct = resp.headers.get("content-type") || "";
-                const ext = ct.includes("jpeg") ? "jpg" : ct.includes("webp") ? "webp" : "png";
-                assets[id] = { bytes: new Uint8Array(await resp.arrayBuffer()), ext };
-                return;
-              }
-            } catch {
-              // Record missing asset below
-            }
-          }
-          missingAssetIds.push(id);
-        })
-      );
+      const { generateMobileDocx } = await import("../../../packages/paper-core/src/ooxml");
+      const { loadPrintImages } = await import("../mobilePdf");
       const snapshot = projectDocumentForAudience(doc as any, audience);
+      const assets = await loadPrintImages(snapshot);
       const docxBytes = generateMobileDocx(snapshot, assets);
       await saveOrShareFile(
         `${doc.meta.title || "paper"}-${audienceNames[audience]}.docx`,
         docxBytes,
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
       );
-      if (missingAssetIds.length > 0) {
-        setToastMsg(
-          `已本地离线生成简排 Word (.docx)，注意：${missingAssetIds.length} 张图片尚未下载，未能嵌入（完整印刷排版请用桌面端）`
-        );
-      } else {
-        setToastMsg("已本地离线生成简排 Word (.docx)（完整印刷排版请用桌面端）");
-      }
+      setToastMsg("已本地离线生成简排 Word (.docx)（完整印刷排版请用桌面端）");
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : "离线生成 Word 失败");
     }
   };
 
-  const handleDesktopPrint = async () => {
-    if (printing || saving) return;
+  // Always request the locked export. Preview may omit invalid questions.
+  const printConfirmedPdf = async (blob: Blob) => {
     setPrinting(true);
-    setStatusError(null);
     let tempUrl: string | null = null;
     try {
-      let target = doc;
-      if (!isPersisted || isDirty) {
-        const saved = await handleSave({ silent: true });
-        if (!saved) return;
-        target = saved;
-      }
-      const targetProfileKey = `${target.meta.print_profile.preset}:${target.meta.print_profile.show_binding_line}`;
-      const canReuse = Boolean(
-        pdfUrl &&
-        !isDirty &&
-        isPersisted &&
-        target === doc &&
-        pdfCompact === compactLayout &&
-        pdfAudience === audience &&
-        pdfProfileKey === targetProfileKey
-      );
-      let printUrl = pdfUrl;
-      if (!canReuse || !printUrl) {
-        const blob = await previewPaperPdf(target.meta.id, {
-          revision: target.meta.revision,
-          version_digest: target.meta.version_digest,
-          audience,
-          print_profile: target.meta.print_profile,
-          compact: compactLayout,
-        });
-        tempUrl = URL.createObjectURL(blob);
-        printUrl = tempUrl;
-      }
-
+      const printUrl = URL.createObjectURL(blob);
+      tempUrl = printUrl;
       printCleanupRef.current?.();
       const iframe = document.createElement("iframe");
       iframe.setAttribute("aria-hidden", "true");
@@ -1115,13 +1062,13 @@ export function Workspace() {
     }
   };
 
-  const handleOfflinePrintPdf = useCallback(() => {
-
-
+  const handleOfflinePrintPdf = () => {
     setMobilePane("preview");
     setPreviewMode("content");
-    void import("../mobilePdf").then((m) => m.triggerOfflinePrintPdf());
-  }, []);
+    const snapshot = projectDocumentForAudience(doc as any, audience);
+    void import("../mobilePdf").then(m => m.triggerOfflinePrintPdf(snapshot))
+      .catch(err => setStatusError(err instanceof Error ? err.message : "请等待题图加载后重试"));
+  };
 
   const handleSyncResult = useCallback(
     async (res: SyncRunResult) => {
@@ -1583,7 +1530,7 @@ export function Workspace() {
         <section
           className={`pane pane-right ${mobilePane !== "preview" ? "pane-hidden-mobile" : ""}`}
         >
-          <Preview compact={pdfCompact}
+          <Preview compact={compactLayout}
             doc={doc}
             isDirty={isDirty || !isPersisted}
             audience={audience}
@@ -1593,7 +1540,7 @@ export function Workspace() {
             onProfileChange={handleProfileChange}
             onSaveAndRefreshPdf={() => void handleSave()}
             saving={saving}
-            pdfUrl={pdfUrl}
+            pdfUrl={previewKey === previewIdentity(doc, audience, compactLayout) ? pdfUrl : null}
             pdfLoading={pdfLoading}
             pdfError={pdfError}
           />
@@ -1602,7 +1549,7 @@ export function Workspace() {
             offlineMode={runtimeMode === "offline"}
             compact={compactLayout}
             onCompactChange={runtimeMode === "offline" ? undefined : setCompactLayout}
-            onPrint={runtimeMode === "offline" ? undefined : () => beforePrint(() => void handleDesktopPrint(), "打印试卷")}
+            onPrint={runtimeMode === "offline" ? undefined : () => beforePrint(allow => void handleExport("pdf", false, doc, Boolean(allow), true), "打印试卷")}
             onExport={fmt => beforePrint((allowUnready)=>{
               if(runtimeMode==="offline")return fmt==="word"?void handleOfflineMobileDocx():handleOfflinePrintPdf()
               void handleExport(fmt, false, doc, Boolean(allowUnready))
@@ -1883,7 +1830,7 @@ export function Workspace() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => handleExport(preflightModal.format, true, doc, Boolean(preflightModal.allowUnready))}
+                onClick={() => handleExport(preflightModal.format, true, preflightModal.target, Boolean(preflightModal.allowUnready), preflightModal.print)}
               >
                 确认跳过并导出
               </button>

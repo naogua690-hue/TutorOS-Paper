@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import math
 from typing import Any
 
 
@@ -129,14 +130,14 @@ def _extract_inline_score(text: str) -> tuple[str, int | float | None]:
     m = _INLINE_SCORE_PREFIX_RE.match(s)
     if m:
         val = float(m.group(1))
-        if val > 0:
+        if math.isfinite(val) and val > 0:
             rest = s[m.end():].strip()
             pts: int | float = int(val) if val.is_integer() else val
             return (rest if rest else s), pts
     m = _INLINE_SCORE_SUFFIX_RE.search(s)
     if m:
         val = float(m.group(1))
-        if val > 0:
+        if math.isfinite(val) and val > 0:
             rest = s[:m.start()].strip()
             pts = int(val) if val.is_integer() else val
             return (rest if rest else s), pts
@@ -201,30 +202,7 @@ _FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*$")
 
 
 def _split_answers(raw_val: str) -> list[str]:
-    """Split multi-choice / multi-blank answers on unescaped '|', preserving '\\|' as literal '|'."""
-    parts: list[str] = []
-    buf: list[str] = []
-    i = 0
-    n = len(raw_val)
-    while i < n:
-        ch = raw_val[i]
-        if ch == "\\" and i + 1 < n and raw_val[i + 1] == "|":
-            buf.append("|")
-            i += 2
-            continue
-        if ch == "|":
-            token = "".join(buf).strip()
-            if token:
-                parts.append(token)
-            buf = []
-            i += 1
-            continue
-        buf.append(ch)
-        i += 1
-    token = "".join(buf).strip()
-    if token:
-        parts.append(token)
-    return parts
+    return [part.strip().replace(r"\|", "|") for part in split_outside_math(raw_val)]
 
 
 def _line_spans(raw_source: str) -> list[tuple[int, int, str]]:
@@ -333,7 +311,7 @@ def parse_paste_text(
     seen_q_numbers: list[int] = []
 
     def parse_collapsed_answers(raw_val: str) -> list[tuple[int, str]]:
-        parts = [s.strip() for s in re.split(r"[|｜;；]", raw_val) if s.strip()]
+        parts = [s.strip() for s in split_outside_math(raw_val, "|｜;；") if s.strip()]
         if len(parts) < 2:
             return []
         out: list[tuple[int, str]] = []
@@ -767,7 +745,7 @@ def parse_paste_text(
                 try:
                     sm = _SECTION_SCORE_RE.match(raw_parts[2].strip())
                     score_val = float(sm.group(1) if sm else raw_parts[2])
-                    if score_val < 0:
+                    if not math.isfinite(score_val) or score_val < 0:
                         raise ValueError("negative")
                     sec_obj["score_each"] = int(score_val) if score_val.is_integer() else score_val
                 except ValueError:
@@ -1056,7 +1034,7 @@ def parse_paste_text(
                 raw_pts = m.group(1).strip()
                 try:
                     pts = float(raw_pts)
-                    if pts < 0:
+                    if not math.isfinite(pts) or pts < 0:
                         raise ValueError("negative")
                     current_question["points_value"] = int(pts) if pts.is_integer() else pts
                     current_q_fields.add("points")

@@ -3,6 +3,7 @@ import {
   isBinaryTfOptions,
   mapTfAnswerFromOptions,
 } from "./constants.ts";
+import { sourceOffsets } from "./sourceOffsets.ts";
 import { extractDurationMinutes } from "./paperDisplay.ts";
 import type {
   OptionKey,
@@ -166,30 +167,29 @@ export function stripRubricPrefix(text: string): string {
 const IMAGE_RE = /^图\s*[:：]\s*([a-f0-9]{64})(?:\s*\|\s*(.*))?$/;
 const FENCE_RE = /^```[a-zA-Z0-9_-]*\s*$/;
 
-function splitAnswers(rawVal: string): string[] {
+function splitOutsideMath(text: string, separators: string, keepEmpty = false): string[] {
   const parts: string[] = [];
-  let buf = "";
-  let i = 0;
-  while (i < rawVal.length) {
-    const ch = rawVal[i];
-    if (ch === "\\" && i + 1 < rawVal.length && rawVal[i + 1] === "|") {
-      buf += "|";
-      i += 2;
-      continue;
+  let delimiter = "", start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length && ("$|" + separators).includes(text[i + 1])) {
+      i++;
+    } else if (ch === "$") {
+      const token = text[i + 1] === "$" ? "$$" : "$";
+      if (!delimiter) delimiter = token;
+      else if (delimiter === token) delimiter = "";
+      i += token.length - 1;
+    } else if (!delimiter && separators.includes(ch)) {
+      parts.push(text.slice(start, i).trim());
+      start = i + 1;
     }
-    if (ch === "|") {
-      const token = buf.trim();
-      if (token) parts.push(token);
-      buf = "";
-      i += 1;
-      continue;
-    }
-    buf += ch;
-    i += 1;
   }
-  const token = buf.trim();
-  if (token) parts.push(token);
-  return parts;
+  parts.push(text.slice(start).trim());
+  return keepEmpty ? parts : parts.filter(Boolean);
+}
+
+function splitAnswers(rawVal: string): string[] {
+  return splitOutsideMath(rawVal, "|").map(part => part.replace(/\\\|/g, "|"));
 }
 
 function lineSpans(rawSource: string): Array<[number, number, string]> {
@@ -313,7 +313,7 @@ export function parsePasteTextOffline(
   const seenQNumbers: number[] = [];
 
   function parseCollapsedAnswers(rawVal: string): Array<{ num: number; ans: string }> {
-    const parts = rawVal.split(/[|｜;；]/).map((s) => s.trim()).filter(Boolean);
+    const parts = splitOutsideMath(rawVal, "|｜;；").map((s) => s.trim()).filter(Boolean);
     if (parts.length < 2) return [];
     const out: Array<{ num: number; ans: string }> = [];
     let lastNum = 0;
@@ -744,7 +744,7 @@ export function parsePasteTextOffline(
     if (m) {
       finalizeQuestion();
       currentSharedGroup = null;
-      const rawParts = m[1].split("|").map((p) => p.trim());
+      const rawParts = splitOutsideMath(m[1], "|", true);
       const secTitle = rawParts[0] ? rawParts[0] : `大题 ${secSeq + 1}`;
       const rawType = rawParts.length >= 2 ? rawParts[1] : "";
       const [secType, known] = normalizeSectionType(rawType, secTitle);
@@ -1193,8 +1193,7 @@ export function parsePasteTextOffline(
         addUnparsed(start, end, "无归属的评分字段");
         activeTarget = null;
       } else {
-        const items = m[1]
-          .split(/[|；;]+/)
+        const items = splitOutsideMath(m[1], "|；;")
           .map((s) => stripRubricPrefix(s))
           .filter(Boolean);
         currentQuestion.rubric.push(...items);
@@ -1327,6 +1326,19 @@ export function parsePasteTextOffline(
         message: `原始题号存在断续（[${seenQNumbers.join(", ")}]），出卷时已按顺序连续重排。`,
       });
     }
+  }
+
+  // Keep JS slicing in UTF-16 throughout parsing. Persist only Unicode code-point offsets.
+  if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(rawSource)) {
+    const offsets = sourceOffsets(rawSource);
+    function convert(span?: { start: number; end: number }) {
+      if (!span) return;
+      span.start = offsets.toCodePoint(span.start);
+      span.end = offsets.toCodePoint(span.end);
+    }
+    for (const section of sections) for (const group of section.groups)
+      for (const question of group.questions) convert(question.span);
+    for (const block of unparsedBlocks) convert(block.span);
   }
 
   const inferredGrade = title ? gradeFromTitle(title) : undefined;

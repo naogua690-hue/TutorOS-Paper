@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import socket
 from tempfile import NamedTemporaryFile
+import ipaddress
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -147,11 +148,30 @@ class APIConfiguration:
         return (self.vision or self.text) if slot == "vision" else self.text
 
 
+def _local_http_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_loopback or any(addr in ipaddress.ip_network(net) for net in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"
+    ))
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def normalize_base_url(value: str) -> str:
     url = value.strip().rstrip("/").removesuffix("/chat/completions")
     try:
         parts = urllib.parse.urlsplit(url)
         _ = parts.port
+        if parts.scheme == "http" and not _local_http_host(parts.hostname or ""):
+            raise ValueError
         if (
             parts.scheme in {"http", "https"}
             and parts.hostname
@@ -165,7 +185,7 @@ def normalize_base_url(value: str) -> str:
             return url.rstrip("/")
     except ValueError:
         pass
-    raise ValueError("请填写有效的接口地址（以 https:// 或 http:// 开头）。")
+    raise ValueError("请填写 HTTPS 地址。仅本机和私网 IP 支持 HTTP。")
 
 
 def provider_settings(
@@ -456,7 +476,7 @@ class DeepSeekClient:
 
     def _build_request(self, payload: dict) -> urllib.request.Request:
         return urllib.request.Request(
-            self.settings.base_url.rstrip("/") + "/chat/completions",
+            normalize_base_url(self.settings.base_url) + "/chat/completions",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
@@ -535,7 +555,7 @@ class DeepSeekClient:
 
     def _send(self, request: urllib.request.Request, timeout: int) -> LLMReply:
         try:
-            opener = self.open_request or urllib.request.urlopen
+            opener = self.open_request or urllib.request.build_opener(_NoRedirect()).open
             with opener(request, timeout=timeout) as response:
                 headers = getattr(response, "headers", None)
                 content_type = (headers.get("Content-Type") or "") if headers and hasattr(headers, "get") else ""

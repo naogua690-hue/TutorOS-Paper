@@ -1,3 +1,4 @@
+import { verifyAssetId, MAX_IMAGE_BYTES } from "../../packages/paper-core/src/assetIntegrity.ts";
 /**
  * Local-first multi-device sync client for TutorOS Paper.
  * Speaks the sync-worker HTTP protocol (/v1/*) and keeps unconfigured devices
@@ -738,7 +739,28 @@ export function createSyncClient(options: CreateSyncClientOptions = {}): SyncCli
             missingAssetSet.add(assetId);
             continue;
           }
-          const bytes = new Uint8Array(await getRes.arrayBuffer());
+          if (Number(getRes.headers.get("content-length")) > MAX_IMAGE_BYTES) throw new Error("同步图片过大");
+          if (!getRes.body) throw new Error("同步图片为空");
+          const reader = getRes.body.getReader();
+          let length = 0;
+          const chunks: Uint8Array[] = [];
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            length += value.length;
+            if (length > MAX_IMAGE_BYTES) {
+              await reader.cancel();
+              throw new Error("同步图片过大");
+            }
+            chunks.push(value);
+          }
+          const bytes = new Uint8Array(length);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.length;
+          }
+          await verifyAssetId(assetId, bytes);
           const ext = inferAssetExt(getRes.headers.get("content-type"));
           await storage.saveAsset(assetId, bytes, ext);
           uploadedAssetSet.add(assetId);

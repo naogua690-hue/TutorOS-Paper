@@ -20,10 +20,11 @@ def _filter_media_images_for_audience(media_list: list[dict[str, Any]], audience
     if not imgs:
         return []
     is_student = audience == "student"
-    has_teacher_variant = any(str(m.get("alt") or "").startswith(TEACHER_ONLY_IMG_PREFIX) for m in imgs)
     out: list[dict[str, Any]] = []
-    for m in imgs:
-        alt = str(m.get("alt") or "题图")
+    for index, m in enumerate(media_list):
+        if m.get("type") != "image":
+            continue
+        alt = str(m.get("alt") or "题图").lstrip()
         is_t = alt.startswith(TEACHER_ONLY_IMG_PREFIX)
         is_s = alt.startswith(STUDENT_ONLY_IMG_PREFIX)
         if is_student:
@@ -31,7 +32,8 @@ def _filter_media_images_for_audience(media_list: list[dict[str, Any]], audience
                 continue
             clean_alt = alt.removeprefix(STUDENT_ONLY_IMG_PREFIX).strip() or "题图"
         else:
-            if is_s and has_teacher_variant:
+            following = media_list[index + 1] if index + 1 < len(media_list) else {}
+            if is_s and following.get("type") == "image" and str(following.get("alt") or "").lstrip().startswith(TEACHER_ONLY_IMG_PREFIX):
                 continue
             clean_alt = alt.removeprefix(TEACHER_ONLY_IMG_PREFIX).removeprefix(STUDENT_ONLY_IMG_PREFIX).strip() or "题图"
         out.append({"type": "image", "storage": "local_store", "asset_id": m["asset_id"], "alt": clean_alt})

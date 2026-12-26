@@ -1235,9 +1235,14 @@ def check_paper(
         sub_text = " ".join(str(sp.get("stem") or "") for sp in (qm.get("subparts") or []))
         q_text = f"{qm.get('stem') or ''}\n{sub_text}".strip()
         raw_p = raw_passage_by_grp.get(qm["grp_id"], "")
+        media = [*(qm.get("media") or []), *(qm.get("grp_media") or [])]
+        for part in qm.get("subparts") or []:
+            media.extend(part.get("media") or [])
         has_img = any(
-            isinstance(m, dict) and m.get("type") == "image"
-            for m in (*(qm.get("media") or []), *(qm.get("grp_media") or []))
+            m.get("type") == "image" and m.get("asset_id")
+            and not str(m.get("alt") or "").lstrip().startswith("【教师解析图】")
+            and (has_asset is None or has_asset(m["asset_id"]))
+            for m in media
         )
         if not has_img and (_stem_requires_diagram(q_text) or _stem_requires_diagram(raw_p)):
             add_issue(

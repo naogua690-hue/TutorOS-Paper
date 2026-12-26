@@ -15,7 +15,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm, Pt
-from PIL import Image
+from PIL import Image, ImageOps
 
 from backend.diagrams import passage_payload, verify_image_bytes
 from backend.docx_helpers import (
@@ -571,6 +571,12 @@ def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: b
     max_w = 58.0 if ultra_compact else (68.0 if compact else 105.0)
     max_h = 22.0 if ultra_compact else (26.0 if compact else 50.0)
     with Image.open(BytesIO(raw)) as img:
+        if img.format == "WEBP" or img.getexif().get(274, 1) != 1:
+            normalized = ImageOps.exif_transpose(img)
+            output = BytesIO()
+            normalized.save(output, "PNG")
+            raw = output.getvalue()
+            img = normalized
         scale = min(max_w / img.width, max_h / img.height)
         target_w = max(10.0, min(115.0, img.width * scale))
         target_h = img.height * (target_w / img.width)

@@ -166,6 +166,7 @@ export function useConnection(offline: boolean) {
   const activePreset = presets.find((p) => p.id === provider) || presets[presets.length - 1]
 
   function selectProvider(nextId: string) {
+    setApiKey("")
     setProvider(nextId)
     setError("")
     setNotice("")
@@ -276,7 +277,7 @@ export function useConnection(offline: boolean) {
           </button>
         </header>
         <p className="connectHint">
-          选择服务商，或填写其他 AI 服务的地址。访问码仅保存在你的本机（Windows 下自动加密，不上传任何服务器）。保存不扣费，直接出题按用量计费。
+          选择服务商，或填写其他 AI 服务的地址。访问码保存在本机，调用时会发送给选定的服务。Windows 下自动加密。保存不扣费，直接出题按用量计费。
         </p>
         <div className="connectFields">
           <label>
@@ -291,13 +292,16 @@ export function useConnection(offline: boolean) {
             服务地址
             <input
               value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
+              onChange={(e) => { setBaseUrl(e.target.value); setApiKey("") }}
               placeholder="https://api.deepseek.com"
               disabled={saving || offline}
             />
           </label>
-          <label>
-            模型名称
+          {/^http:\/\//i.test(baseUrl.trim()) && (
+              <small role="alert">HTTP 会明文传输访问码和试题，仅限本机或可信私网 IP。公网请用 HTTPS。</small>
+            )}
+            <label>
+              模型名称
             <input
               list="paper-ai-models"
               value={modelInput}
@@ -320,7 +324,7 @@ export function useConnection(offline: boolean) {
               autoComplete="off"
               aria-describedby={model && (source || maskedKey) ? "paper-ai-key-meta" : undefined}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder={model ? "留空沿用当前访问码" : "粘贴服务商提供的访问码"}
+              placeholder={model ? "同一服务地址可留空沿用" : "粘贴服务商提供的访问码"}
               disabled={saving || offline}
             />
             {model && (source || maskedKey) && (
