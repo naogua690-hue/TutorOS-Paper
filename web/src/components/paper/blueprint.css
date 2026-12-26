@@ -1,0 +1,14 @@
+/* V1.1 M2: Compact blueprint preview strip & four-state reconcile bar */
+.blueprintStrip {margin:10px 0 6px;padding:9px 11px;border:1px dashed #c8b68a;border-radius:7px;background:#fffbf0b8;text-align:left;display:grid;gap:6px}
+.blueprintMeta {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:#3d3524}
+.blueprintBadge {display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid transparent;white-space:nowrap}
+.blueprintBadge.is-verified {background:#e5efeb;color:#174f40;border-color:#b5cfc6}
+.blueprintBadge.is-custom {background:#eef2ff;color:#2744a3;border-color:#c7d2fe}
+.blueprintBadge.is-general {background:#f3f0e7;color:#5f5847;border-color:#d8d0bc}
+.blueprintBadge.is-teacher_explicit {background:#f8ecd0;color:#6e4b19;border-color:#dfc58a}
+.desk .blueprintRestore:not(.btn) {margin-left:auto;padding:1px 6px;font-size:12px;color:#175749;text-decoration:underline;text-underline-offset:3px}
+.blueprintChips {display:flex;flex-wrap:wrap;gap:5px}
+.desk .blueprintChip:not(.btn) {display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;border:1px solid #d2c197;background:#fffdf6;color:#3c3423;font-size:12px;line-height:1.45;white-space:nowrap;max-width:100%}
+.desk .blueprintChip:not(.btn):hover {background:#f9e7da;border-color:#d6a18c;color:#8a2c1d}
+.blueprintNote {margin:0;font-size:12px;color:#746444;line-height:1.45}
+.blueprintConflict {margin:0;font-size:12px;color:#9b2c1d;background:#fef3f2;border-left:3px solid #d92d20;padding:4px 8px;border-radius:3px;line-height:1.45}

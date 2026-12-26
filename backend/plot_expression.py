@@ -4,6 +4,7 @@ import math
 import operator
 import re
 
+_NUMBER = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _FUNCTIONS = {"sin": math.sin, "cos": math.cos, "tan": math.tan, "exp": math.exp,
               "log": math.log, "ln": math.log, "sqrt": math.sqrt, "abs": abs, "Abs": abs}
 _CONSTANTS = {"pi": math.pi, "e": math.e}
@@ -16,11 +17,11 @@ def plot_function(expression):
     raw = str(expression or "").strip().strip("$").removeprefix("y=").strip()
     if not raw or len(raw) > 120:
         raise ValueError("函数表达式为空或过长。")
-    tokens = re.findall(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[a-zA-Z]+|\*\*|\S", raw)
+    tokens = re.findall(_NUMBER + r"|[a-zA-Z]+|\*\*|\S", raw)
     pieces = []
     previous = ""
     if any(token not in {"x", "pi", "e", "(", ")", "+", "-", "*", "/", "**", "^"}
-           and token not in _FUNCTIONS and not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", token)
+           and token not in _FUNCTIONS and not re.fullmatch(_NUMBER, token)
            for token in tokens):
         raise ValueError("函数包含不支持的符号。")
     for token in tokens:

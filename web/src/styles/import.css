@@ -1,0 +1,102 @@
+/* Paste Import */
+.syntax-hint {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.7;
+}
+
+.syntax-hint code {
+  background: #eceef4;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.parse-summary-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.parse-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stat-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eceef4;
+  color: var(--text);
+}
+
+.stat-pill.ok {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.stat-pill.warn {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.parse-warnings {
+  margin: 6px 0 0 16px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--warning);
+}
+
+/* Checks & Unparsed */
+.issue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.issue-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  text-align: left;
+  width: 100%;
+}
+
+.issue-item.error {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: #fecdca;
+}
+
+.issue-item.warning {
+  background: var(--warning-bg);
+  color: var(--warning);
+  border-color: #fedf89;
+}
+
+.unparsed-card {
+  padding: 10px;
+  background: var(--warning-bg);
+  border: 1px solid #fedf89;
+  border-radius: 7px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}

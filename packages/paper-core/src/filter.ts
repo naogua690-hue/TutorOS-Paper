@@ -55,8 +55,10 @@ export function filterMediaForAudience(
       const clean = isS ? alt.slice(STUDENT_ONLY_IMG_PREFIX.length).trim() || "题图" : alt;
       out.push({ type: "image", asset_id: m.asset_id, alt: clean });
     } else {
-      // Legacy split images are emitted in adjacent student/teacher pairs.
-      const next = media[index + 1];
+      // Tables do not interrupt a pair. An untagged image does.
+      let j = index + 1;
+      while (isS && media[j]?.type === "table") j++;
+      const next = media[j];
       if (isS && next?.type === "image" && mediaLabel(next.alt).prefix === TEACHER_ONLY_IMG_PREFIX) continue;
       const clean = alt
         .replace(TEACHER_ONLY_IMG_PREFIX, "")

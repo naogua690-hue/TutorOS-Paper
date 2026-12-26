@@ -1,0 +1,40 @@
+@media screen and (max-width:1100px) {
+.topbar {gap:5px;padding:7px}
+}
+@media screen and (max-width:900px) {
+.workspace-main.compose,.workspace-main.compose.hide-outline {grid-template-columns:minmax(0,1fr)}
+.topbar:has(.homeBack) .select {width:74px}
+.topbar .history-tools {gap:2px}
+.topbar .fileAnchor>button:nth-child(2){display:block}
+.document-scroll {padding:12px}
+.document-flow {min-height:75vh;padding:0 20px 36px}
+.leaf img {max-height:calc(100dvh - 370px)}
+}
+@media screen and (max-width:620px) {
+.topbar,.topbar:has(.homeBack) {min-height:50px;gap:3px;justify-content:space-between}
+.wordmark {font-size:17px;gap:7px}
+.fileAnchor>button,.topbar .stamp,.homeBack,.topbar .btn {font-size:13px;padding:8px}
+.desk {margin-top:34px;width:93vw}
+.desk h1 {font-size:27px}
+.intro {font-size:13px;margin-bottom:26px}
+.pad {padding:24px 10px 12px}
+.pad textarea {font-size:16px;padding-left:30px;height:170px}
+.tools,.shortcuts,.sceneRow,.reader-nav {margin-left:0;gap:3px}
+.tools {margin-top:10px}
+.desk button:not(.btn),.tools select,.reader-nav button {padding:8px;font-size:13px}
+.tools .stamp {width:100%;margin-top:4px;padding:12px}
+.sceneRow {display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.fine {line-height:1.8}
+.document-scroll {padding:0}
+.document-flow {padding:0 12px calc(112px + env(safe-area-inset-bottom))}
+.mobile-tabs button {font-size:12px;min-width:42px}
+.proof .preview-toolbar {padding:5px;gap:4px}
+.proof .seg-btn {font-size:12px;padding:7px}
+.proof .export-bar {padding:4px}
+.reader-nav {font-size:12px}
+.reader-nav button {font-size:12px;padding:5px}
+}
+@media (prefers-reduced-motion: reduce) {
+.leaf {animation:none}
+.fold {transition:none}
+}

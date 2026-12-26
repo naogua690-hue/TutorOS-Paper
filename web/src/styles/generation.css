@@ -1,0 +1,138 @@
+/* Built-in AI generation progress card (desktop 1280px & mobile 390px) */
+.aiProgressCard {
+  margin: 10px 0 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #9cc2b6;
+  background: #f0f7f4;
+  color: #163d33;
+  text-align: left;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.aiProgressHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.aiProgressTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: #124034;
+}
+
+.aiProgressDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: #1d6b57;
+  box-shadow: 0 0 0 3px rgba(29, 107, 87, 0.22);
+  flex: 0 0 auto;
+  animation: aiProgressPulse 1.5s ease-in-out infinite;
+}
+
+.aiProgressTimer {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #174f40;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.aiProgressTrack {
+  width: 100%;
+  height: 8px;
+  margin: 10px 0 8px;
+  border-radius: 999px;
+  background: #d5e6df;
+  overflow: hidden;
+}
+
+.aiProgressFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #174f40 0%, #2e856e 50%, #174f40 100%);
+  background-size: 200% 100%;
+  transition: width 0.55s ease;
+  animation: aiProgressShimmer 1.8s linear infinite;
+}
+
+.aiProgressStage {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #204d40;
+}
+
+.aiProgressSteps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.aiProgressStep {
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #c5ddd4;
+  background: #ffffff;
+  color: #5b726a;
+  max-width: 100%;
+}
+
+.aiProgressStep.is-active {
+  border-color: #174f40;
+  background: #e1f1eb;
+  color: #124034;
+  font-weight: 600;
+}
+
+.aiProgressStep.is-done {
+  border-color: #8ebcae;
+  background: #eaf5f0;
+  color: #174f40;
+}
+
+@keyframes aiProgressShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: 0% 0; }
+}
+
+@keyframes aiProgressPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.88); }
+}
+
+@media (max-width: 480px) {
+  .aiProgressCard {
+    padding: 10px 12px;
+  }
+  .aiProgressStage {
+    font-size: 12.5px;
+  }
+  .aiProgressStep {
+    font-size: 11.5px;
+    padding: 2px 7px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aiProgressDot,
+  .aiProgressFill {
+    animation: none;
+  }
+  .aiProgressFill {
+    transition: none;
+  }
+}

@@ -1,0 +1,152 @@
+"""Media for stem verifier."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+
+_FIG_REF_RE = re.compile(
+    r"(?:如图所示"
+    r"|如图\s*\d+"
+    r"|如图\s*[（(]\s*\d+\s*[）)]"
+    r"|如图(?:中|[甲乙丙丁])"
+    r"|如图(?=[，,。：:、\s]|$)"
+    r"|如下图(?:为|示|所示)?"
+    r"|下图(?:为|示|所示)?"
+    r"|见下图"
+    r"|根据下?图"
+    r"|右图|左图"
+    r"|图\s*[甲乙丙丁\d]+\s*(?:所示|中|为))"
+)
+_NO_DIAGRAM_NEGATION_RE = re.compile(
+    r"(?:无[须需](?:额外)?(?:配图|插图|附图|画图|看图|参考图)"
+    r"|不需要(?:额外)?(?:配图|插图|附图|画图)"
+    r"|不(?:用|必)?配图"
+    r"|文字描述无[须需](?:额外)?配图"
+    r"|纯文字(?:描述)?(?:无[须需]|不)配图"
+    r"|不依赖(?:配图|图示))"
+)
+
+
+def _stem_requires_diagram(text: str) -> bool:
+    """Return True iff text references a figure without an explicit no-diagram negation."""
+    s = str(text or "")
+    if not s or _NO_DIAGRAM_NEGATION_RE.search(s):
+        return False
+    return bool(_FIG_REF_RE.search(s))
+
+
+_TABLE_REF_RE = re.compile(
+    r"(?:按表中(?:条件|数据|信息|内容)?"
+    r"|如下表(?:所示|数据)?"
+    r"|下表(?!面)(?:为|中|是|记录|给出|所示)?"
+    r"|见下表(?!面)"
+    r"|表格中"
+    r"|表格(?:数据|如下|所示)"
+    r"|据表(?!面)(?:中|可知|数据)?"
+    r"|根据(?:上|下|左|右)?表(?!面)(?:中|数据|信息)?"
+    r"|表中(?:数据|条件|信息|记录|所示))"
+)
+_NO_TABLE_NEGATION_RE = re.compile(
+    r"(?:无[须需](?:额外)?(?:配表|附表|列表|表格)"
+    r"|不需要(?:额外)?(?:配表|附表|表格)"
+    r"|不(?:用|必)?配表"
+    r"|不依赖(?:表格|附表))"
+)
+_MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$", re.MULTILINE)
+_MD_TABLE_ROW_RE = re.compile(r"^\s*\|[^|\n]+\|[^|\n]*$", re.MULTILINE)
+_HUMANITIES_GATE_SUBJECTS = frozenset(
+    {"chinese", "english", "social", "zj_social", "history", "politics", "morality"}
+)
+
+
+def _stem_requires_table(text: str) -> bool:
+    """Return True iff text references a table without an explicit no-table negation."""
+    s = str(text or "")
+    if not s or _NO_TABLE_NEGATION_RE.search(s):
+        return False
+    return bool(_TABLE_REF_RE.search(s))
+
+
+def _media_has_table(media_list: Any) -> bool:
+    if not isinstance(media_list, list):
+        return False
+    for m in media_list:
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("type") or "").strip().lower() == "table":
+            rows = m.get("rows")
+            if isinstance(rows, list) and len(rows) > 0:
+                return True
+    return False
+
+
+def _text_has_table_payload(text: str) -> bool:
+    s = str(text or "")
+    if not s:
+        return False
+    if _MD_TABLE_SEP_RE.search(s) or len(_MD_TABLE_ROW_RE.findall(s)) >= 2:
+        return True
+    if "<table" in s.lower():
+        return True
+    # Tab or fullwidth-space tabular blocks (>=2 consecutive structured data rows)
+    tab_run = 0
+    for ln in s.splitlines():
+        st = ln.strip()
+        if not st:
+            tab_run = 0
+            continue
+        cols = [c for c in re.split(r"\t+|\u3000+", st) if c.strip()]
+        if len(cols) >= 2 and ("\t" in st or "\u3000" in st):
+            tab_run += 1
+            if tab_run >= 3:
+                return True
+        else:
+            tab_run = 0
+    return False
+
+
+def _has_bound_table(q: dict[str, Any], grp: dict[str, Any]) -> bool:
+    if _media_has_table(q.get("media")) or _media_has_table(grp.get("media")):
+        return True
+    payload = q.get("payload") or {}
+    if isinstance(payload, dict) and _media_has_table(payload.get("content")):
+        return True
+    for sp in (q.get("subparts") or []):
+        if isinstance(sp, dict):
+            if _media_has_table(sp.get("media")):
+                return True
+            if _text_has_table_payload(str(sp.get("stem") or sp.get("text") or "")):
+                return True
+    if _text_has_table_payload(str(q.get("stem") or "")) or _text_has_table_payload(str(grp.get("passage_body") or "")):
+        return True
+    return False
+
+
+def _media_has_visual(media_list: Any) -> bool:
+    if not isinstance(media_list, list):
+        return False
+    for m in media_list:
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("alt") or "").lstrip().startswith("【教师解析图】"):
+            continue
+        mtype = str(m.get("type") or "").strip().lower()
+        if mtype in ("image", "svg", "diagram", "figure"):
+            return True
+        if any(bool(m.get(k)) for k in ("asset_id", "svg", "data_url", "src", "path")):
+            if mtype != "table":
+                return True
+    return False
+
+
+def _has_bound_diagram(q: dict[str, Any], grp: dict[str, Any]) -> bool:
+    if _media_has_visual(q.get("media")) or _media_has_visual(grp.get("media")):
+        return True
+    payload = q.get("payload") or {}
+    if isinstance(payload, dict):
+        if _media_has_visual(payload.get("content")):
+            return True
+    if any(_media_has_visual(p.get("media")) for p in q.get("subparts") or [] if isinstance(p, dict)):
+        return True
+    return False

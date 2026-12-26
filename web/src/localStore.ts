@@ -362,6 +362,20 @@ export async function saveLocalPaper(
   doc: PaperDocument,
   expectedRevision?: number
 ): Promise<LocalPaperRecord> {
+  return persistPaper(doc, expectedRevision);
+}
+
+type AssetBatch = Record<string, { bytes: Uint8Array; ext: string }>;
+
+export async function saveImportedPaper(doc: PaperDocument, assets: AssetBatch): Promise<LocalPaperRecord> {
+  return persistPaper(doc, 0, await validateAssets(assets));
+}
+
+async function persistPaper(
+  doc: PaperDocument,
+  expectedRevision?: number,
+  importedAssets?: LocalAssetRecord[]
+): Promise<LocalPaperRecord> {
   const existing = doc.meta.id ? await getLocalPaper(doc.meta.id) : null;
   const deviceId = await getOrCreateLocalDeviceId();
   const nextRevision = (existing?.revision ?? expectedRevision ?? 0) + 1;
@@ -398,12 +412,14 @@ export async function saveLocalPaper(
 
   const db = await openDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction([PAPERS_STORE, OUTBOX_STORE], "readwrite");
+    const stores = [PAPERS_STORE, OUTBOX_STORE];
+    if (importedAssets) stores.push(ASSETS_STORE);
+    const tx = db.transaction(stores, "readwrite");
     const paperStore = tx.objectStore(PAPERS_STORE);
     const outboxStore = tx.objectStore(OUTBOX_STORE);
 
     tx.oncomplete = () => resolve(record);
-    tx.onerror = () => reject(tx.error ?? new Error("保存本地试卷失败"));
+    tx.onabort = () => reject(tx.error ?? new Error("保存本地试卷失败"));
 
     const getOutboxReq = outboxStore.get(id);
     getOutboxReq.onsuccess = () => {
@@ -419,7 +435,14 @@ export async function saveLocalPaper(
         base_revision: existing?.revision,
         base_digest: existing?.document?.meta?.version_digest || undefined,
       });
-      paperStore.put(record);
+      if (importedAssets) {
+        // A concurrent import of the same ID must abort, never overwrite the other copy.
+        paperStore.add(record);
+        const assetStore = tx.objectStore(ASSETS_STORE);
+        for (const asset of importedAssets) assetStore.put(asset);
+      } else {
+        paperStore.put(record);
+      }
       if (nextState.items[0]) {
         outboxStore.put(nextState.items[0]);
       }
@@ -484,19 +507,35 @@ export async function saveLocalAsset(
   bytes: Uint8Array,
   ext = "png"
 ): Promise<LocalAssetRecord> {
-  await verifyBrowserImage(assetId, bytes);
-  const record: LocalAssetRecord = {
-    asset_id: assetId,
-    ext,
-    bytes,
-    updated_at: new Date().toISOString(),
-  };
+  const [saved] = await saveLocalAssets({ [assetId]: { bytes, ext } });
+  return saved;
+}
+
+async function validateAssets(assets: AssetBatch): Promise<LocalAssetRecord[]> {
+  const records: LocalAssetRecord[] = [];
+  for (const [asset_id, asset] of Object.entries(assets)) {
+    // Own the verified bytes across awaits. No caller can swap them before commit.
+    const bytes = new Uint8Array(asset.bytes);
+    await verifyBrowserImage(asset_id, bytes);
+    records.push({ asset_id, bytes, ext: asset.ext, updated_at: new Date().toISOString() });
+  }
+  return records;
+}
+
+export async function saveLocalAssets(assets: AssetBatch): Promise<LocalAssetRecord[]> {
+  const records = await validateAssets(assets);
+  if (!records.length) return [];
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(ASSETS_STORE, "readwrite");
+    tx.oncomplete = () => resolve(records);
+    tx.onabort = () => reject(tx.error ?? new Error("保存本地图片资产失败"));
     const store = tx.objectStore(ASSETS_STORE);
-    const req = store.put(record);
-    req.onsuccess = () => resolve(record);
-    req.onerror = () => reject(req.error ?? new Error("保存本地图片资产失败"));
+    try {
+      for (const record of records) store.put(record);
+    } catch (error) {
+      tx.abort();
+      reject(error);
+    }
   });
 }
