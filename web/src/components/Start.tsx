@@ -194,7 +194,7 @@ export function Start(p:Props){
       <p className="intro">{pending?"请核对题目、分值和答案。":paste?(generated?"已保留 AI 原稿，可以修改后重新整理，也可以先放入试卷。":"粘贴带题号的试题原文，自动识别并排成试卷。无需调用 AI。"):assistant?"把提示词复制给常用的 AI，拿到试题后回来导入。":"写下年级、想练的内容和时长，有现成试题也可以直接粘贴。"}</p>
       {p.resume&&<button disabled={!!busy} className="resume" onClick={p.resume}>恢复刷新前的未保存试卷 →</button>}
       {!p.current&&!paste&&!assistant&&!question&&<Batch spec={bundle.spec}
-        canStart={!review&&!conflict&&bundle.summary.isCompleteSpec&&bundle.spec.sections.length>1}
+        canStart={!review&&!conflict&&!bundle.summary.targetTotalConflict&&bundle.summary.isCompleteSpec&&bundle.spec.sections.length>1}
         connected={!!model} busy={!!busy} working={importReview.working}
         review={(value,job)=>{
           blueprint.persistAuthoringSpec(job.spec)
@@ -231,7 +231,7 @@ export function Start(p:Props){
         <textarea ref={area} aria-label="出题要求" value={text} onChange={e=>{setText(e.target.value);setError("")}}
           placeholder={scene?scenes[scene]:"比如，初二英语，现在完成时和一般过去时总是分不清，来份 15 分钟的小练习。"} />
         {(()=>{
-          const showBlueprint=bundle.spec.sections.length>0||(baseBundle.spec.sections.length>0&&excludedSectionIds.length>0)
+          const showBlueprint=Boolean(bundle.spec.unresolvedNotes?.length)||bundle.spec.sections.length>0||(baseBundle.spec.sections.length>0&&excludedSectionIds.length>0)
           const showScopeBar=Boolean(defaultScope||hasCustomScope||showBlueprint)
           if(!showBlueprint&&!showScopeBar)return null
           const defaultUnits=defaultScope?.units??[]
@@ -276,7 +276,7 @@ export function Start(p:Props){
                 </button>)}
               </div>}
               {bundle.summary.targetTotalConflict&&<p className="blueprintConflict" role="alert">{bundle.summary.targetTotalConflict}</p>}
-              {bundle.spec.unresolvedNotes&&bundle.spec.unresolvedNotes.length>0&&<p className="blueprintNote">部分文字要求未转为硬核对条件，已原话传给 AI</p>}
+              {bundle.spec.unresolvedNotes&&bundle.spec.unresolvedNotes.length>0&&<p className="blueprintNote">{bundle.spec.unresolvedNotes.join(" ")}</p>}
             </>}
             <div className={`scopeTuneBar${showBlueprint?" has-divider":""}`}>
               <div className="scopeTuneHead">

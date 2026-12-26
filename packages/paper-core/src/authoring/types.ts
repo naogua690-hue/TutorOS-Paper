@@ -97,6 +97,7 @@ export interface PaperSpecBlueprintRef {
 }
 
 export interface PaperSpec {
+  fullSectionCount?: number;
   version: 1;
   id: string;
   revision: number;

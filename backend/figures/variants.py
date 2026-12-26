@@ -54,7 +54,7 @@ def _stem_uses_abstract_theta(stem: str) -> bool:
 def build_split_diagram_specs(spec, *, stem: str = "", answers=None):
     """Return (student_spec, teacher_spec, notes) enforcing student/teacher diagram split.
 
-    - force_diagram: student gets base scene (no force arrows), teacher gets full force-vector diagram
+    - force_diagram: student sees explicitly given vectors only, teacher gets full force-vector diagram
       (auto-synthesizing standard G/N/f vectors if `forces` is omitted/empty so teacher is NEVER 0-arrow).
     - function asking for intercepts without '如图': student gets None (no leak), teacher gets full diagram.
     - all other kinds: student gets sanitized spec, teacher reuses it (teacher_spec=None).
@@ -81,6 +81,21 @@ def build_split_diagram_specs(spec, *, stem: str = "", answers=None):
         if not isinstance(raw_forces, list) or len(raw_forces) == 0:
             teacher_spec["forces"] = _infer_default_forces(teacher_spec, stem=stem, answers=answers)
             notes.append("已自动补全受力箭头，请核对已知条件。方向无法确定时不补摩擦力。")
+        # Never promote inferred answer vectors into the student diagram.
+        known = []
+        for force in raw_forces if isinstance(raw_forces, list) else []:
+            if not isinstance(force, dict):
+                continue
+            label = str(force.get("label") or "").strip()
+            if not label:
+                continue
+            token = rf"(?<![A-Za-z]){re.escape(label)}(?![A-Za-z])"
+            legend = rf"图中[^。！？\n]*?{token}\s*(?:表示|代表|为已知)"
+            given = rf"(?:已给出|已画出|已标出|已知)\s*(?:拉力|重力|支持力|摩擦力)?\s*{token}"
+            if re.search(legend, stem) or re.search(given, stem):
+                known.append(force)
+        if known:
+            student_spec.update(show_forces=True, forces=known, mode="full")
         return student_spec, teacher_spec, notes
     if kind == "function" and stem_asks_intercepts_without_figure(stem):
         teacher_spec = dict(spec)

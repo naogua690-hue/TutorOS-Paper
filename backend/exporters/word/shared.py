@@ -24,7 +24,7 @@ _INLINE_BLANK_ONLY_STEM_RE = re.compile(
     r")$"
 )
 _INLINE_BLANK_WITH_CLUE_STEM_RE = re.compile(
-    r"^[（(\[]\s*(\d+)\s*[)）\]]\s*(?:_{2,}|＿{2,})?\s*\(?([A-Za-z][A-Za-z'’\s\-/]{0,30})\)?$"
+    r"^[（(\[]\s*(\d+)\s*[)）\]]\s*(?:_{2,}|＿{2,})?\s*[（(]?([A-Za-z\u4e00-\u9fff][A-Za-z\u4e00-\u9fff'’\s\-/]{0,30})[)）]?$"
 )
 _LEADING_STEM_NO_RE = re.compile(r"^\s*(?:第\s*\d+\s*题[：:、.．\s]*|\d+\s*[.．、)）]\s*)")
 _INLINE_BLANK_INSTRUCTION_STEM_RE = re.compile(

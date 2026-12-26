@@ -35,6 +35,11 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         parts = []
     eff_kind = "true_false" if is_tf else kind
     area, lines = answer_area(q, eff_kind, profile)
+    closing = None
+    if eff_kind == "writing" and area == "lines":
+        closing = re.search(r"(?im)^\s*((?:Yours(?: sincerely| truly| faithfully)?|Best wishes|Regards|Sincerely)[,，]\s*\n[^\n]+)\s*$", stem)
+        if closing:
+            stem = re.sub(r"(?m)^\s*[_＿]{3,}\s*$", "", stem[:closing.start()]).rstrip()
     short = area in ("lines", "working") and eff_kind != "writing"
     if profile.get("materials"):
         stem = re.sub(r"(?<!^)(?<!\n)(?=材料[一二三四五六七八九十\d]+[：:])", "\n", stem)
@@ -153,3 +158,6 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         _essay_grid(doc, lines, height, start_cells=0)
     elif area in ("working", "lines") and (not parts or not short):
         _space(doc, lines, working=area == "working")
+        if closing:
+            doc.paragraphs[-1].paragraph_format.keep_with_next = True
+            doc.add_paragraph(closing.group(1))

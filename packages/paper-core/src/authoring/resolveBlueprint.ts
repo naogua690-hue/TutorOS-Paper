@@ -1,3 +1,4 @@
+import { resolveEducationStage } from "./data/scopes/stages.ts";
 import { GENERAL_BLUEPRINTS } from "./data/blueprints/general/index.ts";
 import { ZHEJIANG_CHINESE_BLUEPRINTS } from "./data/blueprints/zhejiang/chinese.ts";
 import { ZHEJIANG_ENGLISH_BLUEPRINTS } from "./data/blueprints/zhejiang/english.ts";
@@ -62,7 +63,8 @@ function regionMatches(userRegion: string, bpRegion: string): boolean {
   const u = norm(userRegion);
   const b = norm(bpRegion);
   if (!u || !b) return false;
-  return u === b || u.includes(b) || b.includes(u);
+  if (b === "浙江" && /^(?:温州|宁波|杭州|金华|舟山|台州|嘉兴|湖州|丽水|衢州|绍兴)市?$/.test(u)) return true;
+  return u === b || u.includes(b) || (u.length >= 2 && b.includes(u));
 }
 
 /**
@@ -97,6 +99,9 @@ function applyHighConfidenceAdjustments(
     { re: /(?:不要|不用|先不要|去掉|不含|取消)\s*语法填空|语法填空\s*(?:先不要|不要|不用)/, types: ["grammar"] },
     { re: /(?:不要|不用|先不要|去掉|不含|取消)\s*选词填空|选词填空\s*(?:先不要|不要|不用)/, types: ["word_bank"] },
   ];
+  for (const [name, type] of Object.entries({选择:"choice", 填空:"fill", 解答:"solution", 阅读理解:"reading", 单词拼写:"fill"})) {
+    exclusionRules.push({re: new RegExp('(?:不要|不用|去掉|不含|取消)\\s*'+name+'题?'), types:[type]});
+  }
   for (const rule of exclusionRules) {
     if (rule.re.test(req)) {
       next = next.filter((sec) => !rule.types.includes(sec.type));
@@ -180,6 +185,10 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
     }
   }
 
+  const stage = resolveEducationStage(input.grade, [input.requirement, input.examType].join(" "));
+  const stageNames = { primary: "小学", junior: "初中", senior: "高中" };
+  const matchesStage = (bp: RegionSpecV2) => stage != null &&
+    (bp.stage === stage || bp.stage === stageNames[stage]);
   const subject = normalizeAuthoringSubject(input.subjectId);
   const region = (input.region || "").trim();
   const zhongkaoRequested = wantsZhongkaoStructure(input);
@@ -188,7 +197,7 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
   // Precedence 3: Teacher-saved custom blueprint matching (region, subject)
   if (region && input.customBlueprints?.length) {
     const customMatch = input.customBlueprints.find(
-      (bp) => norm(bp.subjectId) === subject && regionMatches(region, bp.region),
+      (bp) => matchesStage(bp) && norm(bp.subjectId) === subject && regionMatches(region, bp.region),
     );
     if (customMatch) {
       const adjusted = applyHighConfidenceAdjustments(
@@ -212,7 +221,7 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
   if (region && (zhongkaoRequested || fullExamRequested)) {
     const verifiedMatch = BUILTIN_BLUEPRINTS.find(
       (bp) =>
-        bp.sourceStatus === "verified" &&
+        bp.sourceStatus === "verified" && matchesStage(bp) &&
         norm(bp.subjectId) === subject &&
         regionMatches(region, bp.region) &&
         (zhongkaoRequested ||

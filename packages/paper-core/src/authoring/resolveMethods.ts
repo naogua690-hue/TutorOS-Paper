@@ -32,11 +32,15 @@ function inferRequestedSectionTypes(spec: PaperSpec): Set<string> {
   for (const sec of spec.sections) {
     types.add(sec.type);
   }
-  if (types.size > 0) return types;
+  if (/实验|材料题|材料分析|探究/.test(spec.requirement) ||
+      spec.sections.some(s => /实验|材料|探究/.test(s.title ?? "") || ["experiment", "material"].includes(s.type))) {
+    types.add("evidence");
+  }
+  if (spec.sections.length > 0) return types;
 
   // When spec has no locked sections (free-form request), load only section types
   // explicitly mentioned in teacher requirement to prevent irrelevant rule bloat.
-  const req = spec.requirement || "";
+  const req = (spec.requirement || "").replace(/(?:不要|不用|去掉|不含|取消)\s*(?:作文|写作|书面表达|完形填空|完形|单词拼写|语法填空|选词填空|阅读理解)/g, "");
   if (/阅读理解|阅读/.test(req)) types.add("reading");
   if (/任务型阅读/.test(req)) types.add("task_reading");
   if (/完形/.test(req)) types.add("cloze");

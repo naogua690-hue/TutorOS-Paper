@@ -26,7 +26,7 @@ function detectStageInText(text: string): EducationStage | null {
 
   // Junior high (grades 7-9)
   if (
-    /(?:初中|初一|初二|初三|七年级|八年级|九年级|(?<!\d)[789]年级|(?<![0-9A-Za-z])[789][上下](?![0-9])|中考)/.test(
+    /(?:[七八九][上下]|初中|初一|初二|初三|七年级|八年级|九年级|(?<!\d)[789]年级|(?<![0-9A-Za-z])[789][上下](?![0-9])|中考)/.test(
       s,
     )
   ) {
@@ -35,7 +35,7 @@ function detectStageInText(text: string): EducationStage | null {
 
   // Primary school (grades 1-6)
   if (
-    /(?:小学|一年级|二年级|三年级|四年级|五年级|六年级|(?<!\d)[1-6]年级|小[一二三四五六]|小升初)/.test(
+    /(?:[一二三四五六][上下]|小学|一年级|二年级|三年级|四年级|五年级|六年级|(?<!\d)[1-6]年级|小[一二三四五六]|小升初)/.test(
       s,
     )
   ) {

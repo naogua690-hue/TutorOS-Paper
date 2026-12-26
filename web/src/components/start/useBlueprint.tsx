@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { applySectionExclusions, buildAuthoringBundle, type AuthoringInput, type PaperSpec } from "../../../../packages/paper-core/src/authoring/index";
+import { applySectionExclusions, buildAuthoringBundle, summarizePaperSpec, type AuthoringInput, type PaperSpec } from "../../../../packages/paper-core/src/authoring/index";
 import type { useRequirements } from "./useRequirements";
 import type { useScope } from "./useScope";
 
@@ -40,6 +40,7 @@ export function useBlueprint(
   const prompt=bundle.externalPrompt
   const apiPrompt=bundle.apiPrompt
   function persistAuthoringSpec(nextSpec:PaperSpec|null){
+    if(nextSpec && summarizePaperSpec(nextSpec).targetTotalConflict) nextSpec=null
     setSavedAuthoringSpec(nextSpec)
     try{
       if(nextSpec&&nextSpec.sections.length>0)sessionStorage.setItem("paper.authoringSpec",JSON.stringify(nextSpec))
@@ -54,7 +55,9 @@ export function useBlueprint(
   }
 
   const [reviewSpec,setReviewSpec]=useState<PaperSpec|null>(null)
-  const activeAuthoringSpec=bundle.spec.sections.length>0?bundle.spec:savedAuthoringSpec
+  const activeAuthoringSpec=bundle.summary.targetTotalConflict ? null
+    : bundle.spec.sections.length>0 ? bundle.spec
+    : mergedRequirement.trim() ? null : savedAuthoringSpec
 
   return {
     reviewSpec,setReviewSpec,activeAuthoringSpec, apiPrompt, authoringInput, baseBundle, bundle, persistAuthoringSpec,

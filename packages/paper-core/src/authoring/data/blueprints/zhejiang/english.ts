@@ -15,7 +15,7 @@ export const ZHEJIANG_ENGLISH_BLUEPRINTS: RegionSpecV2[] = [
     id: "zhejiang.english.zhongkao_written",
     name: "浙江中考英语笔试结构（100分）",
     region: "浙江",
-    stage: "初中",
+    stage: "junior",
     subjectId: "english",
     examType: "中考",
     applicableYear: "2026",

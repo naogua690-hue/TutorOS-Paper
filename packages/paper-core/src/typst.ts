@@ -244,13 +244,17 @@ export function snapshotToTypstSource(
           grp.passage_body &&
           (["translation", "grammar", "word_bank"].includes(sec.section_type) ||
             passageHasInlineBlanks(grp.passage_body)) &&
-          isPassageInlineBlankOnly(q)
+          isPassageInlineBlankOnly(q, grp.passage_body)
         ) {
           continue;
         }
         const isTf = isTrueFalseQuestion(q, sec.section_type);
-        const displayStem =
-          snapshot.audience === "student" && isTf
+        const closing = snapshot.audience === "student" && sec.section_type === "writing"
+          ? /\n\s*((?:Yours(?: sincerely| truly| faithfully)?|Best wishes|Regards|Sincerely)[,，]\s*\n[^\n]+)\s*$/i.exec(q.stem)
+          : null;
+        const displayStem = closing
+          ? q.stem.slice(0, closing.index).replace(/^\s*[_＿]{3,}\s*$/gm, "").trimEnd()
+          : snapshot.audience === "student" && isTf
             ? normalizeTrueFalseStem(q.stem)
             : q.stem;
         const displayOptions =
@@ -339,6 +343,7 @@ export function snapshotToTypstSource(
             }
             lines.push("#v(4pt)");
           }
+          if (closing) lines.push(richTextToTypst(closing[1]));
         } else {
           if (q.answers && q.answers.length > 0) {
             lines.push(`#text(fill: rgb("#1d4ed8"))[答案：${richTextToTypst(q.answers.join("；"))}]`);

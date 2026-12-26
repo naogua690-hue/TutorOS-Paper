@@ -9,6 +9,8 @@ from typing import Any, Callable
 
 
 _UNREADY_P0_CODE_MAP = {
+    "rubric_render_conflict": "rubric_render_conflict",
+    "rubric_score_mismatch": "rubric_score_mismatch",
     "dangling_figure_ref": "missing_diagram",
     "dangling_table_ref": "missing_table",
     "option_conflict": "option_conflict",

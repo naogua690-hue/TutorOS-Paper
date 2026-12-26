@@ -1,3 +1,4 @@
+import { fullPaperRules } from "./fullPaperRules.ts";
 import { getSectionTypeLabel, getSubjectLabel } from "../../constants.ts";
 import type { MethodCard, PaperSpec, PaperSpecSummary } from "../types.ts";
 
@@ -117,7 +118,9 @@ export function renderApiPrompt(
   }
   parts.push(lockLines.join("\n"));
 
-  if (spec.sections.length > 0) {
+  if (summary.targetTotalConflict) {
+    parts.push("教师总分优先，取消冲突的默认结构，按教师要求重新分配分值。目标总分：" + spec.targetTotal + " 分。");
+  } else if (spec.sections.length > 0) {
     const bpLines: string[] = ["【二、锁定卷面结构（必须逐项出齐）】"];
     if (summary.totalQuestions !== null || summary.totalPoints !== null) {
       bpLines.push(
@@ -171,23 +174,7 @@ export function renderApiPrompt(
   }
 
   const hardRules: string[] = [];
-  const subjLower = (spec.subject || "").trim().toLowerCase();
-  if (spec.sections.length >= 2) {
-    if (subjLower === "english") {
-      hardRules.push(
-        "[全卷通用] 主题隔离硬约束：当教师仅为某一特定大题或篇章指定主题时，其余未指定主题的大题必须各自切换不同日常、校园、人文、自然或生活话题，严禁全卷重复单一主题或高频复用同一批主题词汇；后文词汇/选词/语法填空题的答案词严禁在前文阅读或完形材料中提前原词泄露。",
-      );
-    } else {
-      hardRules.push(
-        "[全卷通用] 主题隔离硬约束（跨题防重复与防泄答）：不同大题与不同材料须覆盖不同知识点与情境，严禁跨大题或跨分段出现重复题干、重复数值或重复考点；后文填空/简答/解答题的核心答案严禁在前文题干或材料中直接泄露。",
-      );
-    }
-    if ((summary.totalPoints ?? 0) >= 80) {
-      hardRules.push(
-        "[全卷通用] 难度梯度约束：整卷须体现清晰梯度（基础题约 70%、中档题约 20%、拔高/压轴题约 10%），各客观题与主观题按由易到难排列。",
-      );
-    }
-  }
+  hardRules.push(...fullPaperRules(spec));
   const methodInstructions: string[] = [];
   for (const card of methods) {
     const tag = cardScopeTag(card);

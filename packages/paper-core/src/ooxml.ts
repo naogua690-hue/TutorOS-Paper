@@ -429,7 +429,7 @@ export function generateMobileDocx(
           grp.passage_body &&
           (["translation", "grammar", "word_bank"].includes(sec.section_type) ||
             passageHasInlineBlanks(grp.passage_body)) &&
-          isPassageInlineBlankOnly(q)
+          isPassageInlineBlankOnly(q, grp.passage_body)
         ) {
           continue;
         }

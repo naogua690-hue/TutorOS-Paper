@@ -177,7 +177,7 @@ export function isPassageInlineBlankOnly(q: {
   options?: unknown[];
   subparts?: unknown[];
   media?: unknown[];
-}): boolean {
+}, passage = ""): boolean {
   const stem = (q.stem || "").trim();
   if (
     (q.options && q.options.length > 0) ||
@@ -185,6 +185,11 @@ export function isPassageInlineBlankOnly(q: {
     (q.media && q.media.length > 0)
   ) {
     return false;
+  }
+  const clue = /^[（(](\d+)[)）]\s*[_＿]{2,}\s*[（(]([^()（）]+)[)）]$/.exec(stem);
+  if (clue) {
+    return [...passage.matchAll(/[（(](\d+)[)）]\s*[_＿]{2,}\s*[（(]([^()（）]+)[)）]/g)]
+      .some(m => m[1] === clue[1] && m[2].trim() === clue[2].trim());
   }
   return !stem || INLINE_BLANK_ONLY_STEM_RE.test(stem);
 }

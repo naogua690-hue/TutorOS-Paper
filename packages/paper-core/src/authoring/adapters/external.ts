@@ -1,3 +1,4 @@
+import { fullPaperRules } from "./fullPaperRules.ts";
 import { getSectionTypeLabel, getSubjectLabel } from "../../constants.ts";
 import type { MethodCard, PaperSpec, PaperSpecSummary } from "../types.ts";
 
@@ -169,7 +170,9 @@ export function renderExternalPrompt(
   parts.push(lockLines.join("\n"));
 
   // Section 2: Locked Paper Blueprint (only when sections exist)
-  if (spec.sections.length > 0) {
+  if (summary.targetTotalConflict) {
+    parts.push("教师总分优先，取消冲突的默认结构，按教师要求重新分配分值。目标总分：" + spec.targetTotal + " 分。");
+  } else if (spec.sections.length > 0) {
     const bpLines: string[] = ["【二、锁定卷面结构（必须逐项出齐，严禁缩水或漏大题）】"];
     if (spec.blueprintSource) {
       const yearText = spec.blueprintSource.applicableYear
@@ -194,11 +197,7 @@ export function renderExternalPrompt(
 
   // Section 3: On-demand Method Cards (strictly filtered to active subject & section types)
   const hardRules: string[] = [];
-  if (spec.sections.length >= 2) {
-    hardRules.push(
-      "[全卷通用] 主题隔离硬约束：当教师仅为某一特定大题或篇章指定主题（如某篇阅读为科技类）时，其余未指定主题的大题必须各自切换不同日常、校园、人文、自然或生活话题，严禁全卷重复单一主题或高频复用同一批主题词汇；后文词汇/填空题答案词严禁在前文阅读或完形材料中提前原词泄露。",
-    );
-  }
+  hardRules.push(...fullPaperRules(spec));
   const methodInstructions: string[] = [];
   for (const card of methods) {
     const tag = cardScopeTag(card);
