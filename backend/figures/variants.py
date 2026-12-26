@@ -15,21 +15,31 @@ def _infer_default_forces(spec: dict, *, stem: str = "", answers=None) -> list[d
         ang = 30.0
     ans_text = " ".join(str(a or "") for a in (answers or ()))
     combined = f"{stem}\n{ans_text}"
-    smooth = ("光滑" in combined or "无摩擦" in combined or "不计摩擦" in combined) and not re.search(r"粗糙|摩擦力|动摩擦|静摩擦", combined)
-    if scene == "incline":
-        forces = [{"label": "G", "angle": -90}, {"label": "N", "angle": 90 + ang}]
-        if not smooth:
-            fdir = str(spec.get("friction_direction") or "").strip().lower()
-            motion = str(spec.get("motion") or "").strip().lower()
-            if fdir in {"down", "downslope", "沿斜面向下", "向下"} or motion in {"up", "sliding_up", "上滑"} or re.search(r"沿斜面向上滑动|上滑|沿斜面向下摩擦", combined):
-                f_ang = ang - 180.0
-            else:
-                f_ang = ang
-            forces.append({"label": "f", "angle": f_ang})
-        return forces
+    smooth = re.search(r"光滑|无摩擦|不计摩擦", combined)
     forces = [{"label": "G", "angle": -90}, {"label": "N", "angle": 90}]
-    if not smooth:
-        forces.append({"label": "f", "angle": 180})
+    balanced = ("静止" in stem and "粗糙" in stem and
+                re.search(r"(?:三|3)个?力", ans_text) and
+                all(re.search(pattern, ans_text) for pattern in
+                    (r"\bG\b|重力", r"\bN\b|支持力", r"\bf\b|摩擦力")))
+    if scene == "incline":
+        forces[1]["angle"] += ang
+        direction = str(spec.get("friction_direction", "")).lower()
+        motion = spec.get("motion")
+        if smooth:
+            return forces
+        if direction in {"down", "downslope", "沿斜面向下", "向下"}:
+            forces.append({"label": "f", "angle": ang-180})
+        elif direction in {"up", "upslope", "沿斜面向上", "向上"}:
+            forces.append({"label": "f", "angle": ang})
+        elif motion in ("sliding_up", "上滑") or "沿斜面向上滑动" in stem:
+            forces.append({"label": "f", "angle": ang-180})
+        elif motion in ("sliding_down", "下滑") or "沿斜面向下滑动" in stem:
+            forces.append({"label": "f", "angle": ang})
+        elif balanced:
+            # Equilibrium with exactly gravity, normal and friction fixes the direction.
+            forces.append({"label": "f", "angle": ang})
+    elif not smooth and spec.get("friction_direction"):
+        forces.append({"label": "f"})
     return forces
 
 
@@ -70,7 +80,7 @@ def build_split_diagram_specs(spec, *, stem: str = "", answers=None):
         raw_forces = teacher_spec.get("forces")
         if not isinstance(raw_forces, list) or len(raw_forces) == 0:
             teacher_spec["forces"] = _infer_default_forces(teacher_spec, stem=stem, answers=answers)
-            notes.append("受力图未填写 forces，教师解析图已自动补全标准受力箭头（G/N/f）。")
+            notes.append("已自动补全受力箭头，请核对已知条件。方向无法确定时不补摩擦力。")
         return student_spec, teacher_spec, notes
     if kind == "function" and stem_asks_intercepts_without_figure(stem):
         teacher_spec = dict(spec)

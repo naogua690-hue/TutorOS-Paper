@@ -8,6 +8,9 @@ import { verifyAssetId } from "../../packages/paper-core/src/assetIntegrity";
 import { getLocalAsset } from "./localStore";
 import { saveOrShareFile } from "./nativeExport";
 
+import {composeImage} from "./compose";
+import type {RenderLayer} from "../../packages/paper-core/src/overlay";
+
 export interface ExportTypstResult {
   filename: string;
   isZip: boolean;
@@ -40,6 +43,18 @@ export async function loadPrintImages(snapshot: FilteredPaperSnapshot) {
       bitmap.close();
     }
   }
+  // Snapshot is a fresh projection. Give differently annotated copies distinct export IDs.
+  for(const s of snapshot.sections) for(const g of s.groups) {
+    const media=[...g.media,...g.questions.flatMap(q=>[...q.media,...q.subparts.flatMap(p=>p.media)])];
+    for(const m of media) if(m.type==="image" && "overlay" in m) {
+      const png=await composeImage(new Blob([new Uint8Array(assets[m.asset_id].bytes)]),m.overlay as RenderLayer);
+      const data=await png.arrayBuffer();
+      m.asset_id=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),b=>b.toString(16).padStart(2,"0")).join("");
+      assets[m.asset_id]={bytes:new Uint8Array(data),ext:"png"};
+    }
+  }
+  const used=new Set(collectSnapshotAssetIds(snapshot));
+  for(const id of Object.keys(assets)) if(!used.has(id)) delete assets[id];
   return assets;
 }
 

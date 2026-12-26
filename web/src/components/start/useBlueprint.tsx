@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { applySectionExclusions, buildAuthoringBundle, type AuthoringInput, type PaperSpec } from "../../../../packages/paper-core/src/authoring/index";
 import type { useRequirements } from "./useRequirements";
 import type { useScope } from "./useScope";
@@ -53,10 +53,11 @@ export function useBlueprint(
     setExcludedSectionIds([])
   }
 
+  const [reviewSpec,setReviewSpec]=useState<PaperSpec|null>(null)
   const activeAuthoringSpec=bundle.spec.sections.length>0?bundle.spec:savedAuthoringSpec
 
   return {
-    activeAuthoringSpec, apiPrompt, authoringInput, baseBundle, bundle, persistAuthoringSpec,
+    reviewSpec,setReviewSpec,activeAuthoringSpec, apiPrompt, authoringInput, baseBundle, bundle, persistAuthoringSpec,
     prompt, restoreDefaultSections, toggleSectionExclusion,
   };
 }

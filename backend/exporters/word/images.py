@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from PIL import Image, ImageOps
+from backend.figures.overlay import composite
 from backend.diagrams import verify_image_bytes
 from backend.exporters.word.common import ImageResolver
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -13,6 +14,8 @@ def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: b
     if image_resolver is None:
         raise ValueError("缺少题图加载器，无法嵌入图片。")
     raw = verify_image_bytes(image_resolver(block))
+    if block.get("overlay"):
+        raw = composite(raw, block["overlay"])
     max_w = 58.0 if ultra_compact else (68.0 if compact else 105.0)
     max_h = 22.0 if ultra_compact else (26.0 if compact else 50.0)
     with Image.open(BytesIO(raw)) as img:

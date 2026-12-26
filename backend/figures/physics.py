@@ -31,12 +31,13 @@ def resolve_incline_force_angle(label: str, incline_deg: float, raw_angle: float
             return incline_deg - 180.0
         if fdir in {"up", "upslope", "沿斜面向上", "向上"}:
             return incline_deg
-        if raw_angle is not None:
-            norm = ((raw_angle + 180.0) % 360.0) - 180.0
-            down_target = ((incline_deg - 180.0 + 180.0) % 360.0) - 180.0
-            diff_down = abs(((norm - down_target + 180.0) % 360.0) - 180.0)
-            if diff_down <= 25.0:
-                return incline_deg - 180.0
+        if raw_angle is None:
+            raise ValueError("请先明确摩擦方向。")
+        norm = ((raw_angle + 180.0) % 360.0) - 180.0
+        down_target = ((incline_deg - 180.0 + 180.0) % 360.0) - 180.0
+        diff_down = abs(((norm - down_target + 180.0) % 360.0) - 180.0)
+        if diff_down <= 25.0:
+            return incline_deg - 180.0
         return incline_deg
     return -90.0 if raw_angle is None else float(raw_angle)
 
@@ -52,23 +53,28 @@ def draw_physics(spec: dict, surface: Drawing) -> None:
     scene = str(spec.get("scene", "incline")).strip().lower()
     show_forces = bool(spec.get("show_forces", True)) and str(spec.get("mode", "")).strip().lower() != "base"
     friction_dir = str(spec.get("friction_direction") or spec.get("motion_friction") or "").strip().lower()
-    if not friction_dir:
+    if friction_dir:
+        choices = ({"down", "downslope", "沿斜面向下", "向下", "up", "upslope", "沿斜面向上", "向上"}
+                   if scene == "incline" else {"left", "right", "向左", "向右"})
+        if friction_dir not in choices:
+            raise ValueError("请提供与接触面匹配的摩擦方向。")
+    if not friction_dir and scene == "incline":
         motion = str(spec.get("motion") or "").strip().lower()
         if motion in {"up", "sliding_up", "上滑"}:
             friction_dir = "down"
-        elif motion in {"down", "sliding_down", "rest", "static", "下滑", "静止"}:
+        elif motion in {"down", "sliding_down", "下滑"}:
             friction_dir = "up"
     cx, cy = 750.0, 450.0
     contact_x, contact_y = 750.0, 510.0
     actual_ang = 0.0
     if scene == "incline":
-        ang, ang_is_sym = _coerce_angle_deg(spec.get("angle", 30), base_ang=30.0, default=30.0)
+        ang, ang_is_sym = _coerce_angle_deg(spec.get("angle", 30), base_ang=30.0, default=math.nan)
         if not (0 < ang < 85):
-            ang = 30.0
-            ang_is_sym = ang_is_sym or isinstance(spec.get("angle"), str)
+            raise ValueError("斜面角度须在 0 到 85 度之间。")
         rad = math.radians(ang)
-        base_l, base_r = (320, 720), (1180, 720)
-        apex = (1180, max(160.0, 720 - 860 * math.tan(rad)))
+        run = min(860, 560 / math.tan(rad))
+        base_l, base_r = (750-run/2, 720), (750+run/2, 720)
+        apex = (base_r[0], 720-run*math.tan(rad))
         line((base_l, base_r, apex, base_l), 5)
         actual_ang = math.degrees(math.atan2(base_l[1] - apex[1], apex[0] - base_l[0]))
         actual_rad = math.radians(actual_ang)
@@ -117,17 +123,24 @@ def draw_physics(spec: dict, surface: Drawing) -> None:
                 forces_list = [
                     {"label": "G", "angle": -90},
                     {"label": "N", "angle": 90 + actual_ang},
-                    {"label": "f", "angle": (actual_ang - 180.0 if friction_dir == "down" else actual_ang)},
+                    *([{"label": "f"}] if friction_dir else []),
                 ]
             else:
                 forces_list = [{"label": "G", "angle": -90}, {"label": "N", "angle": 90}]
+                if friction_dir:
+                    forces_list.append({"label": "f"})
         for force in forces_list:
             f_label = str(force.get("label", "F"))[:12]
             role = _classify_force_role(f_label)
             raw_ang = None
             if force.get("angle") is not None:
                 fallback_ang = -90.0 if role == "gravity" else (90.0 + actual_ang if (role == "normal" and scene == "incline") else (actual_ang if (role == "friction" and scene == "incline") else -90.0))
-                raw_ang, _ = _coerce_angle_deg(force.get("angle"), base_ang=actual_ang if scene == "incline" else 30.0, default=fallback_ang)
+                raw_ang, _ = _coerce_angle_deg(force.get("angle"), base_ang=actual_ang if scene == "incline" else 30.0, default=math.nan if role == "friction" else fallback_ang)
+            if role == "friction" and scene != "incline" and friction_dir:
+                raw_ang = 180.0 if friction_dir in {"left", "向左"} else 0.0
+            if role == "friction" and not friction_dir:
+                if raw_ang is None or not math.isfinite(raw_ang) or abs(math.sin(math.radians(raw_ang-actual_ang))) > 0.001:
+                    raise ValueError("请明确摩擦方向或提供沿接触面的角度。")
             if scene == "incline":
                 f_deg = resolve_incline_force_angle(f_label, actual_ang, raw_ang, friction_dir=friction_dir)
                 ox, oy = (contact_x, contact_y) if role in {"normal", "friction"} else (cx, cy)

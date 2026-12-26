@@ -21,17 +21,18 @@ import type {
   PaperDocument,
 } from "./types.ts";
 
+import {captionOnly,displayLayer} from "./overlay.ts";
 const STUDENT_ONLY_IMG_PREFIX = "【学生题图】";
 const TEACHER_ONLY_IMG_PREFIX = "【教师解析图】";
 
 export function mediaLabel(value = "") {
-  const alt = value.trimStart();
+  const alt = captionOnly(value).trimStart();
   const prefix = [TEACHER_ONLY_IMG_PREFIX, STUDENT_ONLY_IMG_PREFIX].find(p => alt.startsWith(p)) ?? "";
   return { prefix, caption: alt.slice(prefix.length).trimStart() };
 }
 
 export function withCaption(original: string | undefined, caption: string) {
-  return mediaLabel(original).prefix + caption.replace(/^\s*(?:【学生题图】|【教师解析图】)+/, "");
+  return mediaLabel(original).prefix + captionOnly(caption).replace(/^\s*(?:【学生题图】|【教师解析图】)+/, "") + (original??"").slice(captionOnly(original??"").length);
 }
 
 export function filterMediaForAudience(
@@ -40,20 +41,20 @@ export function filterMediaForAudience(
 ) {
   const out: Array<
     | { type: "table"; rows: string[][] }
-    | { type: "image"; asset_id: string; alt: string }
+    | { type: "image"; asset_id: string; alt: string; overlay?:import("./overlay.ts").RenderLayer }
   > = [];
   for (const [index, m] of media.entries()) {
     if (m.type === "table") {
       out.push({ type: "table", rows: m.rows.map((r) => [...r]) });
       continue;
     }
-    const alt = m.alt?.trimStart() || "题图";
+    const alt = captionOnly(m.alt??"").trimStart() || "题图";
     const isT = alt.startsWith(TEACHER_ONLY_IMG_PREFIX);
     const isS = alt.startsWith(STUDENT_ONLY_IMG_PREFIX);
     if (audience === "student") {
       if (isT) continue;
       const clean = isS ? alt.slice(STUDENT_ONLY_IMG_PREFIX.length).trim() || "题图" : alt;
-      out.push({ type: "image", asset_id: m.asset_id, alt: clean });
+      out.push({ type: "image", asset_id: m.asset_id, alt: clean, ...displayLayer(m,audience) });
     } else {
       // Tables do not interrupt a pair. An untagged image does.
       let j = index + 1;
@@ -64,7 +65,7 @@ export function filterMediaForAudience(
         .replace(TEACHER_ONLY_IMG_PREFIX, "")
         .replace(STUDENT_ONLY_IMG_PREFIX, "")
         .trim() || "题图";
-      out.push({ type: "image", asset_id: m.asset_id, alt: clean });
+      out.push({ type: "image", asset_id: m.asset_id, alt: clean, ...displayLayer(m,audience) });
     }
   }
   return out;

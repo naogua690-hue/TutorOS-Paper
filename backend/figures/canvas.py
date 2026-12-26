@@ -30,9 +30,9 @@ def make_drawing() -> Drawing:
         (p for p in (Path("C:/Windows/Fonts/simsun.ttc"), Path("C:/Windows/Fonts/msyh.ttc"), Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"), Path("/System/Library/Fonts/PingFang.ttc")) if p.is_file()),
         None,
     )
-    font = ImageFont.truetype(str(cjk_font), 32) if cjk_font is not None else ImageFont.load_default(size=30)
-    small_font = ImageFont.truetype(str(cjk_font), 26) if cjk_font is not None else ImageFont.load_default(size=24)
-    title_font = ImageFont.truetype(str(cjk_font), 38) if cjk_font is not None else ImageFont.load_default(size=36)
+    font = ImageFont.truetype(str(cjk_font), 44) if cjk_font is not None else ImageFont.load_default(size=42)
+    small_font = ImageFont.truetype(str(cjk_font), 38) if cjk_font is not None else ImageFont.load_default(size=36)
+    title_font = ImageFont.truetype(str(cjk_font), 50) if cjk_font is not None else ImageFont.load_default(size=48)
 
     latin_font = Path("C:/Windows/Fonts/arialbd.ttf")
     vertex_font = ImageFont.truetype(str(latin_font), 58) if latin_font.is_file() else ImageFont.load_default(size=54)

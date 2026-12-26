@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from backend.domain.audience import STUDENT_ONLY_IMG_PREFIX, TEACHER_ONLY_IMG_PREFIX
+from backend.figures.overlay import project
 from typing import Any
 
 
@@ -13,7 +14,8 @@ def _filter_media_images_for_audience(media_list: list[dict[str, Any]], audience
     is_student = audience == "student"
     out: list[dict[str, Any]] = []
     for index, m in enumerate(imgs):
-        alt = str(m.get("alt") or "题图").lstrip()
+        caption, layer = project(m, audience)
+        alt = caption.lstrip() or "题图"
         is_t = alt.startswith(TEACHER_ONLY_IMG_PREFIX)
         is_s = alt.startswith(STUDENT_ONLY_IMG_PREFIX)
         if is_student:
@@ -25,5 +27,5 @@ def _filter_media_images_for_audience(media_list: list[dict[str, Any]], audience
             if is_s and str(following.get("alt") or "").lstrip().startswith(TEACHER_ONLY_IMG_PREFIX):
                 continue
             clean_alt = alt.removeprefix(TEACHER_ONLY_IMG_PREFIX).removeprefix(STUDENT_ONLY_IMG_PREFIX).strip() or "题图"
-        out.append({"type": "image", "storage": "local_store", "asset_id": m["asset_id"], "alt": clean_alt})
+        out.append({"type": "image", "storage": "local_store", "asset_id": m["asset_id"], "alt": clean_alt, **layer})
     return out

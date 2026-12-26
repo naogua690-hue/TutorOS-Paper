@@ -1,6 +1,7 @@
 """Registry for subject diagrams."""
 from __future__ import annotations
 
+from backend.figures import lessons
 from backend.figures.axes import draw_axes
 from backend.figures.canvas import make_drawing
 from backend.figures.conics import draw_conics
@@ -14,6 +15,10 @@ from io import BytesIO
 
 
 RENDERERS = {
+    "timeline": lessons.timeline,
+    "meter": lessons.meter,
+    "circuit": lessons.circuit,
+    "ticket": lessons.ticket,
     "number_line": draw_axes,
     "function": draw_functions,
     "conic": draw_conics,

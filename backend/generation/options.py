@@ -233,7 +233,7 @@ def _format_stem_preserving_subparts(stem: str, allow_subparts: bool) -> str:
     return "\n".join(out_lines)
 
 
-def prepare_paper_choices(questions, kind, number, warnings):
+def prepare_paper_choices(questions, kind, number, warnings, *, balance=True):
     # Pre-reconcile canonical options BEFORE balance_choices so stem-embedded options
     # are deduplicated cleanly (or fail-closed on conflict) prior to any shuffling.
     reconciled_meta: dict[int, tuple[str, list[str], list[tuple[str, str]]]] = {}
@@ -261,6 +261,9 @@ def prepare_paper_choices(questions, kind, number, warnings):
         if c_expl != raw_q_expl:
             q["explanation"] = c_expl
         reconciled_meta[q_idx] = (c_stem, c_opts, conflict_extra)
+
+    if not balance:
+        return reconciled_meta
 
     # P2-02: deterministically balance independent 4-option single-choice answers per section (no B,B,B,B runs).
     from backend.print_rules import balance_choices

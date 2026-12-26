@@ -180,6 +180,10 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                     raw_sec_diag = syn_spec
                     passage_text = cleaned_passage
                     synthesized_diag_note = f"大题“{sec_name}”材料引用图表但缺 diagram，已自动合成{syn_spec['kind']}统计图。"
+            bank = section.get("word_bank")
+            if kind == "word_bank" and passage_text and isinstance(bank, list) and bank:
+                if not re.match(r"^(备选词|方框选词|选词|word bank)", passage_text, re.I):
+                    lines.append("备选词：" + " | ".join(field(item) for item in bank))
             if passage_text:
                 lines.extend(["材料：", passage_text, "材料结束"])
             if synthesized_diag_note:
@@ -247,7 +251,10 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                         warnings.append(
                             f"大题“{sec_name}”第 {q_idx + 1} 题缺少显式分值，已按采分点合计自动校准为 {_fmt_points(cand_pts)} 分，请核对。"
                         )
-            reconciled_meta = prepare_paper_choices(questions, kind, number, warnings)
+            reconciled_meta = prepare_paper_choices(
+                questions, kind, number, warnings,
+                balance=not (isinstance(limits, dict) and limits.get("fragment") is True),
+            )
 
             for q_idx, q in enumerate(questions):
                 number += 1

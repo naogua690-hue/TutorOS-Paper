@@ -1,3 +1,4 @@
+import { Batch } from "./start/Batch";
 import { PaperSheet } from "./Preview";
 import { formatDraftTime, gradeForStage, humanizeProtocolLine } from "../../../packages/paper-core/src/paperDisplay";
 import { RegionSpecDialog } from "./RegionSpecDialog";
@@ -192,6 +193,14 @@ export function Start(p:Props){
       <h1>{pending?"核对试题":paste?(generated?"核对本次出题":assistant?"粘贴 AI 生成的试题":"粘贴已有试题"):assistant?"出题要求已写好":p.current?"还想补充什么题？":"今天想出点什么题？"}</h1>
       <p className="intro">{pending?"请核对题目、分值和答案。":paste?(generated?"已保留 AI 原稿，可以修改后重新整理，也可以先放入试卷。":"粘贴带题号的试题原文，自动识别并排成试卷。无需调用 AI。"):assistant?"把提示词复制给常用的 AI，拿到试题后回来导入。":"写下年级、想练的内容和时长，有现成试题也可以直接粘贴。"}</p>
       {p.resume&&<button disabled={!!busy} className="resume" onClick={p.resume}>恢复刷新前的未保存试卷 →</button>}
+      {!p.current&&!paste&&!assistant&&!question&&<Batch spec={bundle.spec}
+        canStart={!review&&!conflict&&bundle.summary.isCompleteSpec&&bundle.spec.sections.length>1}
+        connected={!!model} busy={!!busy} working={importReview.working}
+        review={(value,job)=>{
+          blueprint.persistAuthoringSpec(job.spec)
+          setGenerated(true)
+          void organize(value,job.spec.subject,false,"",undefined,"",job)
+        }}/>}
       <fieldset disabled={!!busy}>
       {question&&!paste&&<form className="clarify" onSubmit={e=>{e.preventDefault();submitReply()}}>
         <label>{question}<input ref={replyInputRef} aria-label="补充范围" value={reply} onChange={e=>setReply(e.target.value)} placeholder="写下补充要求，按回车提交"/></label>

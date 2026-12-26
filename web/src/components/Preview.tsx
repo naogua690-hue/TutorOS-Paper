@@ -35,6 +35,7 @@ interface PreviewProps {
   pdfError: string | null;
 }
 
+import {captionOnly,type RenderLayer} from "../../../packages/paper-core/src/overlay";
 export function renderMedia(media: MediaItem[]) {
   if (!media || media.length === 0) return null;
   return (
@@ -45,7 +46,8 @@ export function renderMedia(media: MediaItem[]) {
             <div key={m.asset_id + ":" + idx} className="preview-figure">
               <AssetImage
                 assetId={m.asset_id}
-                alt={m.alt || "题图"}
+                alt={captionOnly(m.alt) || "题图"}
+                overlay={(m as {overlay?:RenderLayer}).overlay}
                 className="preview-figure-img"
                 style={{
                   maxWidth: "100%",

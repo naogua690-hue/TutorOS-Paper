@@ -1,0 +1,23 @@
+.waveBox {
+  display: grid;
+  min-width: 0;
+  max-width: 100%;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border, #d8d6cc);
+  border-radius: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.waveBox pre {white-space:pre-wrap;max-height:250px;overflow:auto;font:inherit}
+.waveBox :is(input,select,button,fieldset,textarea,details) {max-width:100%;min-width:0;white-space:normal}
+.waveBox fieldset {display:grid;gap:8px;border:0;padding:0;margin:0}
+.waveBox summary {cursor:pointer}
+.waveBox textarea {width:100%;white-space:pre-wrap}
+
+.media-chip {flex-wrap:wrap}
+.figureTools {flex:1 0 100%;width:100%;background:white}
+.figureTools label,.markRow {display:grid;gap:5px}
+.figureTools input[type=range] {width:100%}
+.figureTools label:has([type=checkbox]) {display:block}

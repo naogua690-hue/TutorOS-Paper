@@ -1,32 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { computeNumbering } from "../../../../packages/paper-core/src/numbering";
 import type { CheckIssue, MediaItem, PaperDocument, PaperSection, Question, QuestionGroup } from "../../../../contracts/types";
-import { renderDiagram, uploadAsset } from "../../api";
-import { saveLocalAsset } from "../../localStore";
+import { renderDiagram } from "../../api";
+import { emptyLayer,encodeLayer } from "../../../../packages/paper-core/src/overlay";
+import { storeImage } from "./storeImage";
 import { DIAGRAM_PRESETS } from "../../constants";
 import * as edit from "../../../../packages/paper-core/src/document";
-
-function inferImageExt(file: File): "png" | "jpg" | "webp" {
-  const mime = (file.type || "").toLowerCase();
-  if (mime === "image/jpeg" || mime === "image/jpg") return "jpg";
-  if (mime === "image/webp") return "webp";
-  if (mime === "image/png") return "png";
-  const lowerName = (file.name || "").toLowerCase();
-  if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) return "jpg";
-  if (lowerName.endsWith(".webp")) return "webp";
-  return "png";
-}
-
-async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(bytes);
-  const digest = await crypto.subtle.digest("SHA-256", copy);
-  const hashBytes = new Uint8Array(digest);
-  let hex = "";
-  for (let i = 0; i < hashBytes.length; i++) {
-    hex += hashBytes[i].toString(16).padStart(2, "0");
-  }
-  return hex;
-}
 
 export interface EditorProps {
   doc: PaperDocument;
@@ -160,19 +139,8 @@ export function useEditor({
   ) {
     setUploadingId(entityId);
     try {
-      if (file.size > 20 * 1024 * 1024) throw new Error("图片超过 20 MB");
-      const ext = inferImageExt(file);
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const assetId = await computeSha256Hex(bytes);
-      if (offlineMode) {
-        await saveLocalAsset(assetId, bytes, ext);
-        onAddMedia({ type: "image", asset_id: assetId, alt: file.name || "题图" });
-        return;
-      }
-      const res = await uploadAsset(file);
-      // Best-effort cache locally so offline preview/export also works
-      void saveLocalAsset(res.asset_id, bytes, ext).catch(() => {});
-      onAddMedia({ type: "image", asset_id: res.asset_id, alt: file.name || "题图" });
+      const asset_id=await storeImage(file,offlineMode);
+      onAddMedia({type:"image",asset_id,alt:file.name||"题图"});
     } catch (err) {
       alert(err instanceof Error ? err.message : "上传失败");
     } finally {
@@ -200,9 +168,12 @@ export function useEditor({
         answers: q.answers,
         sanitize: true,
       });
+      if (JSON.stringify(latest.current.doc)!==JSON.stringify(doc)) throw Error("试卷已变化，请核对题干后重绘。");
+      const layer=emptyLayer(res.asset_id);
+      layer.facts=JSON.stringify(spec);
       updateQuestion(sIdx, gIdx, qIdx, (cur) => ({
         ...cur,
-        media: [...cur.media, { type: "image", asset_id: res.asset_id, alt: res.alt }],
+        media: [...cur.media, { type: "image", asset_id: res.asset_id, alt: encodeLayer(res.alt,layer) }],
       }));
       setDiagramTargetQid(null);
     } catch (err) {

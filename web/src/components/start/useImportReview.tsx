@@ -1,3 +1,5 @@
+import type { PaperJob } from "../../../../packages/paper-core/src/generation/planner";
+import { reviewPaper } from "../../../../packages/paper-core/src/generation/assembler";
 import { parseDraft } from "../PasteImport";
 import { reconcileDocument } from "../../../../packages/paper-core/src/authoring/index";
 import { SAMPLE_ENGLISH, SAMPLE_MATH } from "../samples";
@@ -20,7 +22,7 @@ export function useImportReview(
   } = blueprint;
 
   function working(msg:string){lock.current=!!msg; setBusy(msg);p.working(!!msg)}
-  async function organize(value:string,subj=kind,truncated=false,warning="",minutes?:number,tokenNote=""){
+  async function organize(value:string,subj=kind,truncated=false,warning="",minutes?:number,tokenNote="",job?:PaperJob){
     setRaw(value);remember("raw",value);setPaste(true);setError("");setPending(undefined);setReviewHighlightId(null);setIgnoredIssueIds([]);setCopiedIssueId("");setCopyFeedback("");setUsageNote(tokenNote)
     working("正在整理试题…")
     try{
@@ -37,7 +39,15 @@ export function useImportReview(
         if(Number.isFinite(parsedTime)&&parsedTime>0)result.draft.meta.minutes=parsedTime
         else if(minutes)result.draft.meta.minutes=minutes
       }
-      const activeSpecForOrganize=!sample&&activeAuthoringSpec&&activeAuthoringSpec.sections.length>0?activeAuthoringSpec:null
+      if(job){
+        result.draft.meta.grade=job.spec.grade
+        const minutes=job.spec.requirement.match(/(\d{1,3})\s*分钟/)
+        if(minutes&&+minutes[1]>0&&+minutes[1]<=600)result.draft.meta.minutes=+minutes[1]
+        else delete result.draft.meta.minutes
+        warning=reviewPaper(result.draft,job)
+        blueprint.setReviewSpec(job.spec)
+      }else blueprint.setReviewSpec(null)
+      const activeSpecForOrganize=job?.spec??(!sample&&activeAuthoringSpec&&activeAuthoringSpec.sections.length>0?activeAuthoringSpec:null)
       const quickReconcile=reconcileDocument(result.draft,activeSpecForOrganize,{originalNumbers:result.summary.original_numbers})
       const needsReviewCard=Boolean(
         p.current

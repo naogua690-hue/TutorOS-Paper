@@ -1,5 +1,7 @@
 import { mediaLabel, withCaption } from "../../../../packages/paper-core/src/filter";
 import type { MediaItem } from "../../../../contracts/types";
+import { readLayer } from "../../../../packages/paper-core/src/overlay";
+import { FigureEditor } from "./FigureEditor";
 import { AssetImage } from "../AssetImage";
 
 export function MediaEditorList({
@@ -16,10 +18,10 @@ export function MediaEditorList({
       {media.map((m, mIdx) => {
         if (m.type === "image") {
           return (
-            <div key={mIdx} className="media-chip">
+            <div key={mIdx+":"+m.asset_id} className="media-chip">
               <AssetImage
                 assetId={m.asset_id}
-                alt={m.alt || "题图"}
+                alt={mediaLabel(m.alt).caption || "题图"}
                 className="media-thumb"
               />
               <div className="media-chip-meta">
@@ -46,6 +48,7 @@ export function MediaEditorList({
                   移除图片
                 </button>
               </div>
+              <FigureEditor key={mediaLabel(m.alt).prefix+JSON.stringify(readLayer(m))} image={m} apply={next=>onUpdate(media.map((item,i)=>i===mIdx?next:item))}/>
             </div>
           );
         }

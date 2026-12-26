@@ -17,9 +17,7 @@ export function useRepair(
     ignoredIssueIds, pending, pendingIsSample, rawInputRef, reviewSheetRef, reviewSourceRef,
     setCopiedIssueId, setCopyFeedback, setPending, setReviewHighlightId,
   } = requirements;
-  const {
-    activeAuthoringSpec,
-  } = blueprint;
+  const activeAuthoringSpec=blueprint.reviewSpec??blueprint.activeAuthoringSpec;
 
   const disclosure="将发送要求、所选条件和参考材料"+(p.paper&&!p.variant?"、原卷摘要（含材料和题干节选）":"")+"给已连接的 AI。"
   const total=pending?computeNumbering(pending.draft).totalScore:0

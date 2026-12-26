@@ -1,3 +1,4 @@
+import { Replacement } from "./Replacement";
 import { resolveQuestionScore } from "../../../../packages/paper-core/src/numbering";
 import { MathText } from "../MathText";
 import { renderMedia } from "../Preview";
@@ -147,6 +148,7 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
         </div>
       </div>
 
+      <Replacement editor={editor} id={q.id}/>
       <label className="field-label">题干（支持 $...$ 行内公式与 $$...$$ 独立公式）</label>
       <textarea
         aria-label="题干"
@@ -365,7 +367,7 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
 
       {diagramTargetQid === q.id && (
         <div className="diagram-panel">
-          <div className="field-row" style={{ marginBottom: 6 }}>
+          <div className="field-row" style={{ marginBottom: 6, flexWrap:"wrap" }}>
             <span className="muted">快速模板：</span>
             {DIAGRAM_PRESETS.map((preset) => (
               <button
