@@ -59,6 +59,23 @@ function wantsFullExamStructure(input: AuthoringInput): boolean {
   return /综合试卷|模拟卷|期末|期中|全卷|套卷|中考/.test(combined);
 }
 
+const ZHEJIANG_CITY_RE = /(温州|宁波|杭州|金华|舟山|台州|嘉兴|湖州|丽水|衢州|绍兴)市?/;
+const EXPLICIT_PROVINCE_RE = /(浙江|北京|天津|上海|重庆|江苏|广东|山东|河南|河北|湖南|湖北|四川|安徽|福建|江西|陕西|山西|辽宁|吉林|黑龙江|云南|贵州|广西|海南|甘肃|青海|宁夏|新疆|西藏|内蒙古)(?:省|市|壮族自治区|回族自治区|维吾尔自治区|自治区)?/;
+
+/**
+ * High-confidence region extraction from free-text requirement when input.region is empty.
+ * Never guesses when no explicit province/city name is present.
+ */
+export function inferRegionFromRequirement(requirement?: string): string {
+  const req = String(requirement || "").trim();
+  if (!req) return "";
+  const zjCity = ZHEJIANG_CITY_RE.exec(req);
+  if (zjCity) return zjCity[1];
+  const province = EXPLICIT_PROVINCE_RE.exec(req);
+  if (province) return province[1];
+  return "";
+}
+
 function regionMatches(userRegion: string, bpRegion: string): boolean {
   const u = norm(userRegion);
   const b = norm(bpRegion);
@@ -190,7 +207,7 @@ export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
   const matchesStage = (bp: RegionSpecV2) => stage != null &&
     (bp.stage === stage || bp.stage === stageNames[stage]);
   const subject = normalizeAuthoringSubject(input.subjectId);
-  const region = (input.region || "").trim();
+  const region = (input.region || "").trim() || inferRegionFromRequirement(input.requirement);
   const zhongkaoRequested = wantsZhongkaoStructure(input);
   const fullExamRequested = wantsFullExamStructure(input);
 

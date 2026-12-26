@@ -106,3 +106,27 @@ def test_q19_parallel_chords_need_both_configurations_and_no_fixed_diagram():
     assert result["printable_question_count"] == 1 and not result["unready_items"]
     q = result["filtered_doc"]["sections"][0]["groups"][0]["questions"][0]
     assert not q["media"] and q["answers"] == ["2 或 14"]
+
+
+def test_letter_salutation_keeps_with_opening_and_writing_lines():
+    for salutation in ("Dear Peter,", "Dear Li Hua,", "Dear Tom,", "Dear Sir/Madam,"):
+        paper = draft(f"""大题：书面表达 | 书面表达 | 20
+1. 写一封电子邮件，70词左右。
+{salutation}
+I'm glad to hear from you. Let me tell you something about my community.
+____________________
+____________________
+Yours,
+Li Hua
+答案：Example
+解析：示例
+""")
+        raw = render_word_bytes(to_material(paper), "student")
+        ps = Document(io.BytesIO(raw)).paragraphs
+        sal_idx = next(i for i, p in enumerate(ps) if p.text.strip() == salutation)
+        intro_idx = next(i for i, p in enumerate(ps) if "I'm glad to hear from you" in p.text)
+        first_line_idx = next(i for i, p in enumerate(ps) if p.style.name == "TOSLine")
+        assert sal_idx < intro_idx < first_line_idx
+        assert ps[sal_idx].paragraph_format.keep_with_next is True
+        assert ps[intro_idx].paragraph_format.keep_with_next is True
+        assert ps[first_line_idx].paragraph_format.keep_with_next is True

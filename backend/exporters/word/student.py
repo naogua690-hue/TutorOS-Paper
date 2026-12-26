@@ -21,6 +21,12 @@ from backend.word_rich import rich_text
 from docx.shared import Pt
 
 
+_LETTER_SALUTATION_RE = re.compile(
+    r"^\s*Dear\s+[^.!?\n]{1,60}[,，:]\s*$",
+    re.IGNORECASE,
+)
+
+
 def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", subsequent=False, keep_next_question=False, forced_columns: int | None = None):
     payload = q.get("payload") or {}
     stem, parts = _question_parts(paper_text(q["stem"]), payload.get("subparts", []))
@@ -107,11 +113,24 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
     compact = short and lines <= 8 and len(stem) + sum(len(part["text"]) for part in parts) <= 360 and len(parts) <= 3
     has_media_img = any(b.get("type") == "image" for b in payload.get("content", []))
     has_subpart_stem = bool(parts) or len(chain) >= 2
+    salutation_idx = (
+        next((i for i, p in enumerate(chain) if _LETTER_SALUTATION_RE.match(p.text)), None)
+        if eff_kind == "writing"
+        else None
+    )
+    keep_letter_opening = (
+        salutation_idx is not None
+        and sum(len(cp.text) for cp in chain[salutation_idx:]) <= 400
+    )
     for i, p in enumerate(chain):
         p.paragraph_format.keep_together = len(p.text) <= 360
-        is_tail_anchor = i == len(chain) - 1 and (parts or short or kind == "writing" or keep_next_question)
+        is_tail_anchor = i == len(chain) - 1 and (parts or short or eff_kind == "writing" or keep_next_question)
+        is_salutation_anchor = salutation_idx is not None and (
+            i == salutation_idx or (keep_letter_opening and i > salutation_idx)
+        )
         p.paragraph_format.keep_with_next = bool(
             is_tail_anchor
+            or is_salutation_anchor
             or (
                 len(stem) <= 500
                 and (

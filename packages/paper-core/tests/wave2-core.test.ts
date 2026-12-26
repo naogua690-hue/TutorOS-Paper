@@ -97,3 +97,88 @@ test("Typst letter lines precede the closing and replace placeholder lines",()=>
   assert.ok(src.lastIndexOf("#line(length: 100%") < src.indexOf("Yours"));
   assert.ok(!src.includes("____________________"));
 });
+
+test("empty region infers explicit province/city from requirement without overriding manual region or crossing stages",()=>{
+  const enWenzhou = buildAuthoringBundle({
+    subjectId: "english",
+    grade: "七下",
+    region: "",
+    requirement: "浙江温州，七年级下册英语期末模拟卷",
+    mode: "综合试卷",
+  });
+  assert.equal(enWenzhou.spec.blueprintSource?.id, "zhejiang.english.zhongkao_written");
+  assert.ok(enWenzhou.spec.sections.length > 0);
+
+  const mathHangzhou = buildAuthoringBundle({
+    subjectId: "math",
+    grade: "九上",
+    region: "",
+    requirement: "浙江杭州，九年级上册数学期末卷",
+    mode: "综合试卷",
+  });
+  assert.ok(mathHangzhou.spec.blueprintSource);
+  assert.ok(mathHangzhou.spec.sections.length > 0);
+
+  const enWenzhouShort = buildAuthoringBundle({
+    subjectId: "english",
+    grade: "七下",
+    region: "",
+    requirement: "温州七下英语期末模拟卷",
+    mode: "综合试卷",
+  });
+  assert.equal(enWenzhouShort.spec.blueprintSource?.id, "zhejiang.english.zhongkao_written");
+
+  const mathNingboShort = buildAuthoringBundle({
+    subjectId: "math",
+    grade: "九上",
+    region: "",
+    requirement: "宁波九上数学",
+    mode: "综合试卷",
+  });
+  assert.ok(mathNingboShort.spec.blueprintSource);
+  assert.ok(mathNingboShort.spec.sections.length > 0);
+
+  // Explicit manual region must never be overwritten by requirement text
+  const manualOverride = buildAuthoringBundle({
+    subjectId: "english",
+    grade: "七下",
+    region: "江苏南京",
+    requirement: "浙江温州，七年级下册英语期末模拟卷",
+    mode: "综合试卷",
+  });
+  assert.equal(manualOverride.spec.region, "江苏南京");
+  assert.equal(manualOverride.spec.sections.length, 0);
+  assert.equal(manualOverride.spec.blueprintSource, undefined);
+
+  // Cross-stage protection must remain 100% effective
+  const primary = buildAuthoringBundle({
+    subjectId: "english",
+    grade: "五年级",
+    region: "",
+    requirement: "浙江温州，小学五年级英语期末卷",
+    mode: "综合试卷",
+  });
+  assert.equal(primary.spec.sections.length, 0);
+  assert.equal(primary.spec.blueprintSource, undefined);
+
+  const senior = buildAuthoringBundle({
+    subjectId: "math",
+    grade: "高一",
+    region: "",
+    requirement: "浙江杭州，高一数学期末卷",
+    mode: "综合试卷",
+  });
+  assert.equal(senior.spec.sections.length, 0);
+  assert.equal(senior.spec.blueprintSource, undefined);
+
+  // No explicit province/city must not guess a region
+  const noRegion = buildAuthoringBundle({
+    subjectId: "english",
+    grade: "七下",
+    region: "",
+    requirement: "七年级下册英语期末模拟卷，重点考查一般过去时",
+    mode: "综合试卷",
+  });
+  assert.equal(noRegion.spec.sections.length, 0);
+  assert.equal(noRegion.spec.blueprintSource, undefined);
+});
