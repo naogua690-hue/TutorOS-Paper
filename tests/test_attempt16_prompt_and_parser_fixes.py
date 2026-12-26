@@ -35,6 +35,34 @@ def test_chinese_shared_passage_subpart_answer_not_hijacked():
     assert "概括" in " ".join(qs[0]["answers"])
 
 
+def test_multiline_indented_subpart_answers_never_leak_into_student_subparts():
+    raw = """标题：八年级社会综合试卷
+大题：综合材料分析题 | 简答题 | 14
+材料：
+某山区县森林覆盖率变化材料。
+材料结束
+28. （1）概括森林覆盖率的变化特点。（4分）
+（2）说明该县河流的水文特征。（4分）
+（3）提出两条合理措施并说明理由。（6分）
+分值：14
+答案：（1）2019—2023年森林覆盖率逐年提高。
+  （2）河流短小、落差大、水流急。
+  （3）示例：①植树造林；②修建水库。
+解析：依据八上中国地理分析。
+组结束
+试卷结束
+"""
+    parsed = parse_paste_text(raw, subject_id="social")
+    assert parsed["summary"]["missing_answer_count"] == 0
+    q = parsed["draft"]["sections"][0]["groups"][0]["questions"][0]
+    assert len(q["subparts"]) == 2
+    assert all("森林覆盖率逐年提高" not in sp["stem"] and "植树造林" not in sp["stem"] and "河流短小" not in sp["stem"] for sp in q["subparts"])
+    joined_ans = "\n".join(q["answers"])
+    assert "森林覆盖率逐年提高" in joined_ans
+    assert "河流短小" in joined_ans
+    assert "植树造林" in joined_ans
+
+
 def test_assembly_merges_reading_passages_and_strips_double_number():
     payload = {
         "title": "七年级下册英语期中综合试卷",
@@ -96,6 +124,106 @@ def test_assembly_merges_reading_passages_and_strips_double_number():
     assert "3. 3." not in text
 
 
+def test_assembly_merges_varied_points_material_sections():
+    payload = {
+        "title": "八年级社会综合试卷",
+        "target": {"count": 2, "points": 26, "minutes": 60},
+        "sections": [
+            {
+                "name": "综合材料分析题（材料一）",
+                "type": "short_answer",
+                "points": 12,
+                "instruction": "阅读材料回答问题。",
+                "passage": "材料一内容",
+                "questions": [{"stem": "结合材料一作答。", "answer": "要点一", "explanation": "解析一"}],
+            },
+            {
+                "name": "综合材料分析题（材料二）",
+                "type": "short_answer",
+                "points": 14,
+                "instruction": "阅读材料回答问题。",
+                "passage": "材料二内容",
+                "questions": [{"stem": "结合材料二作答。", "answer": "要点二", "explanation": "解析二"}],
+            },
+        ],
+    }
+    res = assemble(json.dumps(payload, ensure_ascii=False), render_diagram=_dummy_render_diagram)
+    parsed = parse_paste_text(res["text"], subject_id="social")
+    assert len(parsed["draft"]["sections"]) == 1
+    qs = [q for g in parsed["draft"]["sections"][0]["groups"] for q in g["questions"]]
+    scores = [q.get("points_value") or parsed["draft"]["sections"][0]["score_each"] for q in qs]
+    assert scores == [12, 14]
+    assert sum(scores) == 26
+
+
+def test_figures_support_string_year_timeline_zero_incline_and_dict_circle():
+    from backend.diagrams import render_diagram
+
+    tl = render_diagram(
+        {
+            "kind": "timeline",
+            "events": [
+                {"year": "1919", "label": "五四运动"},
+                {"year": "1921", "label": "中共一大"},
+                {"year": "1927", "label": "井冈山革命根据地建立"},
+                {"year": "1935", "label": "遵义会议"},
+                {"year": "1949", "label": "渡江战役"},
+            ],
+        }
+    )
+    assert tl[:8] == b"\x89PNG\r\n\x1a\n"
+
+    fd = render_diagram(
+        {
+            "kind": "force_diagram",
+            "scene": "incline",
+            "angle": 0,
+            "forces": [{"label": "G", "angle": -90}, {"label": "N", "angle": 90}],
+        }
+    )
+    assert fd[:8] == b"\x89PNG\r\n\x1a\n"
+
+    circ = render_diagram(
+        {
+            "kind": "circle",
+            "center": {"x": 0, "y": 0},
+            "radius": 10,
+            "points": [
+                {"name": "A", "x": -8, "y": 6},
+                {"name": "B", "x": 8, "y": 6},
+                {"name": "C", "x": 0, "y": 10},
+            ],
+            "extra_segments": ["AB", "OC"],
+        }
+    )
+    assert circ[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_backsim_supported_in_math_syntax_and_omml():
+    from backend.math_omml import SYMBOLS
+    from backend.quality.math_syntax import check_math_syntax
+
+    assert SYMBOLS.get("backsim") == "∽"
+    assert check_math_syntax(r"求证：$\triangle ACD \backsim \triangle ABC$") == []
+
+
+def test_stem_verifier_pipe_separated_numbered_subparts_match():
+    from backend.verification.equivalence import _answers_match
+
+    assert _answers_match(
+        ["(1)反射；虚", "(2)空气；响度", "(3)68 m"],
+        "(1)反射；虚 | (2)空气；响度 | (3)68 m",
+        is_choice=False,
+        options=[],
+    ) is True
+    assert _answers_match(
+        [r"$y=-\frac{1}{2}x^2+x+4$；顶点坐标为 $(1,\frac{9}{2})$，最大值为 $\frac{9}{2}$"],
+        r"(1)$y=-\frac{1}{2}x^2+x+4$；(2)$(1,\frac{9}{2})$，$\frac{9}{2}$",
+        is_choice=False,
+        options=[],
+    ) is True
+
+
 def test_humanities_full_papers_enable_reasoning():
     chinese_prompt = "学科：语文 ｜ 年级：九年级下\n目标总量：18 小题，120 分\n1. 积累 | type=short_answer\n2. 阅读 | type=reading"
     social_prompt = "学科：社会 ｜ 年级：八年级上\n目标总量：24 小题，100 分\n1. 选择题 | type=choice\n2. 综合题 | type=short_answer"
@@ -103,3 +231,16 @@ def test_humanities_full_papers_enable_reasoning():
     assert needs_reasoning("chinese", chinese_prompt) is True
     assert needs_reasoning("zj_social", social_prompt) is True
     assert needs_reasoning("chinese", small_quiz) is False
+    # Full exam mentioning 默写 in requirement or method cards must NOT be misclassified as small quiz
+    chinese_v2_prompt = (
+        "【一、本次命题规格】\n学科：语文 ｜ 年级：九年级下\n"
+        "【本次教师原话（最高优先）】浙江九年级下册语文期末综合模拟卷（120分），含古诗文默写与阅读写作。\n\n"
+        "【三、本题卷命题硬红线与题型方法】\n- 古诗文默写逐字核对"
+    )
+    social_v2_prompt = (
+        "【一、本次命题规格】\n学科：社会 ｜ 年级：八年级上\n"
+        "【本次教师原话（最高优先）】浙江八年级上册社会期末综合模拟卷（100分）。\n\n"
+        "【三、本题卷命题硬红线与题型方法】\n- 避免死记硬背式纯概念默写"
+    )
+    assert needs_reasoning("chinese", chinese_v2_prompt) is True
+    assert needs_reasoning("social", social_v2_prompt) is True

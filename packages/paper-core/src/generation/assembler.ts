@@ -28,7 +28,13 @@ export function checkUnit(job:PaperJob,text:string) {
     throw Error(unit.title+" 分值与蓝图不符，请核对每题分值。");
   const passages=groups.filter(g=>g.hasPassage);
   const actual=draft.sections.flatMap(s=>s.groups).filter(g=>g.passage_body);
-  if (passages.length && (actual.length!==passages.length || passages.some((g,i)=>g.count!==actual[i].questions.length)))
+  const perQuestionPassages =
+    section.type==="short_answer" &&
+    passages.length===1 &&
+    (passages[0].count??0)>1 &&
+    actual.length===passages[0].count &&
+    actual.every(g=>g.questions.length===1);
+  if (passages.length && !perQuestionPassages && (actual.length!==passages.length || passages.some((g,i)=>g.count!==actual[i].questions.length)))
     throw Error("共享材料数量或组内题数不符，请完整回填。");
   if (passages.some((g,i)=>g.wordBankSize && g.wordBankSize!==actual[i]?.word_bank?.length))
     throw Error("备选词库不完整，请核对词数。");
@@ -37,21 +43,40 @@ export function checkUnit(job:PaperJob,text:string) {
 
 function cleanAssembledTitle(text: string): string {
   return text.replace(
-    /^(标题\s*[:：]\s*[^\n]*?)(?:[（(][^）)\n]*(?:选择题|填空题|解答题|计算题|阅读理解|完形填空|部分|卷[一二三123])[^）)\n]*[）)]|[—\-–]\s*(?:选择题|填空题|解答题|部分))\s*$/m,
+    /^(标题\s*[:：]\s*[^\n]*?)(?:[（(][^）)\n]*(?:选择题|填空题|解答题|计算题|阅读理解|完形填空|积累与运用|判断题|部分|卷[一二三123])[^）)\n]*[）)]|[—\-–·•]\s*(?:选择题|填空题|解答题|计算题|阅读理解|完形填空|积累与运用|判断题|部分))\s*$/m,
     "$1",
   );
+}
+
+function shiftSegmentBlankMarkers(text: string, offset: number, unitCount: number): string {
+  if (offset <= 0 || unitCount <= 0) return text;
+  // Only shift when the segment uses 1-based blank markers like (1)____ or ____(1)
+  const hasOneBased =
+    /[（(]\s*1\s*[）)]\s*_{2,}/.test(text) || /_{2,}\s*[（(]\s*1\s*[）)]/.test(text);
+  if (!hasOneBased) return text;
+  let out = text.replace(/([（(]\s*)(\d{1,2})(\s*[）)]\s*_{2,})/g, (m, pre, numStr, post) => {
+    const k = Number(numStr);
+    return k >= 1 && k <= unitCount ? `${pre}${k + offset}${post}` : m;
+  });
+  out = out.replace(/(_{2,}\s*[（(]\s*)(\d{1,2})(\s*[）)])/g, (m, pre, numStr, post) => {
+    const k = Number(numStr);
+    return k >= 1 && k <= unitCount ? `${pre}${k + offset}${post}` : m;
+  });
+  return out;
 }
 
 export function assemble(job:PaperJob) {
   if (job.results.length!==job.plan.length) throw Error("请先完成剩余大题。");
   let n=0;
   return job.results.map((raw,i)=>{
+    const offset=n;
     const text=segmentBody(raw);
     const body=i?text.replace(/^标题\s*[:：].*\n/,""):cleanAssembledTitle(text);
     // Rewrite only question starts identified by the parser, never numbered passage lines.
     const {draft}=parsePasteTextOffline(body,{subject_id:job.spec.subject});
+    const questions=computeNumbering(draft).questions;
     const chars=Array.from(body);
-    for (const {question:q} of computeNumbering(draft).questions) {
+    for (const {question:q} of questions) {
       n++;
       if (!q.span) continue;
       const at=q.span.start;
@@ -61,7 +86,7 @@ export function assemble(job:PaperJob) {
         for(let j=1;j<m[2].length;j++) chars[at+m[1].length+j]="";
       }
     }
-    return chars.join("");
+    return shiftSegmentBlankMarkers(chars.join(""),offset,questions.length);
   }).join("\n");
 }
 

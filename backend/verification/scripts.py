@@ -102,8 +102,9 @@ def _reconcile_verified_script_summary(
     if _FALSIFICATION_RE.search(s_ans) and not _FALSIFICATION_RE.search(exp_joined):
         return None, "脚本输出含否定/反例结论"
 
-    # 2. Multi-blank pipe-separated fill questions must match blank-for-blank; never soften numeric mismatch
-    if len(expected_answers) > 1 or any("|" in a for a in expected_answers):
+    # 2. Multi-blank pipe-separated fill questions must match blank-for-blank; never soften numeric mismatch.
+    # Numbered multi-subpart subjective solutions (e.g. ["(1) 3000 N", "(2) ..."]) proceed to subpart pairing below.
+    if (len(expected_answers) > 1 or any("|" in a for a in expected_answers)) and not _split_numbered_subpart_answers(exp_joined):
         return None, "多空客观题存在空位不一致"
 
     # 3. Pair up subparts (1)...(2)... if present; otherwise compare whole/semicolon clauses

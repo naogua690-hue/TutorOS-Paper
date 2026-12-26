@@ -51,8 +51,11 @@ export function hasUpcomingAnswerLine(lines: Array<[number, number, string]>, fr
 
 export function hasUpcomingSubpart(lines: Array<[number, number, string]>, fromIdx: number): boolean {
   for (let k = fromIdx + 1; k < lines.length; k += 1) {
-    const s = lines[k][2].trim();
+    const rawLine = lines[k][2];
+    const s = rawLine.trim();
     if (!s) continue;
+    // Indented lines immediately following 答案： are multiline answer continuations, never new student subparts.
+    if (rawLine.startsWith(" ") || rawLine.startsWith("\t")) return false;
     if (SUBPART_RE.test(s)) return true;
     if (
       SECTION_RE.test(s) ||

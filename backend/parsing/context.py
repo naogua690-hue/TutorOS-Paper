@@ -32,10 +32,14 @@ def has_upcoming_answer_line(lines: list[tuple[int, int, str]], from_idx: int) -
 def has_upcoming_subpart(lines: list[tuple[int, int, str]], from_idx: int) -> bool:
     k = from_idx + 1
     while k < len(lines):
-        s = lines[k][2].strip()
+        raw_line = lines[k][2]
+        s = raw_line.strip()
         k += 1
         if not s:
             continue
+        # Indented lines immediately following 答案： are multiline answer continuations, never new student subparts.
+        if raw_line.startswith((" ", "\t")):
+            return False
         if _SUBPART_RE.match(s):
             return True
         if (

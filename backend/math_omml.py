@@ -8,7 +8,7 @@ from docx.oxml.ns import qn
 TOKEN = re.compile(r"\\[A-Za-z]+|\\[^\n]|[^\n]")
 SYMBOLS = {"angle": "∠", "perp": "⊥", "parallel": "∥", "triangle": "△", "circ": "°", "deg": "°",
            "times": "×", "cdot": "·", "div": "÷", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥",
-           "ne": "≠", "neq": "≠", "sim": "∽", "cong": "≌", "simeq": "≃", "pm": "±", "mp": "∓",
+           "ne": "≠", "neq": "≠", "sim": "∽", "backsim": "∽", "cong": "≌", "simeq": "≃", "pm": "±", "mp": "∓",
            "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε",
            "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "θ", "kappa": "κ", "lambda": "λ",
            "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ", "varrho": "ρ", "sigma": "σ",

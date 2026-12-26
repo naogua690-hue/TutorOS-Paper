@@ -9,7 +9,7 @@ _KNOWN_TEX_COMMANDS = {
     "frac", "dfrac", "tfrac", "sqrt", "mathrm", "text", "textbf", "textit", "ce",
     "mathbb", "mathbf", "mathit", "mathcal",
     "left", "right", "cdot", "times", "div", "pm", "mp", "le", "leq", "ge", "geq",
-    "ne", "neq", "approx", "equiv", "sim", "cong", "propto", "infty",
+    "ne", "neq", "approx", "equiv", "sim", "backsim", "cong", "propto", "infty",
     "alpha", "beta", "gamma", "delta", "theta", "lambda", "mu", "pi", "rho", "sigma",
     "phi", "omega", "Delta", "Omega", "Sigma", "Pi", "Phi",
     "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "lg", "lim", "max", "min",

@@ -69,6 +69,10 @@ def draw_physics(spec: dict, surface: Drawing) -> None:
     actual_ang = 0.0
     if scene == "incline":
         ang, ang_is_sym = _coerce_angle_deg(spec.get("angle", 30), base_ang=30.0, default=math.nan)
+        if abs(ang) < 1e-6:
+            scene = "ground"
+    if scene == "incline":
+        ang, ang_is_sym = _coerce_angle_deg(spec.get("angle", 30), base_ang=30.0, default=math.nan)
         if not (0 < ang < 85):
             raise ValueError("斜面角度须在 0 到 85 度之间。")
         rad = math.radians(ang)

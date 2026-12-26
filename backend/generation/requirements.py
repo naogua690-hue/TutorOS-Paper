@@ -29,13 +29,13 @@ def extract_teacher_requirement(prompt):
     """Isolate raw teacher requirement text from an assembled 4-part prompt."""
     if not isinstance(prompt, str):
         return ""
-    marker = "【本次教师原话，最高优先】"
-    if marker in prompt:
-        tail = prompt.split(marker, 1)[1]
-        for stop in ("\n\n【", "\n【"):
-            if stop in tail:
-                tail = tail.split(stop, 1)[0]
-        return tail.strip()
+    for marker in ("【本次教师原话（最高优先）】", "【本次教师原话，最高优先】"):
+        if marker in prompt:
+            tail = prompt.split(marker, 1)[1]
+            for stop in ("\n\n【", "\n【"):
+                if stop in tail:
+                    tail = tail.split(stop, 1)[0]
+            return tail.strip()
     if "【二、学科实操硬红线】" in prompt or "【四、严格输出协议】" in prompt:
         return ""
     return prompt.strip()

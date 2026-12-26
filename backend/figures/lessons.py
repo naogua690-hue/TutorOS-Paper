@@ -1,4 +1,5 @@
 """Fixed-layout classroom diagrams. All coordinates are 300 dpi canvas pixels."""
+import re
 from backend.figures.numbers import _number
 
 
@@ -8,25 +9,44 @@ def _text(value, limit):
     return value
 
 
+def _parse_year(value):
+    if type(value) in (int, float):
+        return _number(value)
+    if isinstance(value, str):
+        s = value.strip()
+        m = re.fullmatch(r"(?:公元前\s*)?([+-]?\d{1,5})(?:\s*年)?", s)
+        if m:
+            y = float(m.group(1))
+            if s.startswith("公元前"):
+                y = -abs(y)
+            return _number(y)
+    return _number(value)
+
+
 def timeline(spec, s):
     events = spec["events"]
     if not isinstance(events, list) or not 2 <= len(events) <= 6:
         raise ValueError("时间轴需要 2–6 个事件。")
-    dates = [_number(e["year"]) for e in events]
+    dates = [_parse_year(e["year"]) for e in events]
     if dates != sorted(set(dates)):
         raise ValueError("请按年份递增排列。")
     s.arrow((80, 450), (1430, 450))
-    last = -1000
-    for i, (date, event) in enumerate(zip(dates, events)):
-        x = 210 + 1080 * (date-dates[0]) / (dates[-1]-dates[0])
-        if x-last < 150:
-            raise ValueError("事件过密，请缩小时间范围。")
-        last = x
+    span = dates[-1] - dates[0]
+    prop_xs = [210 + 1080 * (d - dates[0]) / span for d in dates]
+    min_gap = min(prop_xs[i + 1] - prop_xs[i] for i in range(len(prop_xs) - 1))
+    if min_gap < 150:
+        xs = [210 + 1080 * i / (len(dates) - 1) for i in range(len(dates))]
+    else:
+        xs = prop_xs
+    for i, (x, date, event) in enumerate(zip(xs, dates, events)):
         sign = 1 if i % 2 else -1
         s.line([(x, 450), (x, 450+sign*136)], 5)
         s.draw.ellipse((x-10, 440, x+10, 460), fill=0)
-        s.label((x, 450+sign*189), f"{date:g}", face=s.measure_font)
-        s.label((x, 450+sign*260), _text(event["label"], 6), face=s.measure_font)
+        year_txt = str(event["year"]).strip() if isinstance(event["year"], str) and len(event["year"].strip()) <= 8 else f"{date:g}"
+        s.label((x, 450+sign*189), year_txt, face=s.measure_font)
+        lbl = _text(str(event["label"]).strip(), 14)
+        lbl_font = s.small_font if len(lbl) > 6 else s.measure_font
+        s.label((x, 450+sign*260), lbl, face=lbl_font)
 
 
 def meter(spec, s):

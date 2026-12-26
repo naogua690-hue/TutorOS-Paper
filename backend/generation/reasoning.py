@@ -44,16 +44,20 @@ def needs_reasoning(subject_id, prompt="", task="generate"):
     sid = (subject_id or "").strip().lower()
     text = prompt or ""
     source_req = extract_teacher_requirement(text) or text
-    is_small_quiz = bool(_SMALL_QUIZ_RE.search(source_req))
     pts = _extract_points_hint(source_req) or _extract_points_hint(text)
     q_count = _extract_count_hint(text)
     bp_sections = len(_BLUEPRINT_SECTION_LINE_RE.findall(text))
     mins = _extract_minutes_hint(source_req) or _extract_minutes_hint(text)
-    is_hard_large = (
+    is_full_exam_signal = (
         (pts is not None and pts >= 60)
         or (q_count is not None and q_count >= 12)
         or (bp_sections >= 2)
         or (mins is not None and mins >= 45)
+        or bool(re.search(r"期中|期末|全卷|整卷|综合试卷|综合卷|模拟卷|中考|高考|选考", source_req))
+    )
+    is_small_quiz = bool(_SMALL_QUIZ_RE.search(source_req)) and not is_full_exam_signal
+    is_hard_large = (
+        is_full_exam_signal
         or bool(_HARD_HUMANITIES_RE.search(source_req))
         or bool(_HARD_HUMANITIES_RE.search(text))
     )

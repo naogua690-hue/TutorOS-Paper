@@ -12,7 +12,7 @@ _SCRIPT_STATUS_LEAD_RE = re.compile(
     r"^(?:PROVED|VERIFIED|PROOF|命题(?:恒)?成立|证明(?:恒)?成立)\s*[:：]\s*",
     re.IGNORECASE,
 )
-_SUBPART_ANS_SPLIT_RE = re.compile(r"(?:^|[;；。\n])\s*[（(]\s*(\d{1,2})\s*[）)]\s*")
+_SUBPART_ANS_SPLIT_RE = re.compile(r"(?:^|[;；。|｜\n])\s*[（(]\s*(\d{1,2})\s*[）)]\s*")
 _CN_ANSWER_LEAD_RE = re.compile(
     r"^(?:"
     r"(?:原|该)?不等式(?:组)?的?解集"
@@ -23,6 +23,7 @@ _CN_ANSWER_LEAD_RE = re.compile(
     r"|(?:所有)?(?:满足条件的?|符合条件的?|所求的?)?(?:点|顶点|交点|动点)(?:\s*[A-Za-z](?:_?\d)?)?\s*的?坐标"
     r"|(?:所有)?(?:满足条件的?|符合条件的?|所求的?)?坐标"
     r"|(?:[△∠⊙]?\s*[A-Za-z0-9_']{1,6}\s*的)(?:面积|周长|长度|长|高|底|半径|直径|度数|体积)"
+    r"|(?:最大|最小)(?:值|面积|周长|长度)?"
     r")\s*(?:为|是|等于|[:：])\s*"
 )
 _EXPLANATORY_PAREN_REMARK_RE = re.compile(
@@ -431,8 +432,10 @@ def _strip_one_sided_domain_note(ev: str, sv: str) -> tuple[str, str]:
 
 def _strip_subpart_lead_markers(exp: str, blind: str) -> tuple[str, str]:
     """Strip harmless leading list/existence/descriptive markers when neither side negates."""
-    e = _strip_explanatory_paren_remark(exp)
-    b = _strip_explanatory_paren_remark(blind)
+    e = re.sub(r"^[（(]\s*\d{1,2}\s*[）)](?!\s*[/\^*+\-])\s*", "", str(exp or "").strip()).strip()
+    b = re.sub(r"^[（(]\s*\d{1,2}\s*[）)](?!\s*[/\^*+\-])\s*", "", str(blind or "").strip()).strip()
+    e = _strip_explanatory_paren_remark(e)
+    b = _strip_explanatory_paren_remark(b)
     e, b = _strip_one_sided_domain_note(e, b)
     has_neg = bool(
         re.search(r"(?:不存在|无解|没有|不能)", e)
@@ -581,6 +584,11 @@ def _answers_match(
         exp_parts: list[str] = []
         for a in expected_list:
             exp_parts.extend(p.strip() for p in str(a).split("|") if p.strip())
+        if "|" in blind or "｜" in blind:
+            pipe_parts = [p.strip() for p in re.split(r"[|｜]+", blind) if p.strip()]
+            if len(exp_parts) == len(pipe_parts) and exp_parts:
+                if all(_single_part_match(ep, bp) for ep, bp in zip(exp_parts, pipe_parts)):
+                    return True
         blind_parts = [p.strip() for p in re.split(r"[|｜;；\n]+", blind) if p.strip()]
         if len(exp_parts) == len(blind_parts) and exp_parts:
             return all(_single_part_match(ep, bp) for ep, bp in zip(exp_parts, blind_parts))

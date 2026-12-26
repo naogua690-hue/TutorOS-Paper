@@ -31,6 +31,14 @@ def _v_unit(dx, dy):
     return dx / length, dy / length
 
 
+def _xy_pair(raw):
+    if isinstance(raw, dict) and "x" in raw and "y" in raw:
+        return _number(raw["x"]), _number(raw["y"])
+    if isinstance(raw, (list, tuple)) and len(raw) == 2:
+        return _number(raw[0]), _number(raw[1])
+    raise ValueError("坐标须为 [x, y] 或 {x, y} 格式。")
+
+
 def _construct_geometry(spec):
     """Deterministically build world-coordinate points, edges, and circle info."""
     kind = spec["kind"]
@@ -41,13 +49,30 @@ def _construct_geometry(spec):
     automatic = []
 
     if kind == "circle":
-        cx, cy = map(_number, spec.get("center", [0, 0]))
+        cx, cy = _xy_pair(spec.get("center", [0, 0]))
         radius = _number(spec["radius"])
         if radius <= 0:
             raise ValueError("圆的半径须为正。")
         center_name = str(spec.get("label", "O")).strip() or "O"
         world_points[center_name] = (cx, cy)
         circle_info = {"center_name": center_name, "center": (cx, cy), "radius": radius}
+
+        # Support explicit named coordinate points on/inside a circle: [{"name":"A","x":...,"y":...}] or {"A":[x,y]}
+        raw_circle_pts = spec.get("points")
+        has_named_pts = False
+        if isinstance(raw_circle_pts, list):
+            for pt_item in raw_circle_pts:
+                if isinstance(pt_item, dict) and pt_item.get("name"):
+                    pname = str(pt_item["name"]).strip()
+                    if pname and pname not in world_points:
+                        world_points[pname] = _xy_pair(pt_item)
+                        has_named_pts = True
+        elif isinstance(raw_circle_pts, dict):
+            for pname, pval in raw_circle_pts.items():
+                pclean = str(pname).strip()
+                if pclean and pclean not in world_points:
+                    world_points[pclean] = _xy_pair(pval)
+                    has_named_pts = True
 
         # Deterministic diameters passing strictly through center O
         diameters = []
@@ -74,7 +99,7 @@ def _construct_geometry(spec):
                 world_points[v_name] = pt
             edges.append((d_verts[0], d_verts[1]))
 
-        default_vertices = [] if diameters else [{"name": "A", "angle": 0}]
+        default_vertices = [] if (diameters or has_named_pts) else [{"name": "A", "angle": 0}]
         circumference = spec.get("vertices", default_vertices)
         first_circ_name = None
         for vertex in circumference:

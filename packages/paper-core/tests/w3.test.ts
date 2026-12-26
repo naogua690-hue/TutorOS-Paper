@@ -120,3 +120,27 @@ test("encodeLayer omits suffix for empty layers and clears old suffix on image r
   assert.doesNotMatch(replaced,/secret-note|旧标注/);
   assert.deepEqual(readLayer({type:"image",asset_id:"b",alt:replaced}),emptyLayer("b"));
 });
+
+test("assemble shifts 1-based passage blank markers to global question numbers",()=>{
+  const sections=[
+    {id:"s1",type:"choice",title:"选择题",groups:[{id:"g1",count:2,points:2}]},
+    {id:"s2",type:"cloze",title:"完形填空",groups:[{id:"g2",count:2,points:1,hasPassage:true}]},
+  ];
+  const job=planPaper({subject:"english",requirement:"英语测试",version:1,id:"p2",revision:1,sections});
+  const seg1="标题：英语测试（选择题部分）\n大题：选择题|choice|2\n1. Q1?\nA. a\nB. b\n答案：A\n2. Q2?\nA. a\nB. b\n答案：B";
+  const seg2="标题：英语测试\n大题：完形填空|cloze|1\n材料：\nTom went to (1)____ and met (2)____.\n材料结束\n1. (1)____\nA. park\nB. zoo\n答案：A\n2. (2)____\nA. Amy\nB. Bob\n答案：B\n组结束";
+  job.results.push(checkUnit(job,seg1));
+  job.results.push(checkUnit(job,seg2));
+  const merged=assemble(job);
+  assert.doesNotMatch(merged,/（选择题部分）/);
+  assert.match(merged,/Tom went to \(3\)____ and met \(4\)____\./);
+  assert.match(merged,/3\. \(3\)____/);
+  assert.match(merged,/4\. \(4\)____/);
+});
+
+test("checkUnit allows per-question materials for short_answer analysis groups",()=>{
+  const sections=[{id:"s_soc",type:"short_answer",title:"综合材料分析题",groups:[{id:"g1",count:2,itemPoints:[12,14],hasPassage:true}]}];
+  const job=planPaper({subject:"social",requirement:"社会综合",version:1,id:"p3",revision:1,sections});
+  const seg="标题：社会综合\n大题：综合材料分析题|short_answer|12\n材料：\n材料一内容\n材料结束\n1. 问题一\n分值：12\n答案：答一\n组结束\n材料：\n材料二内容\n材料结束\n2. 问题二\n分值：14\n答案：答二\n组结束";
+  assert.equal(checkUnit(job,seg),seg);
+});
