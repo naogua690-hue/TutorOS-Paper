@@ -71,13 +71,27 @@ def extract_duration_minutes(text: str) -> int | None:
     src = str(text or "")
     if not src.strip():
         return None
+    kw = r"(?:限时|时长|用时|时间|考试时间|考试时长|建议时间|建议时长|建议用时|作答时间|答题时间|控制在)"
     for pat in (
-        r"(?:限时|时长|用时|时间|建议时间|建议用时|作答时间)\s*[:：]?\s*(\d{1,3})\s*(?:分钟|min(?:utes?)?)",
+        rf"{kw}\s*[:：]?\s*(\d{{1,2}})\s*(?:个)?小时\s*(\d{{1,2}})\s*(?:分钟|分)",
+        rf"{kw}\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:个)?小时(?!前|后)",
+        rf"{kw}\s*[:：]?\s*(\d{{1,3}})\s*(?:分钟|min(?:utes?)?)",
+        r"(\d{1,2})\s*(?:个)?小时\s*(\d{1,2})\s*(?:分钟|分)",
         r"(\d{1,3})\s*分钟",
+        r"(\d+(?:\.\d+)?)\s*(?:个)?小时(?!前|后)",
     ):
-        matches = {int(v) for v in re.findall(pat, src, re.I) if 1 <= int(v) <= 600}
-        if len(matches) == 1:
-            return next(iter(matches))
+        found: set[int] = set()
+        for m in re.finditer(pat, src, re.I):
+            if m.lastindex == 2:
+                val = int(m.group(1)) * 60 + int(m.group(2))
+            elif "小时" in pat:
+                val = round(float(m.group(1)) * 60)
+            else:
+                val = int(m.group(1))
+            if 1 <= val <= 600:
+                found.add(val)
+        if len(found) == 1:
+            return next(iter(found))
     return None
 
 

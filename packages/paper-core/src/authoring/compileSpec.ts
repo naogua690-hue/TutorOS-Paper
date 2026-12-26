@@ -1,4 +1,5 @@
 import { getSectionTypeLabel } from "../constants.ts";
+import { extractDurationMinutes } from "../paperDisplay.ts";
 import { resolveJuniorHighScope } from "./data/scopes/juniorHigh.ts";
 import {
   resolveEducationStage,
@@ -304,6 +305,14 @@ export function compilePaperSpec(input: AuthoringInput): {
   const score = req.match(/(?:总分|满分|合计|全卷|共)\s*(?:为|是|[:：])?\s*(\d+)\s*分(?!钟)/)
     ?? req.match(/(?:^|[\s，,。；、]|试卷|卷|数学|英语|语文|科学|物理|社会)(\d{2,3})\s*分(?!钟)/);
   const targetTotal = input.targetTotal ?? Number(score?.[1] ?? 0);
+  const explicitMinutes =
+    typeof input.minutes === "number" &&
+    Number.isInteger(input.minutes) &&
+    input.minutes >= 1 &&
+    input.minutes <= 600
+      ? input.minutes
+      : undefined;
+  const minutes = explicitMinutes ?? extractDurationMinutes(req);
   const resolved = resolveBlueprint(input);
   const scope = buildScope(input);
 
@@ -325,6 +334,7 @@ export function compilePaperSpec(input: AuthoringInput): {
     ...(targetTotal > 0
       ? { targetTotal }
       : {}),
+    ...(minutes !== undefined ? { minutes } : {}),
     ...(resolved.blueprintSource ? { blueprintSource: resolved.blueprintSource } : {}),
     ...(resolved.unresolvedNotes.length ? { unresolvedNotes: resolved.unresolvedNotes } : {}),
     sections: resolved.sections,

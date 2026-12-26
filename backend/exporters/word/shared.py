@@ -54,6 +54,18 @@ _INLINE_OPTIONS_LINE_RE = re.compile(
     re.I,
 )
 _EMBEDDED_OPTION_LINE_RE = re.compile(r"^[A-H]\s*[.．、:：)）]\s*(.+)$")
+_SINGLE_LETTER_OPTION_RE = re.compile(r"^(?:[A-H]\s*[.．、:：)）]\s*)?([A-H])$", re.I)
+
+
+def _is_placeholder_shared_options(options: list[str]) -> bool:
+    """Return True when every option carries no real content beyond a single A-H placeholder letter."""
+    if not options:
+        return False
+    for opt in options:
+        raw = paper_text(opt).strip()
+        if not raw or not _SINGLE_LETTER_OPTION_RE.match(raw):
+            return False
+    return True
 
 
 def _passage_has_inline_blank_clue(passage: str, blank_num: str, clue: str) -> bool:
@@ -122,7 +134,10 @@ def _detect_shared_option_blanks(questions: list[dict], passage: str) -> tuple[l
             best_indices = indices
     if not best_indices:
         return [], set()
-    return list(questions[best_indices[0]].get("options") or []), set(best_indices)
+    raw_opts = list(questions[best_indices[0]].get("options") or [])
+    if _is_placeholder_shared_options(raw_opts):
+        return [], set(best_indices)
+    return raw_opts, set(best_indices)
 
 
 def _strip_embedded_shared_lines(passage: str, shared_opts: list[str], remaining_questions: list[dict]) -> str:
@@ -172,7 +187,7 @@ def _strip_embedded_shared_lines(passage: str, shared_opts: list[str], remaining
 
 def _shared_options_box(doc, options: list[str], profile: dict) -> None:
     """Render shared passage-blank options (e.g. task_reading A-E) once in a clean bordered box."""
-    if not options:
+    if not options or _is_placeholder_shared_options(options):
         return
     grid = doc.add_table(rows=1, cols=1, style="TOSWordBank")
     grid.alignment = WD_TABLE_ALIGNMENT.CENTER

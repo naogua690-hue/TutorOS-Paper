@@ -117,7 +117,7 @@ export function snapshotToTypstSource(
   if (subjLabel && subjLabel !== "通用" && !snapshot.meta.title.includes(subjLabel)) {
     metaParts.push(`学科：${escTypst(subjLabel)}`);
   }
-  if (typeof snapshot.meta.minutes === "number" && snapshot.meta.minutes > 0) {
+  if (typeof snapshot.meta.minutes === "number" && snapshot.meta.minutes >= 1 && snapshot.meta.minutes <= 600) {
     metaParts.push(`建议时长：${snapshot.meta.minutes} 分钟`);
   }
   metaParts.push(`总分：${snapshot.total_score} 分`);
@@ -127,7 +127,7 @@ export function snapshotToTypstSource(
     "#box[姓名：________]",
     "#box[班级：______]",
     "#box[日期：________]",
-    ...(typeof snapshot.meta.minutes === "number" && snapshot.meta.minutes > 0
+    ...(typeof snapshot.meta.minutes === "number" && snapshot.meta.minutes >= 1 && snapshot.meta.minutes <= 600
       ? [`#box[时长：${snapshot.meta.minutes} 分钟]`]
       : []),
     `#box[得分：____/${snapshot.total_score} 分]`,
@@ -177,6 +177,43 @@ export function snapshotToTypstSource(
   const groupChoiceCols = (qs: { options?: { text: string }[] }[]): number | null => {
     const cols = qs.filter((q) => q.options && q.options.length > 0).map((q) => choiceCols(q.options!));
     return cols.length > 0 ? Math.min(...cols) : null;
+  };
+  const isPlaceholderSharedOptions = (options?: { key: string; text: string }[]): boolean => {
+    if (!options || options.length < 3) return false;
+    return options.every((opt) =>
+      /^[A-H](?:\s*[.．、:：)）]\s*[A-H])?$/i.test(String(opt.text ?? "").trim()),
+    );
+  };
+  const isSharedOptionBlankStem = (stem: string): boolean => {
+    const cleaned = stem.trim().replace(/^(?:第\s*\d+\s*题[：:、.．\s]*|\d+\s*[.．、)）]\s*)/, "").trim();
+    if (!cleaned) return true;
+    return (
+      /^(?:[（(\[]\s*\d+\s*[)）\]]\s*(?:_{2,}|＿{2,})?|第?\s*\d+\s*(?:空|题)?\s*[.．、]?|_{2,}\s*\d*\s*_{0,}|＿{2,}\s*\d*\s*＿{0,}|\[\[\s*\d+\s*\]\])$/i.test(cleaned) ||
+      /^(?:which\s+(?:sentence|option|choice|heading|title|one)\s+(?:can\s+be\s+put|best\s+fits?|fits?|goes?)\s+(?:in|into)\s*(?:the\s+)?(?:blank\s*)?[（(\[]?\s*\d{1,3}\s*[)）\]]?|choose\s+the\s+best\s+(?:sentence|option|choice|word|answer)\s+for\s+(?:the\s+)?(?:blank\s*)?[（(\[]?\s*\d{1,3}\s*[)）\]]?|(?:选择|选出)(?:填入|放入|适合)?\s*(?:第\s*)?[（(\[]?\s*\d{1,3}\s*[)）\]]?\s*(?:空|处)?(?:的)?(?:最佳)?(?:句子|选项|标题|一项)?)\s*[?？。．.!！]*$/i.test(cleaned)
+    );
+  };
+  const detectPlaceholderBlankIndices = (
+    qs: { stem: string; options?: { key: string; text: string }[]; subparts?: unknown[] }[],
+    passage: string | undefined,
+  ): Set<number> => {
+    if (!passage || !passageHasInlineBlanks(passage)) return new Set();
+    const buckets = new Map<string, number[]>();
+    qs.forEach((q, qi) => {
+      if ((q.subparts?.length ?? 0) > 0 || !isPlaceholderSharedOptions(q.options)) return;
+      if (!isSharedOptionBlankStem(q.stem)) return;
+      const key = (q.options ?? [])
+        .map((o) => String(o.text ?? "").trim().replace(/^[A-H]\s*[.．、:：)）]\s*/i, "").toLowerCase())
+        .join("|");
+      if (!key) return;
+      const list = buckets.get(key) ?? [];
+      list.push(qi);
+      buckets.set(key, list);
+    });
+    let best: number[] = [];
+    for (const list of buckets.values()) {
+      if (list.length >= 2 && list.length > best.length) best = list;
+    }
+    return new Set(best);
   };
 
   let qNo = 0;
@@ -237,8 +274,16 @@ export function snapshotToTypstSource(
           lines.push(`#table(columns: ${cols}, stroke: 0.5pt, ${cells})`);
         }
       }
-      for (const q of grp.questions) {
+      const placeholderBlankIndices =
+        snapshot.audience === "student"
+          ? detectPlaceholderBlankIndices(grp.questions, grp.passage_body)
+          : new Set<number>();
+      for (let qIdx = 0; qIdx < grp.questions.length; qIdx += 1) {
+        const q = grp.questions[qIdx];
         qNo += 1;
+        if (placeholderBlankIndices.has(qIdx)) {
+          continue;
+        }
         if (
           snapshot.audience === "student" &&
           grp.passage_body &&
@@ -258,7 +303,14 @@ export function snapshotToTypstSource(
             ? normalizeTrueFalseStem(q.stem)
             : q.stem;
         const displayOptions =
-          isTf && isBinaryTfOptions(q.options) ? [] : q.options;
+          isTf && isBinaryTfOptions(q.options)
+            ? []
+            : snapshot.audience === "student" &&
+                grp.passage_body &&
+                isPlaceholderSharedOptions(q.options) &&
+                isSharedOptionBlankStem(q.stem)
+              ? []
+              : q.options;
         lines.push(`${qNo}. ${richTextToTypst(displayStem)}`);
         if (displayOptions && displayOptions.length > 0) {
           const cols =
