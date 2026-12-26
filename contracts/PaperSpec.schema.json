@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tutoros-paper.local/contracts/PaperSpec.schema.json",
+  "title": "PaperSpec",
+  "description": "Immutable per-generation authoring specification snapshot for TutorOS Paper V1.1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "revision", "subject", "requirement", "sections"],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "grade": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "mode": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "examType": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "region": {
+      "type": "string",
+      "maxLength": 60
+    },
+    "requirement": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "referenceMaterial": {
+      "type": "string",
+      "maxLength": 16000
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "edition": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "units": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 80 }
+        },
+        "forbiddenTopics": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 120 }
+        },
+        "notes": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 200 }
+        }
+      }
+    },
+    "difficulty": {
+      "type": "string",
+      "enum": ["基础", "中等", "提高"]
+    },
+    "targetTotal": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "blueprintSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "status"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["verified", "custom", "general", "teacher_explicit"]
+        },
+        "applicableYear": { "type": "string" }
+      }
+    },
+    "unresolvedNotes": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 300 }
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PaperSpecSection"
+      }
+    }
+  },
+  "$defs": {
+    "PaperSpecGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 80 },
+        "count": { "type": "integer", "minimum": 1 },
+        "points": { "type": "number", "minimum": 0 },
+        "itemPoints": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "number", "minimum": 0 }
+        },
+        "hasPassage": { "type": "boolean" },
+        "wordBankSize": { "type": "integer", "minimum": 1 },
+        "requirements": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 240 }
+        }
+      },
+      "not": {
+        "required": ["points", "itemPoints"]
+      }
+    },
+    "PaperSpecSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "groups"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 80 },
+        "requirements": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 240 }
+        },
+        "groups": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PaperSpecGroup" }
+        }
+      }
+    }
+  }
+}

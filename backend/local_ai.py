@@ -340,10 +340,10 @@ def is_flash(model: str | None) -> bool:
     return bool(model and "flash" in model.casefold() and model.casefold().startswith("deepseek"))
 
 
-def _cap_max_tokens(provider: str, model: str, requested: int) -> int:
+def _cap_max_tokens(provider: str, model: str, requested: int, *, reasoning: bool = False) -> int:
     name = (model or "").casefold()
     if name == "deepseek-chat" or (name.startswith("deepseek-v3") and "reasoner" not in name):
-        cap = 8192
+        cap = 32768 if reasoning else 8192
     elif is_flash(model) or "reasoner" in name:
         cap = 32768
     elif (
@@ -394,7 +394,7 @@ class DeepSeekClient:
         requested_max = max_tokens or self.settings.max_tokens
         provider = self.settings.provider
         model_name = (model or self.settings.model).strip()
-        effective_max = _cap_max_tokens(provider, model_name, requested_max)
+        effective_max = _cap_max_tokens(provider, model_name, requested_max, reasoning=bool(reasoning))
         is_deepseek_host = urllib.parse.urlsplit(self.settings.base_url).hostname == "api.deepseek.com"
         payload: dict = {
             "model": model_name,
@@ -412,6 +412,9 @@ class DeepSeekClient:
                 payload["thinking"] = {"type": "enabled" if use_reasoning else "disabled"}
                 if use_reasoning:
                     payload["reasoning_effort"] = "low"
+            elif model_name.casefold() == "deepseek-chat" and reasoning is not None:
+                use_reasoning = bool(reasoning)
+                payload["thinking"] = {"type": "enabled" if use_reasoning else "disabled"}
         if provider == "Qwen" and model_name.startswith(("qwen3.", "qwen3-vl-")):
             payload["enable_thinking"] = False
         if provider == "Ark" or (provider == "Kimi" and model_name == "kimi-k2.5"):
@@ -558,6 +561,8 @@ class DeepSeekClient:
             if not isinstance(content, str):
                 raise TypeError
             usage = data.get("usage") or {}
+            raw_rc = choice["message"].get("reasoning_content")
+            reasoning_chars = len(raw_rc) if isinstance(raw_rc, str) else 0
             return LLMReply(
                 content=content,
                 finish_reason=choice.get("finish_reason") or "",
@@ -566,6 +571,7 @@ class DeepSeekClient:
                 usage_known="prompt_tokens" in usage and "completion_tokens" in usage,
                 total_tokens=usage.get("total_tokens"),
                 served_model=data.get("model") if isinstance(data.get("model"), str) else None,
+                reasoning_chars=reasoning_chars,
             )
         except (KeyError, IndexError, TypeError, ValueError):
             raise LLMError(f"{self.settings.provider} 返回结构异常，请稍后重试。") from None

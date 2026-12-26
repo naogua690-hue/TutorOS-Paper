@@ -187,6 +187,75 @@ _RUBRIC_ITEM_SCORE_RE = re.compile(
 _LEADING_QNO_RE = re.compile(r"^\s*(?:第\s*\d+\s*题[：:、.．\s]*|\d+\s*[.．、)）]\s*)")
 _TRAILING_EMPTY_PARENS_RE = re.compile(r"(?:[\s\u3000]*[（(][\s\u3000]*[）)])+[\s\u3000]*$")
 _STEM_DUP_STRIP_RE = re.compile(r"[\s\u3000$＄，,。．.；;：:、！？!?'\"“”‘’（）()［］\[\]【】《》〈〉「」『』{}…·_＿]+")
+_PASSAGE_SLOT_SEC_TYPES = {"cloze", "grammar", "word_bank"}
+_PASSAGE_SLOT_AUX_SEC_TYPES = {"fill", "task_reading", "translation"}
+_PASSAGE_SLOT_STEM_RE = re.compile(
+    r"^(?:"
+    r"[（(]?\s*\d{1,3}\s*[)）]?\s*(?:[（(][^()\n（）]{1,30}[)）])?"
+    r"|(?:choose\s+the\s+best\s+(?:word|answer|option)|which\s+sentence\s+can\s+be\s+put|fill\s+in\s+(?:the\s+)?blank)\b.*"
+    r"|(?:用方框中所给词|根据(?:中文|括号|首字母|所给词|语境)提示|语法填空|选词填空|完形填空|短文填空|词汇运用|单词拼写|填入|空位|第\s*\d+\s*空).*"
+    r")$",
+    re.I,
+)
+_WORD_BANK_HEADER_RE = re.compile(
+    r"^(?:备选词(?:库|栏)?|方框选词|选词(?:栏|库)?|word\s*bank|word\s*box|vocabulary\s*bank)\s*[:：]\s*(.+)$",
+    re.I,
+)
+_ESSAY_GIVEN_SCAFFOLD_CLAIM_RE = re.compile(
+    r"(?:(?:邮件|书信|短文|文章|日记|演讲稿|发言稿|通知|信件)?(?:开头(?:和结尾|与结尾|及结尾)?|首句|首尾|信头|开头部分))\s*(?:已|已经)?\s*(?:给出|给好|提供|如下|如下所示|写好)"
+)
+_ENGLISH_SCAFFOLD_LINE_RE = re.compile(
+    r"(?:^|[\n\r：:。])\s*(?:"
+    r"(?:Dear|Hi|Hello)\s+[A-Z][A-Za-z.\-']*(?:\s+[A-Z][A-Za-z.\-']*)?\s*[,，!！]?"
+    r"|(?:Boys\s+and\s+girls|Ladies\s+and\s+gentlemen|Good\s+(?:morning|afternoon|evening)|My\s+dear\s+friends)\s*[,，!！]?"
+    r"|(?:[A-Z][A-Za-z']*(?:\s+[A-Za-z',\-]+){2,}(?:\s*(?:_{2,}|\.{3,}|…{1,2}|[,，.!?]))?)"
+    r")",
+    re.M,
+)
+
+
+def extract_group_word_bank(grp: dict[str, Any]) -> list[str]:
+    """Return word bank items from grp['word_bank'] or fallback-parse from passage_body header."""
+    existing = grp.get("word_bank")
+    if isinstance(existing, list) and existing:
+        return [str(w).strip() for w in existing if str(w).strip()]
+    body = str(grp.get("passage_body") or "")
+    for line in body.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        m = _WORD_BANK_HEADER_RE.match(s)
+        if m:
+            raw = m.group(1).strip()
+            if re.search(r"[|｜,，、;；\u3000]", raw):
+                parts = [p.strip() for p in re.split(r"[|｜,，、;；\u3000]+", raw) if p.strip()]
+            else:
+                parts = [p.strip() for p in raw.split() if p.strip()]
+            return [re.sub(r"^(?:[A-Z]|\d{1,2})\s*[.．、)）]\s*", "", p).strip() for p in parts if p.strip()]
+        break
+    return []
+
+
+def _is_passage_blank_placeholder_stem(stem: str, sec_type: str, has_passage: bool) -> bool:
+    """Return True when stem is a short blank-slot placeholder inside a shared passage group."""
+    if not has_passage:
+        return False
+    s = _LEADING_QNO_RE.sub("", str(stem or "")).strip()
+    if not s:
+        return True
+    if sec_type in _PASSAGE_SLOT_SEC_TYPES:
+        return len(s) <= 60 or bool(_PASSAGE_SLOT_STEM_RE.match(s))
+    if sec_type in _PASSAGE_SLOT_AUX_SEC_TYPES:
+        return len(s) <= 50 and bool(_PASSAGE_SLOT_STEM_RE.match(s))
+    return False
+
+
+def has_missing_english_essay_scaffold(stem: str, passage_body: str = "") -> bool:
+    """Return True when an English writing prompt claims opening/closing is given but omits English scaffold."""
+    combined = f"{stem or ''}\n{passage_body or ''}".strip()
+    if not combined or not _ESSAY_GIVEN_SCAFFOLD_CLAIM_RE.search(combined):
+        return False
+    return not bool(_ENGLISH_SCAFFOLD_LINE_RE.search(combined))
 
 
 def _normalize_stem_for_dup(stem: str) -> str:
@@ -258,8 +327,8 @@ def check_math_syntax(text: str) -> list[str]:
         if depth > 0:
             errors.append("公式中存在未闭合的左花括号 '{'")
 
-        # Check commands
-        for m in re.finditer(r"\\([A-Za-z]+)", seg):
+        # Check commands (ignore LaTeX row break '\\' immediately before a variable like '\\x')
+        for m in re.finditer(r"(?<!\\)\\([A-Za-z]+)", seg):
             cmd = m.group(1)
             if cmd in _FORBIDDEN_TEX_MACROS:
                 errors.append(f"禁止执行的宏命令 \\{cmd}")
@@ -520,14 +589,36 @@ def check_paper(
             item["group_id"] = group_id
         issues.append(item)
 
+    subject_id = str((doc.get("meta") or {}).get("subject_id") or "").strip().lower()
+    is_humanities = subject_id in {"chinese", "english", "social", "zj_social", "history", "politics", "morality"}
+
+    def _check_math_for_subject(text: str) -> list[str]:
+        if not text:
+            return []
+        if is_humanities:
+            # Humanities papers may contain plain currency signs ($5) without LaTeX; only check explicit LaTeX spans.
+            if "$$" not in text and not re.search(r"\\[A-Za-z]+", text):
+                return []
+        return check_math_syntax(text)
+
     if doc.get("unparsed_blocks"):
         for idx, ub in enumerate(doc["unparsed_blocks"]):
+            ub_reason = str(ub.get("reason") or "未识别")
+            ub_target = ub.get("after_id") or f"unparsed_{idx}"
+            if "冲突选项" in ub_reason or "选项冲突" in ub_reason:
+                add_issue(
+                    "error",
+                    "option_conflict",
+                    ub_target,
+                    "options",
+                    f"{ub_reason}（已阻断静默覆盖，请人工核对）",
+                )
             add_issue(
                 "warning",
                 "unparsed_block",
-                ub.get("after_id") or f"unparsed_{idx}",
+                ub_target,
                 "unparsed_blocks",
-                f"存在未归位原文（{ub.get('reason', '未识别')}），不会进入正式试卷。",
+                f"存在未归位原文（{ub_reason}），不会进入正式试卷。",
             )
 
     seen_sections: dict[tuple[str, str], tuple[str, str]] = {}
@@ -591,7 +682,7 @@ def check_paper(
                             f"大题“{sec_title}”短文仅检测到 {len(blank_nums)} 个内联空位，少于小题数（{len(grp_questions)}），可能存在未挖空泄答，请补齐 (1)____…({len(grp_questions)})____。",
                             group_id=grp_id,
                         )
-            for err_msg in check_math_syntax(passage):
+            for err_msg in _check_math_for_subject(passage):
                 add_issue("error", "broken_math", grp_id, "passage_body", f"共享材料公式异常：{err_msg}", group_id=grp_id)
 
             for m_idx, media in enumerate(grp.get("media", [])):
@@ -636,7 +727,7 @@ def check_paper(
                     for o in options:
                         if not (o.get("text") or "").strip():
                             add_issue("error", "empty_option", qid, "options", f"第 {q_no} 题选项 {o['key']} 内容为空", q_no, grp_id)
-                        for err_msg in check_math_syntax(o.get("text") or ""):
+                        for err_msg in _check_math_for_subject(o.get("text") or ""):
                             add_issue("error", "broken_math", qid, "options", f"第 {q_no} 题选项 {o['key']} 公式异常：{err_msg}", q_no, grp_id)
                     if answers:
                         valid_keys = set(keys)
@@ -663,12 +754,12 @@ def check_paper(
                     add_issue("error", "missing_options", qid, "options", f"第 {q_no} 题为选择题但缺少选项", q_no, grp_id)
 
                 # Math checks on stem, answers, explanation, subparts
-                for err_msg in check_math_syntax(stem):
+                for err_msg in _check_math_for_subject(stem):
                     add_issue("error", "broken_math", qid, "stem", f"第 {q_no} 题题干公式异常：{err_msg}", q_no, grp_id)
                 for ans in answers:
-                    for err_msg in check_math_syntax(ans):
+                    for err_msg in _check_math_for_subject(ans):
                         add_issue("error", "broken_math", qid, "answers", f"第 {q_no} 题答案公式异常：{err_msg}", q_no, grp_id)
-                for err_msg in check_math_syntax(q.get("explanation") or ""):
+                for err_msg in _check_math_for_subject(q.get("explanation") or ""):
                     add_issue("warning", "broken_math", qid, "explanation", f"第 {q_no} 题解析公式异常：{err_msg}", q_no, grp_id)
                 if (
                     options
@@ -689,7 +780,7 @@ def check_paper(
                             grp_id,
                         )
                 for p in subparts:
-                    for err_msg in check_math_syntax(p.get("stem") or ""):
+                    for err_msg in _check_math_for_subject(p.get("stem") or ""):
                         add_issue("error", "broken_math", p["id"], "stem", f"第 {q_no} 题分问公式异常：{err_msg}", q_no, grp_id)
                     for m_idx, media in enumerate(p.get("media", [])):
                         if media.get("type") == "image" and has_asset is not None and not has_asset(media.get("asset_id", "")):
@@ -760,6 +851,7 @@ def check_paper(
                     "grp_id": grp_id,
                     "sec_type": sec_type,
                     "qtype": qtype,
+                    "has_passage": bool(passage),
                     "stem": stem,
                     "options": options,
                     "answers": answers,
@@ -809,6 +901,8 @@ def check_paper(
     seen_stems: dict[str, int] = {}
     seen_sigs: list[tuple[int, str, str]] = []  # (q_no, norm_stem, dup_sig)
     for qm in all_questions_meta:
+        if _is_passage_blank_placeholder_stem(qm["stem"], qm["sec_type"], bool(qm.get("has_passage"))):
+            continue
         norm_stem = _normalize_stem_for_dup(qm["stem"])
         if not norm_stem or len(norm_stem) < 4 or norm_stem.isdigit():
             continue
@@ -1131,23 +1225,39 @@ def check_paper(
                 qm["grp_id"],
             )
 
-    # Dangling figure reference check (warning so teachers can still attach images manually).
-    _FIG_REF_RE = re.compile(r"(?:下图(?:为|示|所示)?|如图所示|右图|左图|见下图|根据下?图|如图\s*\d|如图(?=[，,。：:、\s]|$))")
+    # Dangling figure & table reference checks (respecting explicit negation like "无须配图").
+    from backend.stem_verifier import (
+        _has_bound_table,
+        _stem_requires_diagram,
+        _stem_requires_table,
+    )
     for qm in all_questions_meta:
+        sub_text = " ".join(str(sp.get("stem") or "") for sp in (qm.get("subparts") or []))
+        q_text = f"{qm.get('stem') or ''}\n{sub_text}".strip()
+        raw_p = raw_passage_by_grp.get(qm["grp_id"], "")
         has_img = any(
             isinstance(m, dict) and m.get("type") == "image"
             for m in (*(qm.get("media") or []), *(qm.get("grp_media") or []))
         )
-        if has_img:
-            continue
-        raw_p = raw_passage_by_grp.get(qm["grp_id"], "")
-        if _FIG_REF_RE.search(qm.get("stem") or "") or _FIG_REF_RE.search(raw_p):
+        if not has_img and (_stem_requires_diagram(q_text) or _stem_requires_diagram(raw_p)):
             add_issue(
                 "warning",
                 "dangling_figure_ref",
                 qm["id"],
                 "media",
                 f"第 {qm['q_no']} 题提及图示/下图，但本题与共享材料均未附图片，请补图或改为纯文字情境。",
+                qm["q_no"],
+                qm["grp_id"],
+            )
+        q_shim = {"stem": qm.get("stem") or "", "subparts": qm.get("subparts") or [], "media": qm.get("media") or []}
+        g_shim = {"passage_body": raw_p, "media": qm.get("grp_media") or []}
+        if (_stem_requires_table(q_text) or _stem_requires_table(raw_p)) and not _has_bound_table(q_shim, g_shim):
+            add_issue(
+                "warning",
+                "dangling_table_ref",
+                qm["id"],
+                "media",
+                f"第 {qm['q_no']} 题提及表格/如下表，但本题与共享材料均未附表格数据，请补表或改写。",
                 qm["q_no"],
                 qm["grp_id"],
             )
@@ -1182,6 +1292,24 @@ def check_paper(
                 qm["grp_id"],
             )
 
+    # English essay scaffold missing check (deterministic single-question P1 warning)
+    subject_id = str((doc.get("meta") or {}).get("subject_id") or "").strip().lower()
+    for qm in all_questions_meta:
+        if qm["sec_type"] != "writing" and qm["qtype"] != "writing":
+            continue
+        raw_p = raw_passage_by_grp.get(qm["grp_id"], "")
+        if subject_id == "english" or re.search(r"英语|英文|笔友|词数\s*\d+|words", qm["stem"], re.I):
+            if has_missing_english_essay_scaffold(qm["stem"], raw_p):
+                add_issue(
+                    "warning",
+                    "essay_scaffold_missing",
+                    qm["id"],
+                    "stem",
+                    f"第 {qm['q_no']} 题作文题干声明「开头/结尾已给出」，但题干中未包含实际英文开头句（脚手架缺失），请补全英文开头句或删去该表述。",
+                    qm["q_no"],
+                    qm["grp_id"],
+                )
+
     errors = [i for i in issues if i["level"] == "error"]
     warnings = [i for i in issues if i["level"] == "warning"]
     return {
@@ -1193,6 +1321,47 @@ def check_paper(
     }
 
 
+_UNREADY_P0_CODE_MAP = {
+    "dangling_figure_ref": "missing_diagram",
+    "dangling_table_ref": "missing_table",
+    "option_conflict": "option_conflict",
+}
+
+
+def collect_unready_p0_items(
+    doc: dict[str, Any],
+    *,
+    report: dict[str, Any] | None = None,
+    has_asset: Callable[[str], bool] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect single-question P0 unready items (missing diagram/table or option conflict)."""
+    rep = report if report is not None else check_paper(doc, has_asset=has_asset)
+    items: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for issue in rep.get("issues") or []:
+        raw_code = str(issue.get("code") or "")
+        mapped = _UNREADY_P0_CODE_MAP.get(raw_code)
+        if not mapped:
+            continue
+        qid = str(issue.get("entity_id") or "")
+        key = (qid, mapped)
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(
+            {
+                "question_id": qid,
+                "question_no": issue.get("question_no"),
+                "code": mapped,
+                "raw_code": raw_code,
+                "group_id": issue.get("group_id"),
+                "message": str(issue.get("message") or ""),
+            }
+        )
+    items.sort(key=lambda x: (x["question_no"] if isinstance(x.get("question_no"), int) else 10**9, x["code"]))
+    return items
+
+
 def plan_export(
     doc: dict[str, Any],
     *,
@@ -1201,6 +1370,11 @@ def plan_export(
     """Build export preflight summary: skipped questions/groups, renumbering, new total, and filtered doc."""
     report = check_paper(doc, has_asset=has_asset)
     errors = report["errors"]
+    unready_items = collect_unready_p0_items(doc, report=report)
+    unready_question_ids = list(dict.fromkeys(item["question_id"] for item in unready_items if item["question_id"]))
+    unready_question_nos = sorted(
+        {int(item["question_no"]) for item in unready_items if isinstance(item.get("question_no"), int)}
+    )
 
     bad_group_ids: set[str] = set()
     bad_question_ids: set[str] = set()
@@ -1308,5 +1482,8 @@ def plan_export(
         "unparsed_count": len(doc.get("unparsed_blocks") or []),
         "errors": report["errors"],
         "warnings": report["warnings"],
+        "unready_items": unready_items,
+        "unready_question_ids": unready_question_ids,
+        "unready_question_nos": unready_question_nos,
         "filtered_doc": filtered,
     }

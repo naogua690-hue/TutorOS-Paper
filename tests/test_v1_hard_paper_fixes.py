@@ -554,9 +554,10 @@ def test_tiered_humanities_reasoning_routing():
     assert paper_ai.needs_reasoning("chinese", "古诗文默写小测", "generate") is False
     assert paper_ai.needs_reasoning("zj_social", "七年级历史随堂小练", "generate") is False
 
-    # English (even hard Gaokao-level large paper) -> False
-    assert paper_ai.needs_reasoning("english", "高一英语高考级综合测试，满分150分，时长120分钟", "generate") is False
-    assert paper_ai.needs_reasoning("general", "学科：英语\n高三高考模拟卷", "generate") is False
+    # English: complex/large exam enables reasoning by complexity; small quiz stays False (Attempt 12)
+    assert paper_ai.needs_reasoning("english", "高一英语高考级综合测试，满分150分，时长120分钟", "generate") is True
+    assert paper_ai.needs_reasoning("general", "学科：英语\n高三高考模拟卷", "generate") is True
+    assert paper_ai.needs_reasoning("english", "八年级英语随堂小测，5道填空", "generate") is False
 
 
 # ---------------------------------------------------------------------------

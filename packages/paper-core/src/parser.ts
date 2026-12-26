@@ -110,13 +110,55 @@ const DIRECTION_RE = /^说明\s*[:：]\s*(.*)$/;
 const PASSAGE_START_RE = /^材料\s*[:：]\s*(.*)$/;
 const PASSAGE_END_RE = /^材料结束\s*$/;
 const GROUP_END_RE = /^组结束\s*$/;
+const PAPER_END_RE = /^试卷结束\s*$/;
 const QUESTION_RE = /^(\d+)\s*[.．、]\s*(.*)$/;
 const OPTION_RE = /^([A-H])\s*[.．、]\s*(.*)$/;
+const SUBPART_RE = /^(?:[（(]\s*(\d{1,2})\s*[）)]|([①②③④⑤⑥⑦⑧⑨⑩]))\s*[.．、:：]?\s*(.+)$/;
+const INLINE_SCORE_PREFIX_RE = /^[（(\[【]\s*(?:本题(?:共|满)?|本小题(?:共|满)?|分值\s*[:：]?)?\s*(\d+(?:\.\d+)?)\s*分\s*[）)\]】]\s*/;
+const INLINE_SCORE_SUFFIX_RE = /\s*[（(\[【]\s*(?:本题(?:共|满)?|本小题(?:共|满)?|共|分值\s*[:：]?)?\s*(\d+(?:\.\d+)?)\s*分\s*[）)\]】]\s*$/;
+const NON_CONTINUATION_LINE_RE = /^(?:图\s*[:：]|[一二三四五六七八九十]+[、.．]|[（(]?\s*每(?:小)?题\s*\d+(?:\.\d+)?\s*分\s*[）)]?[。；;]?$)/;
 const POINTS_RE = /^分值\s*[:：]\s*(.*)$/;
-const ANSWER_RE = /^答案\s*[:：]\s*(.*)$/;
+const ANSWER_RE = /^(?:参考答案|参考范文|范文|答案)\s*[:：]\s*(.*)$/;
+const WORD_BANK_LINE_RE =
+  /^(?:备选词(?:库|栏)?|方框选词|选词(?:栏|库)?|word\s*bank|word\s*box|vocabulary\s*bank)\s*[:：]\s*(.+)$/i;
+
+export function extractWordBankItems(rawItems: string): string[] {
+  const text = String(rawItems || "").trim();
+  if (!text) return [];
+  const rawParts = /[|｜,，、;；\u3000]/.test(text)
+    ? text.split(/[|｜,，、;；\u3000]+/)
+    : text.split(/\s+/);
+  return rawParts
+    .map((p) => p.trim().replace(/^(?:[A-Z]|\d{1,2})\s*[.．、)）]\s*/, "").trim())
+    .filter(Boolean);
+}
+const SECTION_SCORE_RE = /^(?:每(?:小)?题\s*)?(\d+(?:\.\d+)?)\s*(?:分)?$/;
+const COLLAPSED_ANS_ITEM_RE = /^(\d+)\s*[.．、:：]\s*(.+)$/;
 const EXPLANATION_RE = /^解析\s*[:：]\s*(.*)$/;
 const RUBRIC_RE = /^(?:评分(?:标准|要点|细则)?)\s*[:：]\s*(.*)$/;
 const RUBRIC_LEADING_PREFIX_RE = /^(?:(?:评分(?:标准|要点|细则)?|采分点)\s*[:：]\s*)+/;
+
+function extractInlineScore(text: string): { stem: string; points?: number } {
+  const s = text.trim();
+  if (!s) return { stem: s };
+  let m = INLINE_SCORE_PREFIX_RE.exec(s);
+  if (m) {
+    const val = Number(m[1]);
+    if (Number.isFinite(val) && val > 0) {
+      const rest = s.slice(m[0].length).trim();
+      return { stem: rest || s, points: val };
+    }
+  }
+  m = INLINE_SCORE_SUFFIX_RE.exec(s);
+  if (m) {
+    const val = Number(m[1]);
+    if (Number.isFinite(val) && val > 0) {
+      const rest = s.slice(0, m.index).trim();
+      return { stem: rest || s, points: val };
+    }
+  }
+  return { stem: s };
+}
 
 export function stripRubricPrefix(text: string): string {
   return String(text || "").trim().replace(RUBRIC_LEADING_PREFIX_RE, "").trim();
@@ -173,8 +215,25 @@ function lineSpans(rawSource: string): Array<[number, number, string]> {
 
 export function normalizeSectionType(rawType: string, title: string): [string, boolean] {
   const t = rawType.trim();
+  const titleNorm = title.trim();
+  // Specific title-based disambiguation when external AI writes generic type like "选择题" or "填空"
+  if (/选词填空|方框选词/.test(titleNorm) && (!t || t === "填空" || t === "填空题" || t === "fill")) {
+    return ["word_bank", true];
+  }
+  if (/语法填空|语填/.test(titleNorm) && (!t || t === "填空" || t === "填空题" || t === "fill")) {
+    return ["grammar", true];
+  }
+  if (/任务型阅读|五选四/.test(titleNorm)) {
+    return ["task_reading", true];
+  }
+  if (/完形/.test(titleNorm) && (!t || t === "选择" || t === "选择题" || t === "choice")) {
+    return ["cloze", true];
+  }
+  if (/阅读理解/.test(titleNorm) && (!t || t === "选择" || t === "选择题" || t === "choice")) {
+    return ["reading", true];
+  }
   if (!t) {
-    const mapped = SECTION_TYPE_ALIASES[title.trim()];
+    const mapped = SECTION_TYPE_ALIASES[titleNorm];
     if (mapped) return [mapped, true];
     return ["general", true];
   }
@@ -234,14 +293,75 @@ export function parsePasteTextOffline(
   let secSeq = 0;
   let grpSeq = 0;
   let qSeq = 0;
+  let partSeq = 0;
 
   let currentSection: PaperSection | null = null;
   let currentSharedGroup: QuestionGroup | null = null;
   let currentQuestion: Question | null = null;
   let currentQFields = new Set<string>();
-  let activeTarget: "stem" | "option" | "answer" | "explanation" | "direction" | null = null;
+  let activeTarget:
+    | "stem"
+    | "subpart"
+    | "option"
+    | "answer"
+    | "explanation"
+    | "rubric"
+    | "direction"
+    | null = null;
   let lastEntityId: string | null = null;
+  let pendingWordBankLine: string | null = null;
   const seenQNumbers: number[] = [];
+
+  function parseCollapsedAnswers(rawVal: string): Array<{ num: number; ans: string }> {
+    const parts = rawVal.split(/[|｜;；]/).map((s) => s.trim()).filter(Boolean);
+    if (parts.length < 2) return [];
+    const out: Array<{ num: number; ans: string }> = [];
+    let lastNum = 0;
+    for (const part of parts) {
+      const mm = COLLAPSED_ANS_ITEM_RE.exec(part);
+      if (mm) {
+        const num = Number.parseInt(mm[1], 10);
+        lastNum = num;
+        out.push({ num, ans: mm[2].trim() });
+      } else if (lastNum > 0) {
+        lastNum += 1;
+        out.push({ num: lastNum, ans: part });
+      }
+    }
+    return out.length >= 2 ? out : [];
+  }
+
+  function hasUpcomingAnswerLine(fromIdx: number): boolean {
+    let checked = 0;
+    for (let k = fromIdx + 1; k < totalLines && checked < 6; k += 1) {
+      const s = lines[k][2].trim();
+      if (!s) continue;
+      checked += 1;
+      if (ANSWER_RE.test(s)) return true;
+      if (SECTION_RE.test(s) || GROUP_END_RE.test(s) || PAPER_END_RE.test(s)) return false;
+    }
+    return false;
+  }
+
+  function hasUpcomingSubpart(fromIdx: number): boolean {
+    for (let k = fromIdx + 1; k < totalLines; k += 1) {
+      const s = lines[k][2].trim();
+      if (!s) continue;
+      if (SUBPART_RE.test(s)) return true;
+      if (
+        SECTION_RE.test(s) ||
+        GROUP_END_RE.test(s) ||
+        PAPER_END_RE.test(s) ||
+        QUESTION_RE.test(s) ||
+        EXPLANATION_RE.test(s) ||
+        RUBRIC_RE.test(s)
+      ) {
+        return false;
+      }
+      return false;
+    }
+    return false;
+  }
 
   function addUnparsed(start: number, end: number, reason: string): void {
     if (end <= start) return;
@@ -271,10 +391,240 @@ export function parsePasteTextOffline(
     return currentSection;
   }
 
+  const NON_SUBPART_SECTION_TYPES = new Set(["choice", "true_false", "cloze", "grammar", "word_bank", "writing"]);
+  const NUM_SUBPART_START_RE = /^[（(]\s*\d{1,2}\s*[）)]/;
+  const OPT_NORM_PREFIX_RE = /^\s*[A-H]\s*[.．、:：]\s*/;
+  const EMBEDDED_OPT_LINE_RE = /^\s*([A-H])\s*[.．、:：]\s*(.+?)\s*$/;
+  const INLINE_OPT_SEQ_RE = /(?:^|(?<=[\s）)？?。：:]))([A-H])\s*[.．、:：]\s*/g;
+
+  function normOptCmp(text: string): string {
+    return String(text || "")
+      .normalize("NFKC")
+      .trim()
+      .replace(OPT_NORM_PREFIX_RE, "")
+      .replace(/\s+/g, "")
+      .toLowerCase();
+  }
+
+  function extractStemEmbeddedOpts(stem: string): { stem: string; opts: Array<{ key: OptionKey; text: string }> } {
+    const raw = String(stem || "").replace(/\r/g, "").trim();
+    if (!raw) return { stem: raw, opts: [] };
+    const rawLines = raw.split("\n");
+    const found: Array<{ key: OptionKey; text: string }> = [];
+    let cut = rawLines.length;
+    for (let idx = rawLines.length - 1; idx >= 0; idx -= 1) {
+      const st = rawLines[idx].trim();
+      if (!st) {
+        if (found.length) cut = idx;
+        continue;
+      }
+      const mm = EMBEDDED_OPT_LINE_RE.exec(st);
+      if (mm) {
+        found.push({ key: mm[1] as OptionKey, text: mm[2].trim() });
+        cut = idx;
+      } else {
+        break;
+      }
+    }
+    if (found.length >= 2) {
+      found.reverse();
+      const expected = found.every((o, k) => o.key === String.fromCharCode(65 + k));
+      if (expected) {
+        return { stem: rawLines.slice(0, cut).join("\n").trimEnd(), opts: found };
+      }
+    }
+    const matches = [...raw.matchAll(INLINE_OPT_SEQ_RE)];
+    if (matches.length >= 3) {
+      for (let startI = matches.length - 3; startI >= 0; startI -= 1) {
+        if (matches[startI][1] !== "A") continue;
+        const seq = [matches[startI]];
+        for (let j = startI + 1; j < matches.length; j += 1) {
+          if (matches[j][1] === String.fromCharCode(65 + seq.length)) {
+            seq.push(matches[j]);
+          } else {
+            break;
+          }
+        }
+        if (seq.length >= 3) {
+          const prefix = raw.slice(0, seq[0].index ?? 0).trimEnd();
+          const parsed: Array<{ key: OptionKey; text: string }> = seq.map((mItem, k) => {
+            const startPos = (mItem.index ?? 0) + mItem[0].length;
+            const endPos = k + 1 < seq.length ? (seq[k + 1].index ?? raw.length) : raw.length;
+            return { key: mItem[1] as OptionKey, text: raw.slice(startPos, endPos).trim() };
+          });
+          if (parsed.every((p) => Boolean(p.text))) {
+            return { stem: prefix, opts: parsed };
+          }
+        }
+      }
+    }
+    return { stem: raw, opts: [] };
+  }
+
+  function remapChoiceRefs(qObj: Question, mapping: Map<string, OptionKey>): void {
+    let changed = false;
+    for (const [k, v] of mapping.entries()) {
+      if (k !== v) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    qObj.answers = qObj.answers.map((a) => {
+      const s = String(a).trim();
+      const up = s.toUpperCase();
+      if (mapping.has(up)) return mapping.get(up)!;
+      if (up && [...up].every((ch) => mapping.has(ch))) {
+        return [...new Set([...up].map((ch) => mapping.get(ch)!))].sort().join("");
+      }
+      return s;
+    });
+    if (qObj.explanation) {
+      qObj.explanation = qObj.explanation
+        .replace(
+          /((?:选项|故选|应选|所以选|因此选|本题选|正确答案[是为]|答案[是为]|排除|选择)\s*)([A-H])(?![A-Za-z0-9])/g,
+          (_all, p1: string, l: string) => p1 + (mapping.get(l) ?? l),
+        )
+        .replace(
+          /(?<![A-Za-z0-9])([A-H])(\s*(?:项|选项|正确|错误|不符|符合))/g,
+          (_all, l: string, p2: string) => (mapping.get(l) ?? l) + p2,
+        );
+    }
+  }
+
+  const INLINE_SUBPART_SPLIT_RE = /(?:^|(?<=[\s。：:；;？?！!\n]))[（(]\s*([1-9]\d?)\s*[）)]\s*/g;
+
+  function splitInlineSubparts(stem: string): { lead: string; parts: string[] } {
+    const s = String(stem || "").trim();
+    if (!s) return { lead: s, parts: [] };
+    const matches = [...s.matchAll(INLINE_SUBPART_SPLIT_RE)];
+    if (matches.length < 2) return { lead: s, parts: [] };
+    for (let startI = 0; startI < matches.length - 1; startI += 1) {
+      if (Number.parseInt(matches[startI][1], 10) !== 1) continue;
+      const seq = [matches[startI]];
+      for (let j = startI + 1; j < matches.length; j += 1) {
+        if (Number.parseInt(matches[j][1], 10) === seq.length + 1) {
+          seq.push(matches[j]);
+        } else {
+          break;
+        }
+      }
+      if (seq.length >= 2) {
+        const lead = s.slice(0, seq[0].index ?? 0).trimEnd();
+        const partsOut: string[] = [];
+        for (let idx = 0; idx < seq.length; idx += 1) {
+          const mItem = seq[idx];
+          const segStart = (mItem.index ?? 0) + mItem[0].length;
+          const segEnd = idx + 1 < seq.length ? (seq[idx + 1].index ?? s.length) : s.length;
+          const body = s.slice(segStart, segEnd).trim();
+          if (body) partsOut.push(body);
+        }
+        if (partsOut.length >= 2) return { lead, parts: partsOut };
+      }
+    }
+    return { lead: s, parts: [] };
+  }
+
   function finalizeQuestion(): void {
     if (currentQuestion !== null) {
       const secType = currentSection ? currentSection.section_type : "general";
-      const opts = currentQuestion.options;
+      let opts = currentQuestion.options;
+      if (secType !== "true_false" && currentQuestion.stem) {
+        const extracted = extractStemEmbeddedOpts(currentQuestion.stem);
+        if (extracted.opts.length > 0) {
+          if (opts.length === 0) {
+            currentQuestion.stem = extracted.stem;
+            currentQuestion.options = extracted.opts;
+            opts = currentQuestion.options;
+          } else {
+            const optMap = new Map(opts.map((o) => [o.key, o.text]));
+            const diffs: string[] = [];
+            if (extracted.opts.length !== opts.length) diffs.push("项数不一致");
+            for (const so of extracted.opts) {
+              const existing = optMap.get(so.key);
+              if (existing === undefined || normOptCmp(so.text) !== normOptCmp(existing)) {
+                diffs.push(so.key);
+              }
+            }
+            if (diffs.length === 0) {
+              currentQuestion.stem = extracted.stem;
+              parseWarnings.push({
+                level: "warning",
+                code: "option_deduped",
+                entity_id: currentQuestion.id,
+                field: "options",
+                message: `题目 ${currentQuestion.id} 题干重复内嵌了与选项列表一致的选项，已自动去重。`,
+              });
+            } else {
+              const qSpan = currentQuestion.span ?? { source_id: sourceId, start: 0, end: 1 };
+              const reason = `题目 ${currentQuestion.id} 存在冲突选项（题干内嵌选项与选项列表冲突：${diffs.slice(0, 4).join("/")}）`;
+              unparsedBlocks.push({
+                span: { ...qSpan },
+                raw: currentQuestion.stem,
+                after_id: currentQuestion.id,
+                reason,
+              });
+              parseWarnings.push({
+                level: "error",
+                code: "option_conflict",
+                entity_id: currentQuestion.id,
+                field: "options",
+                message: `${reason}，已阻断静默覆盖，请人工核对。`,
+              });
+            }
+          }
+        }
+      }
+      if (opts.length > 4) {
+        const normSeen = new Map<string, OptionKey>();
+        const deduped: Array<{ key: OptionKey; text: string }> = [];
+        const keyMap = new Map<string, OptionKey>();
+        for (const o of opts) {
+          const nt = normOptCmp(o.text);
+          if (nt && normSeen.has(nt)) {
+            keyMap.set(o.key, normSeen.get(nt)!);
+            continue;
+          }
+          const newK = String.fromCharCode(65 + deduped.length) as OptionKey;
+          deduped.push({ key: newK, text: o.text });
+          keyMap.set(o.key, newK);
+          if (nt) normSeen.set(nt, newK);
+        }
+        if (deduped.length >= 2 && deduped.length < opts.length) {
+          currentQuestion.options = deduped;
+          opts = deduped;
+          remapChoiceRefs(currentQuestion, keyMap);
+          parseWarnings.push({
+            level: "warning",
+            code: "option_deduped",
+            entity_id: currentQuestion.id,
+            field: "options",
+            message: `题目 ${currentQuestion.id} 存在重复选项，已自动去重并重映射答案与解析。`,
+          });
+        }
+      }
+      if (
+        currentQuestion.subparts.length === 0 &&
+        opts.length === 0 &&
+        !NON_SUBPART_SECTION_TYPES.has(secType) &&
+        currentQuestion.stem
+      ) {
+        const splitRes = splitInlineSubparts(currentQuestion.stem);
+        if (splitRes.parts.length >= 2) {
+          currentQuestion.stem = splitRes.lead;
+          for (const rawPt of splitRes.parts) {
+            partSeq += 1;
+            const extractedPt = extractInlineScore(rawPt);
+            currentQuestion.subparts.push({
+              id: `part_${partSeq}`,
+              stem: extractedPt.stem,
+              answers: [],
+              ...(extractedPt.points !== undefined ? { points_value: extractedPt.points } : {}),
+              media: [],
+            });
+          }
+        }
+      }
       if (secType === "true_false" || isBinaryTfOptions(opts)) {
         if (isBinaryTfOptions(opts)) {
           currentQuestion.answers = currentQuestion.answers.map((a) =>
@@ -299,10 +649,37 @@ export function parsePasteTextOffline(
     const dialogue = activeTarget === "stem" && currentQuestion !== null &&
       /^[—–]/.test(currentQuestion.stem.trimStart()) && /^[—–]/.test(line.trimStart()) &&
       /[\p{L}\p{N}]/u.test(line)
-    if ((line.startsWith("  ") || dialogue) && activeTarget !== null) {
+    const secTypeNow = currentSection ? currentSection.section_type : "general";
+    const indentedSubpart =
+      line.startsWith("  ") &&
+      (activeTarget === "stem" || activeTarget === "subpart") &&
+      currentQuestion !== null &&
+      !NON_SUBPART_SECTION_TYPES.has(secTypeNow) &&
+      !currentQFields.has("answer") &&
+      !currentQFields.has("explanation") &&
+      currentQuestion.rubric.length === 0 &&
+      currentQuestion.options.length === 0 &&
+      NUM_SUBPART_START_RE.test(line.slice(2).trim());
+    if ((line.startsWith("  ") || dialogue) && activeTarget !== null && !indentedSubpart) {
       const cont = line.startsWith("  ") ? line.slice(2) : line;
       if (activeTarget === "stem" && currentQuestion !== null) {
         currentQuestion.stem = currentQuestion.stem ? `${currentQuestion.stem}\n${cont}` : cont;
+        if (currentQuestion.span) currentQuestion.span.end = end;
+      } else if (
+        activeTarget === "subpart" &&
+        currentQuestion !== null &&
+        currentQuestion.subparts.length > 0
+      ) {
+        const part = currentQuestion.subparts[currentQuestion.subparts.length - 1];
+        let contText = cont;
+        if (part.points_value === undefined) {
+          const extracted = extractInlineScore(contText);
+          if (extracted.points !== undefined) {
+            part.points_value = extracted.points;
+            contText = extracted.stem;
+          }
+        }
+        part.stem = part.stem ? `${part.stem}\n${contText}` : contText;
         if (currentQuestion.span) currentQuestion.span.end = end;
       } else if (
         activeTarget === "option" &&
@@ -343,6 +720,12 @@ export function parsePasteTextOffline(
       continue;
     }
 
+    if (PAPER_END_RE.test(stripped)) {
+      finalizeQuestion();
+      currentSharedGroup = null;
+      break;
+    }
+
     let m = TITLE_RE.exec(stripped);
     if (m) {
       if (title && sections.length === 0) {
@@ -374,7 +757,8 @@ export function parsePasteTextOffline(
         groups: [],
       };
       if (rawParts.length >= 3 && rawParts[2]) {
-        const scoreVal = Number(rawParts[2]);
+        const sm = SECTION_SCORE_RE.exec(rawParts[2].trim());
+        const scoreVal = sm ? Number(sm[1]) : Number(rawParts[2]);
         if (!Number.isFinite(scoreVal) || scoreVal < 0) {
           addUnparsed(start, end, `大题每题分值无法解析：${rawParts[2]}`);
         } else {
@@ -423,40 +807,103 @@ export function parsePasteTextOffline(
       continue;
     }
 
+    m = WORD_BANK_LINE_RE.exec(stripped);
+    if (m && currentQuestion === null && currentSharedGroup === null) {
+      pendingWordBankLine = stripped;
+      activeTarget = null;
+      i += 1;
+      continue;
+    }
+
     m = PASSAGE_START_RE.exec(stripped);
     if (m) {
       finalizeQuestion();
       currentSharedGroup = null;
       const firstRest = m[1].trim();
-      const bodyLines: string[] = firstRest ? [firstRest] : [];
-      let closeIdx: number | null = null;
-      let j = i + 1;
-      while (j < totalLines) {
-        const nextLine = lines[j][2];
-        if (PASSAGE_END_RE.test(nextLine.trim())) {
-          closeIdx = j;
+      const bodyLines: string[] = [];
+      if (pendingWordBankLine) {
+        bodyLines.push(pendingWordBankLine);
+        pendingWordBankLine = null;
+      }
+      if (firstRest) bodyLines.push(firstRest);
+      let nextIdx: number | null = null;
+      let autoClosed = false;
+      // First pass: check if an explicit 材料结束 closes this passage before the next section/group boundary
+      let explicitEndIdx: number | null = null;
+      for (let k = i + 1; k < totalLines; k += 1) {
+        const ks = lines[k][2].trim();
+        if (PASSAGE_END_RE.test(ks)) {
+          explicitEndIdx = k;
           break;
         }
-        bodyLines.push(nextLine);
-        j += 1;
+        if (SECTION_RE.test(ks) || GROUP_END_RE.test(ks)) {
+          break;
+        }
       }
-      if (closeIdx === null) {
+      if (explicitEndIdx !== null) {
+        for (let k = i + 1; k < explicitEndIdx; k += 1) {
+          bodyLines.push(lines[k][2]);
+        }
+        nextIdx = explicitEndIdx + 1;
+      } else {
+        let j = i + 1;
+        while (j < totalLines) {
+          const nextLine = lines[j][2];
+          const nextStripped = nextLine.trim();
+          if (
+            SECTION_RE.test(nextStripped) ||
+            GROUP_END_RE.test(nextStripped) ||
+            PAPER_END_RE.test(nextStripped) ||
+            QUESTION_RE.test(nextStripped) ||
+            ANSWER_RE.test(nextStripped) ||
+            (/^A\s*[.．、]/.test(nextStripped) && hasUpcomingAnswerLine(j))
+          ) {
+            nextIdx = j;
+            autoClosed = true;
+            break;
+          }
+          bodyLines.push(nextLine);
+          j += 1;
+        }
+      }
+      if (nextIdx === null) {
         const eofEnd = lines[lines.length - 1][1];
         addUnparsed(start, eofEnd, "材料未闭合（缺少“材料结束”标记）");
         break;
       }
       const sec = ensureSection();
       grpSeq += 1;
+      const passageStr = bodyLines.join("\n").trim();
+      let wordBankItems: string[] = [];
+      for (const ln of bodyLines) {
+        const sLn = ln.trim();
+        if (!sLn) continue;
+        const wbM = WORD_BANK_LINE_RE.exec(sLn);
+        if (wbM) {
+          wordBankItems = extractWordBankItems(wbM[1]);
+        }
+        break;
+      }
       const grpObj: QuestionGroup = {
         id: `grp_${grpSeq}`,
-        passage_body: bodyLines.join("\n").trim(),
+        passage_body: passageStr,
+        ...(wordBankItems.length > 0 ? { word_bank: wordBankItems } : {}),
         media: [],
         questions: [],
       };
+      if (autoClosed) {
+        parseWarnings.push({
+          level: "warning",
+          code: "passage_auto_closed",
+          entity_id: grpObj.id,
+          field: "passage_body",
+          message: "检测到材料缺少「材料结束」标记，已在后续题号/协议边界自动闭合。",
+        });
+      }
       sec.groups.push(grpObj);
       currentSharedGroup = grpObj;
       lastEntityId = grpObj.id;
-      i = closeIdx + 1;
+      i = nextIdx;
       continue;
     }
 
@@ -468,11 +915,25 @@ export function parsePasteTextOffline(
 
     m = QUESTION_RE.exec(stripped);
     if (m) {
+      const maybeOpt = currentQuestion !== null ? OPTION_RE.exec(m[2].trim()) : null;
+      if (maybeOpt && currentQuestion !== null) {
+        const optKey = maybeOpt[1] as OptionKey;
+        const optText = maybeOpt[2].trim();
+        const existingKeys = new Set(currentQuestion.options.map((o) => o.key));
+        if (!existingKeys.has(optKey)) {
+          currentQuestion.options.push({ key: optKey, text: optText });
+          if (currentQuestion.span) currentQuestion.span.end = end;
+          activeTarget = "option";
+          i += 1;
+          continue;
+        }
+      }
       finalizeQuestion();
       const sec = ensureSection();
       const origNo = Number.parseInt(m[1], 10);
       seenQNumbers.push(origNo);
-      const stemText = m[2].trim();
+      const extractedStem = extractInlineScore(m[2].trim());
+      const stemText = extractedStem.stem;
       let targetGrp: QuestionGroup;
       if (currentSharedGroup !== null) {
         targetGrp = currentSharedGroup;
@@ -494,6 +955,7 @@ export function parsePasteTextOffline(
         options: [],
         answers: [],
         explanation: "",
+        ...(extractedStem.points !== undefined ? { points_value: extractedStem.points } : {}),
         subparts: [],
         rubric: [],
         media: [],
@@ -510,15 +972,55 @@ export function parsePasteTextOffline(
 
     m = OPTION_RE.exec(stripped);
     if (m) {
+      if (currentQuestion === null && currentSharedGroup !== null && m[1] === "A" && hasUpcomingAnswerLine(i)) {
+        const sec = ensureSection();
+        qSeq += 1;
+        const inferredNo = seenQNumbers.length ? seenQNumbers[seenQNumbers.length - 1] + 1 : 1;
+        seenQNumbers.push(inferredNo);
+        const qObj: Question = {
+          id: `q_${qSeq}`,
+          qtype: defaultQtype(sec.section_type, true),
+          stem: `(${inferredNo})____`,
+          options: [],
+          answers: [],
+          explanation: "",
+          subparts: [],
+          rubric: [],
+          media: [],
+          span: { source_id: sourceId, start, end },
+        };
+        currentSharedGroup.questions.push(qObj);
+        currentQuestion = qObj;
+        currentQFields = new Set<string>();
+        lastEntityId = qObj.id;
+      }
       if (currentQuestion === null) {
         addUnparsed(start, end, "无归属的选项行");
         activeTarget = null;
       } else {
         const optKey = m[1] as OptionKey;
         const optText = m[2].trim();
-        const existingKeys = new Set(currentQuestion.options.map((o) => o.key));
-        if (existingKeys.has(optKey)) {
-          addUnparsed(start, end, `题目 ${currentQuestion.id} 存在重复选项 ${optKey}`);
+        const existingOpt = currentQuestion.options.find((o) => o.key === optKey);
+        if (existingOpt) {
+          if (normOptCmp(existingOpt.text) === normOptCmp(optText)) {
+            parseWarnings.push({
+              level: "warning",
+              code: "option_deduped",
+              entity_id: currentQuestion.id,
+              field: "options",
+              message: `题目 ${currentQuestion.id} 存在重复且内容一致的选项 ${optKey}，已自动去重。`,
+            });
+          } else {
+            const reason = `题目 ${currentQuestion.id} 存在冲突选项 ${optKey}（已有「${existingOpt.text.slice(0, 24)}」 vs 冲突「${optText.slice(0, 24)}」）`;
+            addUnparsed(start, end, reason);
+            parseWarnings.push({
+              level: "error",
+              code: "option_conflict",
+              entity_id: currentQuestion.id,
+              field: "options",
+              message: `${reason}，已阻断静默覆盖，请人工核对。`,
+            });
+          }
           activeTarget = null;
         } else {
           currentQuestion.options.push({ key: optKey, text: optText });
@@ -554,9 +1056,106 @@ export function parsePasteTextOffline(
 
     m = ANSWER_RE.exec(stripped);
     if (m) {
+      const collapsed = parseCollapsedAnswers(m[1]);
+      if (collapsed.length >= 2 && currentSharedGroup !== null) {
+        const existingQ = currentQuestion;
+        const sec = ensureSection();
+        if (existingQ !== null) {
+          // E.g. Task-based reading where Q20 was mistakenly numbered 16. and answers for 16-19 were collapsed below it
+          const existingIdx = currentSharedGroup.questions.indexOf(existingQ);
+          const synth: Question[] = [];
+          for (const item of collapsed) {
+            qSeq += 1;
+            seenQNumbers.push(item.num);
+            synth.push({
+              id: `q_${qSeq}`,
+              qtype: defaultQtype(sec.section_type, false),
+              stem: `(${item.num})____`,
+              options: [],
+              answers: [item.ans],
+              explanation: "",
+              subparts: [],
+              rubric: [],
+              media: [],
+              span: { source_id: sourceId, start, end },
+            });
+          }
+          if (existingIdx >= 0) {
+            currentSharedGroup.questions.splice(existingIdx, 0, ...synth);
+          } else {
+            currentSharedGroup.questions.push(...synth);
+          }
+          lastEntityId = existingQ.id;
+          activeTarget = null;
+        } else {
+          for (const item of collapsed) {
+            qSeq += 1;
+            seenQNumbers.push(item.num);
+            const qObj: Question = {
+              id: `q_${qSeq}`,
+              qtype: defaultQtype(sec.section_type, false),
+              stem: `(${item.num})____`,
+              options: [],
+              answers: [item.ans],
+              explanation: "",
+              subparts: [],
+              rubric: [],
+              media: [],
+              span: { source_id: sourceId, start, end },
+            };
+            currentSharedGroup.questions.push(qObj);
+            currentQuestion = qObj;
+            currentQFields = new Set<string>(["answer"]);
+            lastEntityId = qObj.id;
+          }
+          activeTarget = null;
+        }
+        i += 1;
+        continue;
+      }
+      if (
+        currentQuestion === null &&
+        currentSection !== null &&
+        currentSection.section_type === "writing" &&
+        currentSection.student_direction &&
+        (/^(?:参考范文|范文)\s*[:：]/.test(stripped) || QUESTION_RE.test(currentSection.student_direction.trim()))
+      ) {
+        grpSeq += 1;
+        qSeq += 1;
+        const qObj: Question = {
+          id: `q_${qSeq}`,
+          qtype: "writing",
+          stem: currentSection.student_direction,
+          options: [],
+          answers: m[1].trim() ? [m[1].trim()] : [],
+          explanation: "",
+          subparts: [],
+          rubric: [],
+          media: [],
+          span: { source_id: sourceId, start, end },
+        };
+        currentSection.student_direction = "";
+        currentSection.groups.push({ id: `grp_${grpSeq}`, passage_body: "", media: [], questions: [qObj] });
+        currentQuestion = qObj;
+        currentQFields = new Set<string>(["answer"]);
+        lastEntityId = qObj.id;
+        activeTarget = "answer";
+        i += 1;
+        continue;
+      }
       if (currentQuestion === null) {
         addUnparsed(start, end, "无归属的答案字段");
         activeTarget = null;
+      } else if (
+        currentQuestion.subparts.length > 0 &&
+        !currentQFields.has("answer") &&
+        currentQuestion.subparts[currentQuestion.subparts.length - 1].answers.length === 0 &&
+        (hasUpcomingSubpart(i) ||
+          currentQuestion.subparts.slice(0, -1).some((sp) => sp.answers.length > 0))
+      ) {
+        currentQuestion.subparts[currentQuestion.subparts.length - 1].answers = splitAnswers(m[1]);
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "subpart";
       } else if (currentQFields.has("answer")) {
         addUnparsed(start, end, "重复的答案字段");
         activeTarget = null;
@@ -592,6 +1191,7 @@ export function parsePasteTextOffline(
     if (m) {
       if (currentQuestion === null) {
         addUnparsed(start, end, "无归属的评分字段");
+        activeTarget = null;
       } else {
         const items = m[1]
           .split(/[|；;]+/)
@@ -599,8 +1199,8 @@ export function parsePasteTextOffline(
           .filter(Boolean);
         currentQuestion.rubric.push(...items);
         if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "rubric";
       }
-      activeTarget = null;
       i += 1;
       continue;
     }
@@ -621,6 +1221,88 @@ export function parsePasteTextOffline(
         addUnparsed(start, end, "无归属的题图行");
       }
       activeTarget = null;
+      i += 1;
+      continue;
+    }
+
+    m = SUBPART_RE.exec(stripped);
+    if (m && currentQuestion !== null) {
+      if (
+        !currentQFields.has("answer") &&
+        !currentQFields.has("explanation") &&
+        currentQuestion.rubric.length === 0 &&
+        currentQuestion.options.length === 0
+      ) {
+        partSeq += 1;
+        const extractedPart = extractInlineScore(m[3].trim());
+        currentQuestion.subparts.push({
+          id: `part_${partSeq}`,
+          stem: extractedPart.stem,
+          answers: [],
+          ...(extractedPart.points !== undefined ? { points_value: extractedPart.points } : {}),
+          media: [],
+        });
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "subpart";
+        i += 1;
+        continue;
+      }
+      if (activeTarget === "answer") {
+        currentQuestion.answers.push(stripped);
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        i += 1;
+        continue;
+      }
+      if (activeTarget === "explanation") {
+        currentQuestion.explanation = currentQuestion.explanation
+          ? `${currentQuestion.explanation}\n${stripped}`
+          : stripped;
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        i += 1;
+        continue;
+      }
+      if (activeTarget === "rubric") {
+        currentQuestion.rubric.push(stripped);
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        i += 1;
+        continue;
+      }
+    }
+
+    if (
+      currentQuestion !== null &&
+      (activeTarget === "stem" || activeTarget === "subpart") &&
+      !currentQFields.has("answer") &&
+      !currentQFields.has("explanation") &&
+      currentQuestion.rubric.length === 0 &&
+      currentQuestion.options.length === 0 &&
+      !NON_CONTINUATION_LINE_RE.test(stripped)
+    ) {
+      if (activeTarget === "subpart" && currentQuestion.subparts.length > 0) {
+        const part = currentQuestion.subparts[currentQuestion.subparts.length - 1];
+        let contText = stripped;
+        if (part.points_value === undefined) {
+          const extracted = extractInlineScore(contText);
+          if (extracted.points !== undefined) {
+            part.points_value = extracted.points;
+            contText = extracted.stem;
+          }
+        }
+        part.stem = part.stem ? `${part.stem}\n${contText}` : contText;
+      } else {
+        let contText = stripped;
+        if (currentQuestion.points_value === undefined) {
+          const extracted = extractInlineScore(contText);
+          if (extracted.points !== undefined) {
+            currentQuestion.points_value = extracted.points;
+            contText = extracted.stem;
+          }
+        }
+        currentQuestion.stem = currentQuestion.stem
+          ? `${currentQuestion.stem}\n${contText}`
+          : contText;
+      }
+      if (currentQuestion.span) currentQuestion.span.end = end;
       i += 1;
       continue;
     }

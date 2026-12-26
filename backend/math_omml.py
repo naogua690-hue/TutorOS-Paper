@@ -275,11 +275,36 @@ class _Formula:
         return values
 
 
+_STANDALONE_CELSIUS_RE = re.compile(
+    r"(?<!\\)\${1,2}\s*\\?\^\s*\{?\s*\\circ\s*\}?\s*(?:\\mathrm\{\s*C\s*\}|C)\s*\${1,2}"
+)
+_STANDALONE_DEGREE_RE = re.compile(
+    r"(?<!\\)\${1,2}\s*(?:\\?\^\s*\{\s*\\circ\s*\}|\\?\^\s*\\circ|\\circ)\s*\${1,2}"
+)
+_BARE_SUP_DEGREE_RE = re.compile(r"\\?\^\s*(?:\{\s*\\circ\s*\}|\\circ\b)")
+_DIGIT_CIRC_RE = re.compile(r"(?<=\d)\s*\\circ\b")
+_TRIVIAL_DEGREE_MATH_RE = re.compile(r"(?<!\\)\${1,2}\s*°\s*\${1,2}")
+
+
+def normalize_degree_notation(text: str) -> str:
+    """Normalize standalone/inline LaTeX degree forms ($^\\circ$, $^{\\circ}$, ^\\circ, \\^\\circ) to °."""
+    if not isinstance(text, str) or ("circ" not in text and "°" not in text):
+        return text
+    out = _STANDALONE_CELSIUS_RE.sub("℃", text)
+    out = _STANDALONE_DEGREE_RE.sub("°", out)
+    out = _BARE_SUP_DEGREE_RE.sub("°", out)
+    out = _DIGIT_CIRC_RE.sub("°", out)
+    out = _TRIVIAL_DEGREE_MATH_RE.sub("°", out)
+    return out
+
+
 def equation(source):
     if (not isinstance(source, str) or not source.strip() or len(source) > 650
             or any(ord(char) < 32 for char in source)):
         raise ValueError("公式须为 1–650 字符的单行表达式。")
-    values = _Formula(source.strip()).sequence()
+    cleaned = re.sub(r"\\?\^\s*(?:\{\s*\\circ\s*\}|\\circ\b)", "°", source.strip())
+    cleaned = re.sub(r"^\s*\\circ\s*$", "°", cleaned)
+    values = _Formula(cleaned).sequence()
     if not values:
         raise ValueError("公式缺少表达式。")
     return _element("oMath", *values)

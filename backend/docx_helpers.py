@@ -21,10 +21,21 @@ _EDITOR_NOTE = re.compile(
 
 _OPTION_TERM = r"(?:\([A-Za-z0-9.+*^ -]+\)|[A-Za-z0-9]+(?:\^-?\d+)?)"
 
+LITERAL_NEWLINE_RE = re.compile(r"(?<!\\)\\n(?![A-Za-z])")
+
+
+def unescape_literal_newlines(text: str) -> str:
+    """Restore double-escaped literal '\\n' into real newlines while preserving LaTeX commands (\\ne, \\neq, \\nu, \\nabla, \\newline) and '\\\\n'."""
+    raw = str(text or "")
+    if "\\n" not in raw:
+        return raw
+    return LITERAL_NEWLINE_RE.sub("\n", raw)
+
 
 def paper_text(text: str) -> str:
     """Remove standalone editorial notes while keeping the author's task and examples."""
-    return "\n".join(line for line in str(text or "").splitlines() if not _EDITOR_NOTE.match(line)).strip()
+    cleaned = unescape_literal_newlines(text)
+    return "\n".join(line for line in cleaned.splitlines() if not _EDITOR_NOTE.match(line)).strip()
 
 
 def shade(element, fill: str = "F1F5F9"):
@@ -428,6 +439,9 @@ def normalize_option(text, *, chemistry: bool = False):
     if re.fullmatch(r"[a-zA-Z0-9]+\^-?\d+", source):
         return "$" + re.sub(r"\^(-?\d+)", r"^{\1}", source) + "$"
     return text
+
+
+from backend.math_omml import normalize_degree_notation
 
 
 def normalize_math(value):

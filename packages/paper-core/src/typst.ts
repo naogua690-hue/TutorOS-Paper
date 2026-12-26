@@ -198,7 +198,32 @@ export function snapshotToTypstSource(
         lines.push(`#box(stroke: 0.5pt, inset: 6pt, width: 100%)[备选词：${bankText}]`);
       }
       if (grp.passage_body) {
-        lines.push(richTextToTypst(grp.passage_body));
+        const rawLines = grp.passage_body.split(/\r?\n/);
+        const firstNonEmptyIdx = rawLines.findIndex((ln) => ln.trim().length > 0);
+        const wbMatch =
+          firstNonEmptyIdx >= 0
+            ? rawLines[firstNonEmptyIdx]
+                .trim()
+                .match(
+                  /^(?:备选词(?:库|栏)?|方框选词|选词(?:栏|库)?|word\s*bank|word\s*box|vocabulary\s*bank)\s*[:：]\s*(.+)$/i,
+                )
+            : null;
+        if (wbMatch) {
+          if (!grp.word_bank?.length) {
+            const bankItems = wbMatch[1]
+              .split(/[|｜,，、;；\u3000]+/)
+              .map((w) => w.trim())
+              .filter(Boolean);
+            const bankText = (bankItems.length ? bankItems : [wbMatch[1].trim()])
+              .map((w) => escTypst(w))
+              .join("   ");
+            lines.push(`#box(stroke: 0.5pt, inset: 6pt, width: 100%)[备选词：${bankText}]`);
+          }
+          const restBody = rawLines.slice(firstNonEmptyIdx + 1).join("\n").trim();
+          if (restBody) lines.push(richTextToTypst(restBody));
+        } else {
+          lines.push(richTextToTypst(grp.passage_body));
+        }
       }
       for (const m of grp.media) {
         if (m.type === "image" && imagePathByAssetId[m.asset_id]) {

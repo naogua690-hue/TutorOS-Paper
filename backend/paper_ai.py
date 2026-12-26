@@ -5,22 +5,31 @@ from threading import Lock
 
 from fastapi import HTTPException
 from backend.local_ai import LLMError
-from backend.structured import SYSTEM, detect_requested_count, extract_teacher_requirement, unpack
+from backend.structured import SYSTEM, SYSTEM_BASE_V2, detect_requested_count, extract_teacher_requirement, unpack
 
 _busy = Lock()
 _render_lock = Lock()
-_REASONING_SUBJECTS = {"math", "zj_science", "physics", "chemistry", "biology"}
+_REASONING_SUBJECTS = {"math", "zj_science", "science", "physics", "chemistry", "biology"}
 _GEO_SUBJECTS = {"geography"}
-_HUMANITIES_SUBJECTS = {"english", "chinese", "zj_social"}
+_HUMANITIES_SUBJECTS = {"english", "chinese", "zj_social", "social"}
 _SMALL_QUIZ_RE = re.compile(r"随堂|小测|小练|默写")
 _GEO_REASONING_RE = re.compile(r"高中|高一|高二|高三|自然地理|选考|高考|综合|模拟|压轴|期中|期末")
-_HARD_HUMANITIES_RE = re.compile(r"高中|高一|高二|高三|中考|高考|选考|压轴|综合测试|双材料|跨时空")
-_TARGET_POINTS_RE = re.compile(r"(?:满分|总分)\s*[:：]?\s*(\d{2,3})\s*分")
+_HARD_HUMANITIES_RE = re.compile(
+    r"高中|高一|高二|高三|中考|高考|选考|压轴|综合测试|综合试卷|模拟卷|期中|期末|全卷|双材料|跨时空"
+)
+_TARGET_POINTS_RE = re.compile(r"(?:满分|总分|目标总量[^\n]{0,12}?)\s*[:：]?\s*(\d{2,3})\s*分")
+_TARGET_COUNT_RE = re.compile(r"(?:目标总量\s*[:：]?\s*|全卷共\s*)(\d{1,3})\s*小题")
+_BLUEPRINT_SECTION_LINE_RE = re.compile(r"^\s*\d+\.\s+.+\|\s*type=", re.MULTILINE)
 _DURATION_MIN_RE = re.compile(r"(?:时长|时间|用时|建议时间|考试时间)\s*[:：]?\s*(\d{2,3})\s*分钟|(\d{2,3})\s*分钟")
 
 
 def _extract_points_hint(text: str) -> int | None:
     m = _TARGET_POINTS_RE.search(text or "")
+    return int(m.group(1)) if m else None
+
+
+def _extract_count_hint(text: str) -> int | None:
+    m = _TARGET_COUNT_RE.search(text or "")
     return int(m.group(1)) if m else None
 
 
@@ -33,25 +42,27 @@ def _extract_minutes_hint(text: str) -> int | None:
 
 
 def needs_reasoning(subject_id, prompt="", task="generate"):
-    """Enable reasoning for science, physical/exam geography, and hard large humanities papers."""
+    """Enable reasoning by complexity: always for STEM; for humanities/geography on complex or multi-section papers."""
     if task != "generate":
         return False
     sid = (subject_id or "").strip().lower()
     text = prompt or ""
     source_req = extract_teacher_requirement(text) or text
     is_small_quiz = bool(_SMALL_QUIZ_RE.search(source_req))
-    pts = _extract_points_hint(source_req)
-    mins = _extract_minutes_hint(source_req)
+    pts = _extract_points_hint(source_req) or _extract_points_hint(text)
+    q_count = _extract_count_hint(text)
+    bp_sections = len(_BLUEPRINT_SECTION_LINE_RE.findall(text))
+    mins = _extract_minutes_hint(source_req) or _extract_minutes_hint(text)
     is_hard_large = (
         (pts is not None and pts >= 80)
+        or (q_count is not None and q_count >= 20)
+        or (bp_sections >= 3)
         or (mins is not None and mins >= 60)
         or bool(_HARD_HUMANITIES_RE.search(source_req))
     )
 
     if sid in _REASONING_SUBJECTS:
         return True
-    if sid == "english":
-        return False
     if sid in _GEO_SUBJECTS:
         return (not is_small_quiz) and (bool(_GEO_REASONING_RE.search(source_req)) or is_hard_large)
     if sid in _HUMANITIES_SUBJECTS:
@@ -61,11 +72,9 @@ def needs_reasoning(subject_id, prompt="", task="generate"):
         label = match.group(1).strip()
         if any(k in label for k in ("数学", "科学", "物理", "化学", "生物", "奥数")):
             return True
-        if "英语" in label:
-            return False
         if "地理" in label:
             return (not is_small_quiz) and (bool(_GEO_REASONING_RE.search(source_req)) or is_hard_large)
-        if any(k in label for k in ("语文", "社会", "历史", "道法", "政治")):
+        if any(k in label for k in ("英语", "语文", "社会", "历史", "道法", "政治")):
             return (not is_small_quiz) and is_hard_large
     if re.search(r"(?:生物|遗传).{0,8}(?:概率|计算|比例|基因型|表现型)|奥数", text):
         return True
@@ -82,9 +91,19 @@ def status():
     return current_config_info()
 
 
-def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw_requirement=None, save_asset=None):
+def generate(
+    prompt,
+    task="generate",
+    mode="",
+    limits=None,
+    subject_id=None,
+    raw_requirement=None,
+    save_asset=None,
+    authoring_v2=False,
+    reasoning_override=None,
+):
     from backend.design import design_system, instructions, parse_reply
-    system = SYSTEM
+    system = SYSTEM_BASE_V2 if (task == "generate" and authoring_v2) else SYSTEM
     if task == "plan":
         system = design_system(mode)
     elif task == "author":
@@ -106,7 +125,12 @@ def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw
             and prov != "DeepSeek"
             and not (isinstance(base, str) and "api.deepseek.com" in base.lower())
         )
-        use_reasoning = False if is_non_deepseek else needs_reasoning(subject_id, prompt, task)
+        if is_non_deepseek:
+            use_reasoning = False
+        elif isinstance(reasoning_override, bool):
+            use_reasoning = reasoning_override
+        else:
+            use_reasoning = needs_reasoning(subject_id, prompt, task)
         effective_limits = dict(limits) if isinstance(limits, dict) else {}
         source_req = raw_requirement if isinstance(raw_requirement, str) and raw_requirement.strip() else extract_teacher_requirement(prompt)
         if task == "generate" and not effective_limits.get("count"):
@@ -151,7 +175,8 @@ def generate(prompt, task="generate", mode="", limits=None, subject_id=None, raw
                 "completion_tokens": completion_tokens,
                 "usage_known": usage_valid,
                 "truncated": reply.finish_reason == "length",
-                "used_reasoning": bool(use_reasoning)}
+                "used_reasoning": bool(use_reasoning),
+                "reasoning_chars": int(getattr(reply, "reasoning_chars", 0) or 0)}
     except HTTPException:
         raise
     except LLMError as exc:

@@ -15,11 +15,23 @@ import type {
   ZeroPrintableQuestionsError,
 } from "../../contracts/types";
 
+export interface UnreadyP0Item {
+  question_id: string;
+  question_no?: number | null;
+  code: "missing_diagram" | "missing_table" | "option_conflict" | string;
+  raw_code?: string;
+  group_id?: string | null;
+  message: string;
+}
+
 export class ApiError extends Error {
   status: number;
   error_code?: string;
   current?: PaperDocument;
   preflight?: PreflightResult;
+  unready_items?: UnreadyP0Item[];
+  unready_question_ids?: string[];
+  unready_question_nos?: number[];
   detail?: unknown;
 
   constructor(
@@ -29,6 +41,9 @@ export class ApiError extends Error {
       error_code?: string;
       current?: PaperDocument;
       preflight?: PreflightResult;
+      unready_items?: UnreadyP0Item[];
+      unready_question_ids?: string[];
+      unready_question_nos?: number[];
       detail?: unknown;
     }
   ) {
@@ -38,6 +53,9 @@ export class ApiError extends Error {
     this.error_code = opts?.error_code;
     this.current = opts?.current;
     this.preflight = opts?.preflight;
+    this.unready_items = opts?.unready_items;
+    this.unready_question_ids = opts?.unready_question_ids;
+    this.unready_question_nos = opts?.unready_question_nos;
     this.detail = opts?.detail;
   }
 }
@@ -56,6 +74,20 @@ async function parseErrorResponse(res: Response): Promise<never> {
     throw new ApiError(res.status, typed.message || "版本冲突", {
       error_code: typed.error_code,
       current: typed.current,
+      detail: data,
+    });
+  }
+  if (code === "unready_questions_blocked") {
+    throw new ApiError(res.status, typeof data.message === "string" ? data.message : "存在 P0 未就绪题，已阻断导出", {
+      error_code: code,
+      preflight: data.preflight as PreflightResult | undefined,
+      unready_items: Array.isArray(data.unready_items) ? (data.unready_items as UnreadyP0Item[]) : undefined,
+      unready_question_ids: Array.isArray(data.unready_question_ids)
+        ? (data.unready_question_ids as string[])
+        : undefined,
+      unready_question_nos: Array.isArray(data.unready_question_nos)
+        ? (data.unready_question_nos as number[])
+        : undefined,
       detail: data,
     });
   }
@@ -231,6 +263,7 @@ export async function exportPaper(
     print_profile: PrintProfile;
     format: ExportFormat;
     skip_invalid?: boolean;
+    allow_unready?: boolean;
     compact?: boolean;
   },
   signal?: AbortSignal

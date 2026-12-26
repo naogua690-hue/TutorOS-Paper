@@ -246,6 +246,8 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             subject_id=body.get("subject_id"),
             raw_requirement=body.get("raw_requirement"),
             save_asset=store.save_asset,
+            authoring_v2=bool(body.get("authoring_v2")),
+            reasoning_override=body.get("reasoning_override") if isinstance(body.get("reasoning_override"), bool) else None,
         )
 
     @app.post("/api/design/{task}")
@@ -547,6 +549,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
         print_profile = body.get("print_profile")
         fmt = "pdf" if is_preview else body.get("format")
         skip_invalid = bool(body.get("skip_invalid", False))
+        allow_unready = bool(body.get("allow_unready", False))
         compact = bool(body.get("compact", False))
 
         if (
@@ -586,29 +589,55 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             )
 
         plan = plan_export(doc, has_asset=store.has_asset)
+        unready_items = plan.get("unready_items") or []
+        unready_ids = plan.get("unready_question_ids") or []
+        unready_nos = plan.get("unready_question_nos") or []
+        if not is_preview and unready_items and not allow_unready:
+            nos_label = "、".join(str(n) for n in unready_nos) if unready_nos else str(len(unready_items))
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "error_code": "unready_questions_blocked",
+                    "message": f"存在 {len(unready_ids) or len(unready_items)} 道 P0 未就绪题（第 {nos_label} 题），已阻断正式导出。请修复后再导出，或经二次确认后按草稿导出。",
+                    "unready_question_ids": unready_ids,
+                    "unready_question_nos": unready_nos,
+                    "unready_items": unready_items,
+                    "preflight": {k: v for k, v in plan.items() if k != "filtered_doc"},
+                },
+            )
+
         target_doc = doc
         skip_sig = "full"
         if plan["skipped"]:
+            only_option_conflict_errors = bool(plan["errors"]) and all(
+                e.get("code") == "option_conflict" for e in plan["errors"]
+            )
             if not is_preview and not skip_invalid:
-                return JSONResponse(
-                    status_code=422,
-                    content={
-                        "error_code": "export_confirmation_required",
-                        "message": "存在未修复硬错，请确认跳过清单后再导出。",
-                        "preflight": {k: v for k, v in plan.items() if k != "filtered_doc"},
-                    },
-                )
-            if not plan["can_export"]:
-                return JSONResponse(
-                    status_code=422,
-                    content={
-                        "error_code": "zero_printable_questions",
-                        "message": "跳过异常题后没有可打印题目，请先修复原稿。",
-                        "preflight": {k: v for k, v in plan.items() if k != "filtered_doc"},
-                    },
-                )
-            target_doc = plan["filtered_doc"]
-            skip_sig = "skip:" + ",".join(s["entity_id"] for s in plan["skipped"])
+                if allow_unready and only_option_conflict_errors:
+                    # Explicit draft export with P0 option_conflict acknowledged: keep draft doc with warning headers.
+                    target_doc = doc
+                    skip_sig = "draft-unready"
+                else:
+                    return JSONResponse(
+                        status_code=422,
+                        content={
+                            "error_code": "export_confirmation_required",
+                            "message": "存在未修复硬错，请确认跳过清单后再导出。",
+                            "preflight": {k: v for k, v in plan.items() if k != "filtered_doc"},
+                        },
+                    )
+            else:
+                if not plan["can_export"]:
+                    return JSONResponse(
+                        status_code=422,
+                        content={
+                            "error_code": "zero_printable_questions",
+                            "message": "跳过异常题后没有可打印题目，请先修复原稿。",
+                            "preflight": {k: v for k, v in plan.items() if k != "filtered_doc"},
+                        },
+                    )
+                target_doc = plan["filtered_doc"]
+                skip_sig = "skip:" + ",".join(s["entity_id"] for s in plan["skipped"])
         elif not plan["can_export"]:
             return JSONResponse(
                 status_code=422,
@@ -638,6 +667,13 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
         disp = f"inline; filename*=UTF-8''{quote(rendered.filename, safe='')}" if is_preview else (
             f"attachment; filename*=UTF-8''{quote(rendered.filename, safe='')}"
         )
+        response_warnings = list(rendered.warnings)
+        if not is_preview and unready_items and allow_unready:
+            nos_label = "、".join(str(n) for n in unready_nos) if unready_nos else str(len(unready_items))
+            response_warnings.insert(
+                0,
+                f"草稿导出告警：第 {nos_label} 题存在 P0 未就绪项，请修复后再正式印发。",
+            )
         headers = {
             "Content-Disposition": disp,
             "X-Paper-Id": paper_id,
@@ -648,9 +684,14 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             "X-Typst-Engine": rendered.engine_used,
             "X-Typst-Compile-Ms": f"{rendered.compile_ms:.1f}",
             "X-Typst-Warnings-Count": str(len(rendered.warnings)),
-            "X-Paper-Warnings": quote(json.dumps(rendered.warnings, ensure_ascii=False), safe=""),
+            "X-Paper-Warnings": quote(json.dumps(response_warnings, ensure_ascii=False), safe=""),
             "X-Render-Cache": "hit" if rendered.cache_hit else "miss",
         }
+        if not is_preview and unready_items and allow_unready:
+            headers["X-Paper-Unready-Draft"] = "true"
+            headers["X-Paper-Unready-Count"] = str(len(unready_ids) or len(unready_items))
+            headers["X-Paper-Unready-Questions"] = json.dumps(unready_nos, ensure_ascii=True, separators=(",", ":"))
+            headers["X-Paper-Unready-Items"] = quote(json.dumps(unready_items, ensure_ascii=False), safe="")
         return Response(content=rendered.content, media_type=rendered.media_type, headers=headers)
 
     @app.post("/api/papers/{paper_id}/preview")

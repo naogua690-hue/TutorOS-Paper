@@ -271,12 +271,12 @@ class _Writer:
                         end += 1
                     else:
                         break
-                # Keep short passages and following questions together (including short answer lines) to avoid orphan tails.
-                if 0 < passage_chars <= 1200:
+                # Keep only compact mini-passages (<=420 chars, <=2 questions) bundled; longer passages flow naturally.
+                if 0 < passage_chars <= 420:
                     scan = end
                     valid = True
                     total_lines = 0
-                    while scan < len(nodes) and q_count < 4:
+                    while scan < len(nodes) and q_count < 2:
                         cur = nodes[scan]
                         if isinstance(cur, s.ParagraphBlock) and cur.print_role == "Stem":
                             q_count += 1
@@ -350,10 +350,10 @@ class _Writer:
                             first_work_end = k
                         elif role_k == "Working":
                             first_work_end = k
-                            # Keep at least 3 blank working lines attached to "解：" so it never sits stranded at page bottom.
+                            # Keep at least 4 blank working lines attached to "解：" so it never sits stranded at page bottom.
                             kept_blank = 0
                             while (
-                                kept_blank < 3
+                                kept_blank < 4
                                 and first_work_end + 1 <= end
                                 and isinstance(nodes[first_work_end + 1], s.ParagraphBlock)
                                 and nodes[first_work_end + 1].print_role in ("Space", "Line")
@@ -445,6 +445,17 @@ class _Writer:
             if len(rows) <= 16:
                 return "#block(width: 100%, breakable: false, above: 9pt)[" + cloze_rows + "]"
             return cloze_rows
+
+        if not n.headers and len(n.rows) == 1 and len(n.rows[0]) == 1 and not n.caption:
+            cell = n.rows[0][0]
+            above = "3pt" if self.profile.compact else "5pt"
+            below = "3pt" if self.profile.compact else "5pt"
+            sticky = "true" if cell.align == "center" else "false"
+            return (
+                f"#block(width: 100%, breakable: false, sticky: {sticky}, stroke: 0.55pt + luma(90), "
+                f"inset: (x: 8pt, y: 5pt), above: {above}, below: {below})["
+                f"#align({cell.align})[{self.inlines(cell.inlines)}]]"
+            )
 
         def cells(rows):
             return array(f"table.cell(colspan: {c.colspan}, rowspan: {c.rowspan}, align: {c.align}, "

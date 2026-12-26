@@ -1,0 +1,249 @@
+import { GENERAL_BLUEPRINTS } from "./data/blueprints/general/index.ts";
+import { ZHEJIANG_CHINESE_BLUEPRINTS } from "./data/blueprints/zhejiang/chinese.ts";
+import { ZHEJIANG_ENGLISH_BLUEPRINTS } from "./data/blueprints/zhejiang/english.ts";
+import { ZHEJIANG_MATH_BLUEPRINTS } from "./data/blueprints/zhejiang/math.ts";
+import { ZHEJIANG_SCIENCE_BLUEPRINTS } from "./data/blueprints/zhejiang/science.ts";
+import { ZHEJIANG_SOCIAL_BLUEPRINTS } from "./data/blueprints/zhejiang/social.ts";
+import type {
+  AuthoringInput,
+  PaperSpecBlueprintRef,
+  PaperSpecSection,
+  RegionSpecV2,
+} from "./types.ts";
+
+export const BUILTIN_BLUEPRINTS: RegionSpecV2[] = [
+  ...ZHEJIANG_ENGLISH_BLUEPRINTS,
+  ...ZHEJIANG_MATH_BLUEPRINTS,
+  ...ZHEJIANG_SCIENCE_BLUEPRINTS,
+  ...ZHEJIANG_CHINESE_BLUEPRINTS,
+  ...ZHEJIANG_SOCIAL_BLUEPRINTS,
+  ...GENERAL_BLUEPRINTS,
+];
+
+export interface ResolvedBlueprint {
+  sections: PaperSpecSection[];
+  blueprintSource?: PaperSpecBlueprintRef;
+  unresolvedNotes: string[];
+}
+
+function norm(v?: string): string {
+  return String(v || "").trim().toLowerCase();
+}
+
+function cloneSectionsFromBlueprint(bp: RegionSpecV2): PaperSpecSection[] {
+  return bp.sections.map((sec) => ({
+    id: sec.id,
+    type: sec.type,
+    title: sec.title,
+    ...(sec.requirements?.length ? { requirements: [...sec.requirements] } : {}),
+    groups: sec.groups.map((g) => ({
+      id: g.id,
+      ...(g.label ? { label: g.label } : {}),
+      count: g.count,
+      ...(g.itemPoints ? { itemPoints: [...g.itemPoints] } : { points: g.points }),
+      ...(g.hasPassage ? { hasPassage: true } : {}),
+      ...(g.wordBankSize ? { wordBankSize: g.wordBankSize } : {}),
+      ...(g.requirements?.length ? { requirements: [...g.requirements] } : {}),
+    })),
+  }));
+}
+
+function wantsZhongkaoStructure(input: AuthoringInput): boolean {
+  const combined = `${input.examType || ""} ${input.mode || ""} ${input.requirement || ""}`;
+  return /中考|会考|学考|升学模拟/.test(combined);
+}
+
+function wantsFullExamStructure(input: AuthoringInput): boolean {
+  const combined = `${input.examType || ""} ${input.mode || ""} ${input.requirement || ""}`;
+  return /综合试卷|模拟卷|期末|期中|全卷|套卷|中考/.test(combined);
+}
+
+function regionMatches(userRegion: string, bpRegion: string): boolean {
+  const u = norm(userRegion);
+  const b = norm(bpRegion);
+  if (!u || !b) return false;
+  return u === b || u.includes(b) || b.includes(u);
+}
+
+/**
+ * High-confidence, non-brittle local adjustment from teacher free text:
+ * - Explicit exclusions ("不要作文", "作文先不要", "去掉完形")
+ * - Targeted reading passage note ("阅读理解D篇是科技类文章")
+ * Anything complex or ambiguous is preserved in requirement text and flagged in unresolvedNotes.
+ */
+function applyHighConfidenceAdjustments(
+  sections: PaperSpecSection[],
+  requirement: string,
+): { sections: PaperSpecSection[]; unresolvedNotes: string[] } {
+  const req = (requirement || "").trim();
+  if (!req || !sections.length) {
+    return { sections, unresolvedNotes: [] };
+  }
+
+  let next = sections.map((s) => ({
+    ...s,
+    groups: s.groups.map((g) => ({
+      ...g,
+      ...(g.requirements ? { requirements: [...g.requirements] } : {}),
+    })),
+  }));
+  const unresolvedNotes: string[] = [];
+
+  // 1. Explicit exclusions (high confidence only)
+  const exclusionRules: Array<{ re: RegExp; types: string[] }> = [
+    { re: /(?:不要|不用|先不要|去掉|不含|取消)\s*(?:书面表达|作文|写作)|(?:书面表达|作文|写作)\s*(?:先不要|不要|不用|省略)/, types: ["writing"] },
+    { re: /(?:不要|不用|先不要|去掉|不含|取消)\s*完形(?:填空)?|完形(?:填空)?\s*(?:先不要|不要|不用)/, types: ["cloze"] },
+    { re: /(?:不要|不用|先不要|去掉|不含|取消)\s*任务型阅读|任务型阅读\s*(?:先不要|不要|不用)/, types: ["task_reading"] },
+    { re: /(?:不要|不用|先不要|去掉|不含|取消)\s*语法填空|语法填空\s*(?:先不要|不要|不用)/, types: ["grammar"] },
+    { re: /(?:不要|不用|先不要|去掉|不含|取消)\s*选词填空|选词填空\s*(?:先不要|不要|不用)/, types: ["word_bank"] },
+  ];
+  for (const rule of exclusionRules) {
+    if (rule.re.test(req)) {
+      next = next.filter((sec) => !rule.types.includes(sec.type));
+    }
+  }
+
+  // 2. Targeted reading passage requirement, e.g. "阅读理解D篇是科技类文章"
+  const readingSlotRe = /阅读(?:理解)?\s*([A-Da-d])\s*篇\s*(?:是|为|用|采用|要求|改成|换成)?\s*([^，。；\s]{2,30})/g;
+  for (const match of req.matchAll(readingSlotRe)) {
+    const letter = match[1].toUpperCase();
+    const note = match[2].trim();
+    const readingSec = next.find((s) => s.type === "reading");
+    if (readingSec) {
+      const idx = letter.charCodeAt(0) - 65;
+      const targetGroup =
+        readingSec.groups.find((g) => g.label?.toUpperCase().startsWith(letter)) ||
+        readingSec.groups[idx];
+      if (targetGroup && note) {
+        const list = targetGroup.requirements ?? [];
+        if (!list.includes(note)) {
+          targetGroup.requirements = [...list, note];
+        }
+      }
+    }
+  }
+
+  // 3. Detect complex free-text structural overrides we deliberately do not guess with fragile regex
+  const hasCustomCounts = /(?:\d+|[一二两三四五六七八九十]+)\s*(?:篇|道|题|空)/.test(req);
+  if (hasCustomCounts) {
+    unresolvedNotes.push("部分文字中的题量或细化要求未自动改写蓝图，已保留教师原话，可在蓝图确认条手动核对。");
+  }
+
+  return { sections: next, unresolvedNotes };
+}
+
+export function normalizeAuthoringSubject(subjectId?: string): string {
+  const s = norm(subjectId);
+  if (s === "zj_social") return "social";
+  if (s === "zj_science") return "science";
+  return s || "general";
+}
+
+export function resolveBlueprint(input: AuthoringInput): ResolvedBlueprint {
+  // Precedence 1: Teacher explicitly locked sections in UI / API
+  if (input.explicitSections && input.explicitSections.length > 0) {
+    return {
+      sections: input.explicitSections,
+      blueprintSource: {
+        id: "teacher_explicit",
+        name: "教师已确认结构",
+        status: "teacher_explicit",
+      },
+      unresolvedNotes: [],
+    };
+  }
+
+  const allBlueprints: RegionSpecV2[] = [
+    ...(input.customBlueprints ?? []),
+    ...BUILTIN_BLUEPRINTS,
+  ];
+
+  // Precedence 2: Teacher explicitly picked a blueprint ID
+  if (input.selectedBlueprintId) {
+    const picked = allBlueprints.find((b) => b.id === input.selectedBlueprintId);
+    if (picked) {
+      const adjusted = applyHighConfidenceAdjustments(
+        cloneSectionsFromBlueprint(picked),
+        input.requirement,
+      );
+      return {
+        sections: adjusted.sections,
+        blueprintSource: {
+          id: picked.id,
+          name: picked.name,
+          status: picked.sourceStatus,
+          ...(picked.applicableYear ? { applicableYear: picked.applicableYear } : {}),
+          ...(picked.templateNote ? { templateNote: picked.templateNote } : {}),
+        },
+        unresolvedNotes: adjusted.unresolvedNotes,
+      };
+    }
+  }
+
+  const subject = normalizeAuthoringSubject(input.subjectId);
+  const region = (input.region || "").trim();
+  const zhongkaoRequested = wantsZhongkaoStructure(input);
+  const fullExamRequested = wantsFullExamStructure(input);
+
+  // Precedence 3: Teacher-saved custom blueprint matching (region, subject)
+  if (region && input.customBlueprints?.length) {
+    const customMatch = input.customBlueprints.find(
+      (bp) => norm(bp.subjectId) === subject && regionMatches(region, bp.region),
+    );
+    if (customMatch) {
+      const adjusted = applyHighConfidenceAdjustments(
+        cloneSectionsFromBlueprint(customMatch),
+        input.requirement,
+      );
+      return {
+        sections: adjusted.sections,
+        blueprintSource: {
+          id: customMatch.id,
+          name: customMatch.name,
+          status: "custom",
+          ...(customMatch.applicableYear ? { applicableYear: customMatch.applicableYear } : {}),
+        },
+        unresolvedNotes: adjusted.unresolvedNotes,
+      };
+    }
+  }
+
+  // Precedence 4: Verified regional blueprint matching (region, subject, examType)
+  if (region && (zhongkaoRequested || fullExamRequested)) {
+    const verifiedMatch = BUILTIN_BLUEPRINTS.find(
+      (bp) =>
+        bp.sourceStatus === "verified" &&
+        norm(bp.subjectId) === subject &&
+        regionMatches(region, bp.region) &&
+        (zhongkaoRequested ||
+          !bp.examType ||
+          !input.examType ||
+          norm(input.examType) === "综合试卷" ||
+          norm(bp.examType) === norm(input.examType)),
+    );
+    if (verifiedMatch) {
+      const adjusted = applyHighConfidenceAdjustments(
+        cloneSectionsFromBlueprint(verifiedMatch),
+        input.requirement,
+      );
+      return {
+        sections: adjusted.sections,
+        blueprintSource: {
+          id: verifiedMatch.id,
+          name: verifiedMatch.name,
+          status: "verified",
+          ...(verifiedMatch.applicableYear ? { applicableYear: verifiedMatch.applicableYear } : {}),
+          ...(verifiedMatch.templateNote ? { templateNote: verifiedMatch.templateNote } : {}),
+        },
+        unresolvedNotes: adjusted.unresolvedNotes,
+      };
+    }
+  }
+
+  // Precedence 5: Incomplete spec allowed! If teacher didn't ask for a full exam blueprint
+  // (e.g. "给我出一些一般过去时与过去进行时的辨析题"), keep sections empty rather than forcing a form.
+  return {
+    sections: [],
+    unresolvedNotes: [],
+  };
+}

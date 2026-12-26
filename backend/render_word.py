@@ -23,10 +23,12 @@ from backend.docx_helpers import (
     _scale_math,
     _stem_blocks,
     groups,
+    normalize_degree_notation,
     normalize_option,
     paper_text,
     setup_document,
     table,
+    unescape_literal_newlines,
 )
 from backend.math_omml import append_equation, stack_legacy_fractions
 from backend.print_rules import (
@@ -36,6 +38,7 @@ from backend.print_rules import (
     essay_cell_mm,
     is_binary_tf_options,
     is_true_false_question,
+    needs_working_prefix,
     normalize_true_false_stem,
     part_lines,
     print_profile,
@@ -103,6 +106,7 @@ def _wrap_bare_latex(text: str) -> str:
 
 def _native(text: str, style: dict) -> str:
     """Format unambiguous unmarked formulae as well as delimited math."""
+    text = normalize_degree_notation(text)
     text = _wrap_bare_latex(text)
     arg = r"\{(?:[^{}\n$]|\{[^{}\n$]*\})+\}"
     text = re.sub(
@@ -115,6 +119,9 @@ def _native(text: str, style: dict) -> str:
 
     def math(source: str) -> str:
         source = re.sub(r"\\mathrm\{\s*\^\{?\\circ\}?\s*C\}", "℃", source)
+        source = re.sub(r"\\?\^\s*(?:\{\s*\\circ\s*\}|\\circ\b)", "°", source)
+        if source.strip() in ("°", "℃"):
+            return source.strip()
         source = re.sub(r"_{3,}", lambda m: r"\text{＿＿＿＿}", source)
         if style.get("chemistry"):
             source = re.sub(
@@ -209,7 +216,7 @@ def _styles(doc, profile: dict) -> None:
             fmt.space_after = Pt(0)
             fmt.line_spacing = Mm(profile["answer_mm"])
             fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    for name in ("TOSCloze", "TOSChoices", "TOSEssay"):
+    for name in ("TOSCloze", "TOSChoices", "TOSEssay", "TOSWordBank"):
         doc.styles.add_style(name, WD_STYLE_TYPE.TABLE)
 
 
@@ -375,9 +382,10 @@ def _space(doc, count: int, *, working: bool = False, follow: bool = False) -> N
                     edge.set(qn("w:" + key), value)
                 border.append(edge)
             p._p.get_or_add_pPr().append(border)
+        p.paragraph_format.keep_together = True
         p.paragraph_format.keep_with_next = follow or (
             index < count - 1
-            and (count <= 8 or index < (3 if working else 1) or index == count - 2)
+            and (count <= 8 or index < (4 if working else 1) or index == count - 2)
         )
 
 
@@ -390,9 +398,90 @@ def _passage_has_inline_blank(body: str) -> bool:
     return bool(body and _INLINE_BLANK_TOKEN_RE.search(body))
 
 
+def _strip_leading_passage_label(body: str, label: str) -> str:
+    """Strip a redundant standalone first-line label (e.g. 'A', 'Passage A', '(A)') matching the emitted label."""
+    if not body or not label:
+        return body
+    raw_lines = body.splitlines()
+    first_idx = next((i for i, ln in enumerate(raw_lines) if ln.strip()), None)
+    if first_idx is None:
+        return body
+    first_line = raw_lines[first_idx].strip()
+    pat = re.compile(
+        rf"^(?:(?:passage|text|part)\s+)?[（(\[【]?\s*{re.escape(label)}\s*(?:篇)?[)）\]】]?[.．:：、]?$",
+        re.IGNORECASE,
+    )
+    if pat.match(first_line):
+        rest = "\n".join(raw_lines[first_idx + 1 :])
+        if rest.strip():
+            return rest
+    return body
+
+
+_WORD_BANK_LINE_RE = re.compile(
+    r"^(?:备选词(?:库|栏)?|方框选词|选词(?:栏|库)?|word\s*bank|word\s*box|vocabulary\s*bank)\s*[:：]\s*(.+)$",
+    re.I,
+)
+
+
+def _format_word_bank_items(raw_items: str) -> str:
+    text = (raw_items or "").strip()
+    if re.search(r"[|｜,，、\u3000]", text):
+        parts = [p.strip() for p in re.split(r"[|｜,，、\u3000]+", text) if p.strip()]
+    else:
+        parts = [p.strip() for p in text.split() if p.strip()]
+    return "   ".join(parts) if parts else text
+
+
+def _word_bank_box(doc, line: str, profile: dict) -> None:
+    """Render a word bank line inside a clean single-cell bordered box."""
+    m = _WORD_BANK_LINE_RE.match(line.strip())
+    body_text = _format_word_bank_items(m.group(1)) if m else line.strip()
+    grid = doc.add_table(rows=1, cols=1, style="TOSWordBank")
+    grid.alignment = WD_TABLE_ALIGNMENT.CENTER
+    grid.autofit = False
+    section = doc.sections[0]
+    width = section.page_width - section.left_margin - section.right_margin
+    grid.columns[0].width = width
+    tblPr = grid._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right"):
+        edge = OxmlElement("w:" + side)
+        for key, value in {"val": "single", "sz": "6", "color": "444444"}.items():
+            edge.set(qn("w:" + key), value)
+        borders.append(edge)
+    tblPr.append(borders)
+    cell_mar = OxmlElement("w:tblCellMar")
+    for side, val in (("top", "70"), ("bottom", "70"), ("left", "140"), ("right", "140")):
+        edge = OxmlElement("w:" + side)
+        edge.set(qn("w:w"), val)
+        edge.set(qn("w:type"), "dxa")
+        cell_mar.append(edge)
+    tblPr.append(cell_mar)
+    row = grid.rows[0]
+    row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+    cell = row.cells[0]
+    cell.width = width
+    cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    p = cell.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = Pt(max(13.0, profile["line_pt"] * 0.9))
+    p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
+    p.paragraph_format.keep_together = True
+    p.paragraph_format.keep_with_next = True
+    label_run = p.add_run("备选词：")
+    label_run.bold = True
+    rich_text(p, _native(body_text, profile))
+
+
 def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict, q_count: int = 0, show_label: bool = True, keep_with_questions: bool = False) -> None:
+    body = unescape_literal_newlines(body)
     if kind == "reading" and show_label:
-        doc.add_paragraph(chr(65 + index), "TOSArticle")
+        label = chr(65 + index)
+        doc.add_paragraph(label, "TOSArticle")
+        body = _strip_leading_passage_label(body, label)
     if kind in ("cloze", "grammar", "word_bank", "translation") or _passage_has_inline_blank(body):
         blank_pat = _INLINE_BLANK_TOKEN_RE
         matched_nums = [int(m[1] or m[2] or m[3]) for m in blank_pat.finditer(body)]
@@ -420,6 +509,9 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
             lines_in_blk = [s.strip() for s in blk.splitlines() if s.strip()]
             next_is_table = b_idx + 1 < len(blocks) and not isinstance(blocks[b_idx + 1], str)
             for l_idx, line in enumerate(lines_in_blk):
+                if _WORD_BANK_LINE_RE.match(line):
+                    _word_bank_box(doc, line, profile)
+                    continue
                 p = doc.add_paragraph(style="TOSPassage")
                 if kind == "reading":
                     p.paragraph_format.first_line_indent = Pt(2 * profile["body_pt"])
@@ -437,6 +529,9 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
     )
     count = 0
     for pos, line in enumerate(lines):
+        if _WORD_BANK_LINE_RE.match(line):
+            _word_bank_box(doc, line, profile)
+            continue
         role = "Passage"
         is_endnote = False
         if profile.get("numbered_paragraphs"):
@@ -570,14 +665,20 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
     has_subpart_stem = bool(parts) or len(chain) >= 2
     for i, p in enumerate(chain):
         p.paragraph_format.keep_together = len(p.text) <= 360
-        p.paragraph_format.keep_with_next = len(stem) <= 500 and bool(
-            columns > 1
-            or (options and i < len(chain) - 1)
-            or (has_media_img and i < len(chain) - 1)
-            or (has_subpart_stem and short and i < len(chain) - 1)
-            or compact
-            or (parts and profile.get("materials") and len(stem) <= 360)
-            or (i == len(chain) - 1 and (parts or short or kind == "writing" or keep_next_question))
+        is_tail_anchor = i == len(chain) - 1 and (parts or short or kind == "writing" or keep_next_question)
+        p.paragraph_format.keep_with_next = bool(
+            is_tail_anchor
+            or (
+                len(stem) <= 500
+                and (
+                    columns > 1
+                    or (options and i < len(chain) - 1)
+                    or (has_media_img and i < len(chain) - 1)
+                    or (has_subpart_stem and short and i < len(chain) - 1)
+                    or compact
+                    or (parts and profile.get("materials") and len(stem) <= 360)
+                )
+            )
         )
     if columns > 1:
         _choice_grid(doc, options, columns, profile)
@@ -591,16 +692,21 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
         p = doc.add_paragraph(style="TOSPart")
         if len(parts) > 1:
             p.add_run(f"（{i}）").bold = True
-        body = re.sub(r"^\s*[(（]\d+[)）]\s*", "", part["text"])
+        body = re.sub(r"^\s*[(（]\d+[)）]\s*", "", paper_text(part["text"]))
         if part.get("points"):
             body = re.sub(rf"[（(]\s*{re.escape(str(part['points']))}\s*分\s*[）)]\s*$", "", body)
         rich_text(p, _native(body, profile))
         if part.get("points") and len(parts) > 1:
             p.add_run(f"（{part['points']:g}\u00a0分）").bold = True
+        part_rows = allocations[i - 1] if short else 0
         p.paragraph_format.keep_together = len(body) <= 360
-        p.paragraph_format.keep_with_next = True
-        if short:
-            _space(doc, allocations[i - 1], working=area == "working", follow=(compact or keep_whole_parts) and i < len(parts))
+        p.paragraph_format.keep_with_next = bool(part_rows > 0 or ((compact or keep_whole_parts) and i < len(parts)))
+        if short and part_rows > 0:
+            part_working = (area == "working") and needs_working_prefix(
+                q, eff_kind, profile, part_text=part.get("text") or ""
+            )
+            effective_rows = max(4, part_rows) if (part_working and not profile.get("compact")) else part_rows
+            _space(doc, effective_rows, working=part_working, follow=(compact or keep_whole_parts) and i < len(parts))
     if area == "essay_grid":
         if chain:
             chain[-1].paragraph_format.space_after = Pt(max(8, profile.get("gap_pt", 4)))
@@ -611,7 +717,8 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
 
 
 def _teacher_text(value: str) -> str:
-    text = re.sub(r'(?i)\A\s*["\']?(?:answers?|explanation)["\']?\s*[:：]\s*', "", str(value or "")).strip()
+    text = unescape_literal_newlines(str(value or ""))
+    text = re.sub(r'(?i)\A\s*["\']?(?:answers?|explanation)["\']?\s*[:：]\s*', "", text).strip()
     # P2-07: strip leaked internal field name `rubric` from teacher printouts.
     text = re.sub(r"评分(?:要点|标准)?\s*见\s*rubric[。．.]?", "评分标准见下。", text, flags=re.I)
     text = re.sub(r"[（(]\s*rubric\s*[)）]", "", text, flags=re.I)
@@ -769,6 +876,39 @@ _INLINE_BLANK_WITH_CLUE_STEM_RE = re.compile(
     r"^[（(\[]\s*(\d+)\s*[)）\]]\s*(?:_{2,}|＿{2,})?\s*\(?([A-Za-z][A-Za-z'’\s\-/]{0,30})\)?$"
 )
 
+_LEADING_STEM_NO_RE = re.compile(r"^\s*(?:第\s*\d+\s*题[：:、.．\s]*|\d+\s*[.．、)）]\s*)")
+
+_INLINE_BLANK_INSTRUCTION_STEM_RE = re.compile(
+    r"^(?:"
+    r"(?:用方框中所给词(?:的适当形式)?|根据(?:短文内容(?:和|与)?)?(?:中文|汉语|括号(?:内|中)?(?:所给词)?|首字母|所给词|语境|上下文|句意)?提示|请?在空白处)"
+    r"[^。？！?!]{0,24}(?:填空|填写(?:单词|词语|适当(?:的)?词)?|写出(?:单词|正确形式)?|填入(?:适当(?:的)?词)?|补全)"
+    r"|(?:语法填空|选词填空|完形填空|短文填空|词汇运用|单词拼写|首字母填空|方框选词|综合填空|语篇填空)"
+    r"|(?:fill\s+in\s+(?:the\s+)?blank|complete\s+(?:the\s+)?blank|write\s+the\s+(?:correct\s+)?word\s+for\s+(?:the\s+)?blank)"
+    r")"
+    r"(?:\s*(?:第\s*)?[（(\[]?\s*(\d{1,3})\s*[)）\]]?\s*(?:空|题)?)?"
+    r"(?:\s*[（(]\s*([^()（）\n]{1,36}?)\s*[)）])?"
+    r"\s*[。．.!！?？]*$",
+    re.I,
+)
+
+_SHARED_OPTION_BLANK_STEM_RE = re.compile(
+    r"^(?:"
+    r"(?:which\s+(?:sentence|option|choice|heading|title|one)\s+(?:can\s+be\s+put|best\s+fits?|fits?|goes?)\s+(?:in|into)\s*(?:the\s+)?(?:blank\s*)?[（(\[]?\s*(\d{1,3})\s*[)）\]]?)"
+    r"|(?:choose\s+the\s+best\s+(?:sentence|option|choice|word|answer)\s+for\s+(?:the\s+)?(?:blank\s*)?[（(\[]?\s*(\d{1,3})\s*[)）\]]?)"
+    r"|(?:[（(\[]\s*(\d{1,3})\s*[)）\]]\s*(?:_{2,}|＿{2,})?)"
+    r"|(?:第?\s*(\d{1,3})\s*(?:空|题)\s*[.．、]?)"
+    r"|(?:(?:选择|选出)(?:填入|放入|适合)?\s*(?:第\s*)?[（(\[]?\s*(\d{1,3})\s*[)）\]]?\s*(?:空|处)?(?:的)?(?:最佳)?(?:句子|选项|标题|一项)?)"
+    r")\s*[?？。．.!！]*$",
+    re.I,
+)
+
+_INLINE_OPTIONS_LINE_RE = re.compile(
+    r"^(?:options?|choices?|备选项|选项)\s*[:：]\s*(.+)$",
+    re.I,
+)
+
+_EMBEDDED_OPTION_LINE_RE = re.compile(r"^[A-H]\s*[.．、:：)）]\s*(.+)$")
+
 
 def _passage_has_inline_blank_clue(passage: str, blank_num: str, clue: str) -> bool:
     """Return True when passage already displays an inline blank followed by the same parenthetical clue."""
@@ -802,7 +942,131 @@ def _is_passage_inline_blank_only(q: dict, passage: str = "") -> bool:
         m = _INLINE_BLANK_WITH_CLUE_STEM_RE.match(stem)
         if m and _passage_has_inline_blank_clue(passage, m.group(1), m.group(2)):
             return True
+        if _passage_has_inline_blank(passage):
+            cleaned_stem = _LEADING_STEM_NO_RE.sub("", stem).strip()
+            mi = _INLINE_BLANK_INSTRUCTION_STEM_RE.match(cleaned_stem)
+            if mi:
+                blank_num, clue = mi.group(1), mi.group(2)
+                if clue:
+                    return bool(blank_num and _passage_has_inline_blank_clue(passage, blank_num, clue))
+                return True
     return False
+
+
+def _detect_shared_option_blanks(questions: list[dict], passage: str) -> tuple[list[str], set[int]]:
+    """Detect passage-blank questions sharing an identical option pool (e.g. task_reading 5-choose-4)."""
+    if not passage or not _passage_has_inline_blank(passage):
+        return [], set()
+    buckets: dict[tuple[str, ...], list[int]] = {}
+    for qi, q in enumerate(questions):
+        opts = q.get("options") or []
+        payload = q.get("payload") or {}
+        if len(opts) < 3 or payload.get("subparts") or payload.get("content"):
+            continue
+        stem = _LEADING_STEM_NO_RE.sub("", (q.get("stem") or "").strip()).strip()
+        if stem and not (_INLINE_BLANK_ONLY_STEM_RE.match(stem) or _SHARED_OPTION_BLANK_STEM_RE.match(stem)):
+            continue
+        key = tuple(_norm_dup(re.sub(r"^[A-H]\s*[.．、)）]\s*", "", paper_text(o))) for o in opts)
+        if not any(key):
+            continue
+        buckets.setdefault(key, []).append(qi)
+    best_indices: list[int] = []
+    for indices in buckets.values():
+        if len(indices) >= 2 and len(indices) > len(best_indices):
+            best_indices = indices
+    if not best_indices:
+        return [], set()
+    return list(questions[best_indices[0]].get("options") or []), set(best_indices)
+
+
+def _strip_embedded_shared_lines(passage: str, shared_opts: list[str], remaining_questions: list[dict]) -> str:
+    """Remove raw embedded 'Options: A. ...' lines and trailing duplicated open-question lines from passage."""
+    if not passage or not shared_opts:
+        return passage
+    norm_opts = [
+        _norm_dup(re.sub(r"^[A-H]\s*[.．、)）]\s*", "", paper_text(o)))
+        for o in shared_opts
+    ]
+    norm_opts = [n for n in norm_opts if n]
+    rem_stems = {
+        _norm_dup(_LEADING_STEM_NO_RE.sub("", paper_text(rq.get("stem") or "")))
+        for rq in remaining_questions
+        if len(_norm_dup(_LEADING_STEM_NO_RE.sub("", paper_text(rq.get("stem") or "")))) >= 10
+    }
+    raw_lines = unescape_literal_newlines(passage).splitlines()
+    matched_opt_lines = 0
+    for ln in raw_lines:
+        mo = _EMBEDDED_OPTION_LINE_RE.match(ln.strip())
+        if mo and _norm_dup(mo.group(1)) in norm_opts:
+            matched_opt_lines += 1
+    strip_standalone_opt_lines = matched_opt_lines >= 2
+
+    kept: list[str] = []
+    for ln in raw_lines:
+        s = ln.strip()
+        if not s:
+            kept.append(ln)
+            continue
+        m_inline = _INLINE_OPTIONS_LINE_RE.match(s)
+        if m_inline:
+            norm_line = _norm_dup(m_inline.group(1))
+            if sum(1 for no_opt in norm_opts if no_opt in norm_line) >= 2:
+                continue
+        if strip_standalone_opt_lines:
+            mo = _EMBEDDED_OPTION_LINE_RE.match(s)
+            if mo and _norm_dup(mo.group(1)) in norm_opts:
+                continue
+        if rem_stems:
+            stripped_q = re.sub(r"^[（(\[]?\s*\d{1,3}\s*[)）\].．、]?\s*", "", s).strip()
+            if _norm_dup(stripped_q) in rem_stems:
+                continue
+        kept.append(ln)
+    return "\n".join(kept).strip()
+
+
+def _shared_options_box(doc, options: list[str], profile: dict) -> None:
+    """Render shared passage-blank options (e.g. task_reading A-E) once in a clean bordered box."""
+    if not options:
+        return
+    grid = doc.add_table(rows=1, cols=1, style="TOSWordBank")
+    grid.alignment = WD_TABLE_ALIGNMENT.CENTER
+    grid.autofit = False
+    section = doc.sections[0]
+    width = section.page_width - section.left_margin - section.right_margin
+    grid.columns[0].width = width
+    tblPr = grid._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right"):
+        edge = OxmlElement("w:" + side)
+        for key, value in {"val": "single", "sz": "6", "color": "444444"}.items():
+            edge.set(qn("w:" + key), value)
+        borders.append(edge)
+    tblPr.append(borders)
+    cell_mar = OxmlElement("w:tblCellMar")
+    for side, val in (("top", "60"), ("bottom", "60"), ("left", "140"), ("right", "140")):
+        edge = OxmlElement("w:" + side)
+        edge.set(qn("w:w"), val)
+        edge.set(qn("w:type"), "dxa")
+        cell_mar.append(edge)
+    tblPr.append(cell_mar)
+    row = grid.rows[0]
+    row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+    cell = row.cells[0]
+    cell.width = width
+    cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    for idx, opt in enumerate(options):
+        p = cell.paragraphs[0] if idx == 0 else cell.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(1 if idx < len(options) - 1 else 0)
+        p.paragraph_format.line_spacing = Pt(max(13.0, profile["line_pt"] * 0.9))
+        p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
+        p.paragraph_format.keep_together = True
+        p.paragraph_format.keep_with_next = idx < len(options) - 1
+        letter = chr(65 + idx)
+        opt_text = re.sub(rf"^{letter}\s*[.．、)）]\s*", "", paper_text(opt)).strip()
+        p.add_run(f"{letter}.\u00a0").bold = True
+        rich_text(p, _native(opt_text, profile))
 
 
 def render_word_bytes(
@@ -944,17 +1208,29 @@ def render_word_bytes(
             passage = group.get("passage_body")
             group_choice_cols = _group_choice_columns(questions) if (kind == "reading" or passage) else section_choice_cols
             shared = passage_payload(questions[0])
+            shared_opts: list[str] = []
+            shared_blank_idxs: set[int] = set()
+            if student and passage and kind != "cloze":
+                shared_opts, shared_blank_idxs = _detect_shared_option_blanks(questions, passage)
             keep_reading_group = bool(
                 student
                 and kind == "reading"
                 and passage
-                and len(passage) <= 1200
-                and 1 <= len(questions) <= 4
+                and len(passage) <= 420
+                and 1 <= len(questions) <= 2
             )
             if student and passage:
+                render_passage = passage
+                if shared_opts:
+                    remaining_qs = [
+                        q
+                        for qi, q in enumerate(questions)
+                        if qi not in shared_blank_idxs and not _is_passage_inline_blank_only(q, passage)
+                    ]
+                    render_passage = _strip_embedded_shared_lines(passage, shared_opts, remaining_qs)
                 _passage(
                     doc,
-                    passage,
+                    render_passage,
                     section["title"],
                     kind,
                     index,
@@ -968,6 +1244,8 @@ def render_word_bytes(
                 for block in shared.get("content", []):
                     if block.get("type") == "image":
                         _picture(doc.add_paragraph(style="TOSStem"), image_resolver, block, compact=bool(compact) or not student, ultra_compact=bool(ultra_compact))
+            if student and shared_opts:
+                _shared_options_box(doc, shared_opts, profile)
             if (
                 student
                 and kind == "cloze"
@@ -992,6 +1270,8 @@ def render_word_bytes(
                     if len(solution) <= 9 and sum(len(p.text) for p in solution) <= 450:
                         for p in solution[:-1]:
                             p.paragraph_format.keep_with_next = True
+                elif qi in shared_blank_idxs:
+                    continue
                 elif not (
                     passage
                     and (kind in {"translation", "grammar", "word_bank"} or _passage_has_inline_blank(passage))

@@ -66,13 +66,13 @@ def test_backend_text_parser_boundary_fixtures():
     assert missing_qs[0]["answers"] == ["A"]
     assert missing_qs[1]["answers"] == []
 
-    # 3. unclosed_passage.txt
+    # 3. unclosed_passage.txt (V1.1 auto-closes unclosed passage on subsequent question with warning)
     unclosed_raw = (FIXTURES_DIR / "unclosed_passage.txt").read_text(encoding="utf-8")
-    unclosed_doc = text_parser.parse_paste_text(unclosed_raw)["draft"]
+    unclosed_res = text_parser.parse_paste_text(unclosed_raw)
+    unclosed_doc = unclosed_res["draft"]
     unclosed_qs = [q for _, _, q in _iter_questions(unclosed_doc)]
-    assert len(unclosed_qs) == 1
-    assert len(unclosed_doc["unparsed_blocks"]) >= 1
-    assert any("材料：" in blk["raw"] for blk in unclosed_doc["unparsed_blocks"])
+    assert len(unclosed_qs) == 2
+    assert any(w.get("code") == "passage_auto_closed" for w in unclosed_res.get("warnings", []))
 
     # 4. broken_math.txt
     broken_raw = (FIXTURES_DIR / "broken_math.txt").read_text(encoding="utf-8")
