@@ -122,6 +122,11 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                     except (TypeError, ValueError):
                         pass
                 raw_paper_total += _sp_num
+        _MERGEABLE_GROUP_TYPES = {"reading", "short_answer", "task_reading", "general"}
+        _PASSAGE_LABEL_RE = re.compile(
+            r"^(?P<base>.+?)\s*[（(]\s*(?P<tag>[A-Ea-e]篇|第?[一二三四五1-5]篇|材料[一二三四五1-5]|[一二三四五])\s*[）)]\s*$"
+        )
+        prev_section_group_key = None
         for section in sections:
             if not isinstance(section, dict):
                 raise ValueError
@@ -160,10 +165,24 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                         warnings.append(
                             f"大题“{sec_name}”原分值 {_fmt_points(old_pts)} 分低于评分要点显式合计 {_fmt_points(single_r_sum)} 分，已自动校准为 {_fmt_points(single_r_sum)} 分，请核对。"
                         )
-            lines.append("大题：" + sec_name + " | " + _SECTION_TYPE_LABELS.get(kind, kind) + " | " + field(points))
-            if sec_instr:
-                lines.append("说明：" + sec_instr)
+            label_match = _PASSAGE_LABEL_RE.match(sec_name)
+            base_sec_name = label_match.group("base").strip() if label_match else sec_name
+            passage_tag = label_match.group("tag").strip() if label_match else ""
+            cur_group_key = (kind, base_sec_name, sec_points_num) if kind in _MERGEABLE_GROUP_TYPES else None
+            is_merged_continuation = (
+                cur_group_key is not None
+                and prev_section_group_key == cur_group_key
+                and bool(section.get("passage"))
+            )
+            if not is_merged_continuation:
+                emit_sec_name = base_sec_name if (label_match and kind in _MERGEABLE_GROUP_TYPES) else sec_name
+                lines.append("大题：" + emit_sec_name + " | " + _SECTION_TYPE_LABELS.get(kind, kind) + " | " + field(points))
+                if sec_instr:
+                    lines.append("说明：" + sec_instr)
+            prev_section_group_key = cur_group_key if bool(section.get("passage")) else None
             passage_text = _strip_passage_wrappers(section.get("passage")) if section.get("passage") else ""
+            if passage_text and passage_tag and not re.match(rf"^(?:{re.escape(passage_tag)}|Passage\s+[A-E]|[A-E]\s*[:：.])", passage_text, re.I):
+                passage_text = f"{passage_tag}\n{passage_text}"
             if kind == "cloze" and passage_text and questions:
                 passage_text, cloze_notes = _auto_blank_cloze_passage(passage_text, questions, sec_name)
                 warnings.extend(cloze_notes)
@@ -273,6 +292,7 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                 score += effective_pts
                 allow_subparts = kind not in {"choice", "true_false", "cloze", "grammar", "word_bank", "writing"}
                 q_stem = _format_stem_preserving_subparts(q["stem"], allow_subparts=allow_subparts)
+                q_stem = re.sub(r"^\s*\d{1,3}\s*[.．、]\s*", "", q_stem)
                 q_answer = field(q.get("answer"))
                 q_expl = field(q.get("explanation"))
                 if not q_answer:

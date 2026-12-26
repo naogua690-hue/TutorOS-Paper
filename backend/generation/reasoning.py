@@ -11,7 +11,7 @@ _HUMANITIES_SUBJECTS = {"english", "chinese", "zj_social", "social"}
 _SMALL_QUIZ_RE = re.compile(r"随堂|小测|小练|默写")
 _GEO_REASONING_RE = re.compile(r"高中|高一|高二|高三|自然地理|选考|高考|综合|模拟|压轴|期中|期末")
 _HARD_HUMANITIES_RE = re.compile(
-    r"高中|高一|高二|高三|中考|高考|选考|压轴|综合测试|综合试卷|模拟卷|期中|期末|全卷|双材料|跨时空"
+    r"高中|高一|高二|高三|中考|高考|选考|压轴|综合测试|综合试卷|综合卷|单元|月考|模拟卷|期中|期末|全卷|整卷|双材料|跨时空"
 )
 _TARGET_POINTS_RE = re.compile(r"(?:满分|总分|目标总量[^\n]{0,12}?)\s*[:：]?\s*(\d{2,3})\s*分")
 _TARGET_COUNT_RE = re.compile(r"(?:目标总量\s*[:：]?\s*|全卷共\s*)(\d{1,3})\s*小题")
@@ -50,11 +50,12 @@ def needs_reasoning(subject_id, prompt="", task="generate"):
     bp_sections = len(_BLUEPRINT_SECTION_LINE_RE.findall(text))
     mins = _extract_minutes_hint(source_req) or _extract_minutes_hint(text)
     is_hard_large = (
-        (pts is not None and pts >= 80)
-        or (q_count is not None and q_count >= 20)
-        or (bp_sections >= 3)
-        or (mins is not None and mins >= 60)
+        (pts is not None and pts >= 60)
+        or (q_count is not None and q_count >= 12)
+        or (bp_sections >= 2)
+        or (mins is not None and mins >= 45)
         or bool(_HARD_HUMANITIES_RE.search(source_req))
+        or bool(_HARD_HUMANITIES_RE.search(text))
     )
 
     if sid in _REASONING_SUBJECTS:

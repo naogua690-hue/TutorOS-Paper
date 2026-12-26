@@ -137,8 +137,19 @@ export function parsePasteTextOffline(
       currentQuestion.rubric.length === 0 &&
       currentQuestion.options.length === 0 &&
       NUM_SUBPART_START_RE.test(line.slice(2).trim());
-    if ((line.startsWith("  ") || dialogue) && activeTarget !== null && !indentedSubpart) {
-      const cont = line.startsWith("  ") ? line.slice(2) : line;
+    const softIndentedCont =
+      (activeTarget === "answer" || activeTarget === "explanation") &&
+      currentQuestion !== null &&
+      line.startsWith(" ") &&
+      !line.startsWith("  ") &&
+      line.trim().length > 0 &&
+      !SECTION_RE.test(line.trim()) &&
+      !ANSWER_RE.test(line.trim()) &&
+      !EXPLANATION_RE.test(line.trim()) &&
+      !RUBRIC_RE.test(line.trim()) &&
+      !QUESTION_RE.test(line.trim());
+    if ((line.startsWith("  ") || softIndentedCont || dialogue) && activeTarget !== null && !indentedSubpart) {
+      const cont = line.startsWith("  ") ? line.slice(2) : softIndentedCont ? line.trimStart() : line;
       if (activeTarget === "stem" && currentQuestion !== null) {
         currentQuestion.stem = currentQuestion.stem ? `${currentQuestion.stem}\n${cont}` : cont;
         if (currentQuestion.span) currentQuestion.span.end = end;
@@ -533,7 +544,13 @@ export function parsePasteTextOffline(
 
     m = ANSWER_RE.exec(stripped);
     if (m) {
-      const collapsed = parseCollapsedAnswers(m[1]);
+      const allowCollapsed =
+        currentSharedGroup !== null &&
+        (currentQuestion === null || currentQuestion.subparts.length === 0) &&
+        ["cloze", "grammar", "word_bank", "task_reading", "translation"].includes(
+          currentSection ? currentSection.section_type : "general",
+        );
+      const collapsed = allowCollapsed ? parseCollapsedAnswers(m[1]) : [];
       if (collapsed.length >= 2 && currentSharedGroup !== null) {
         const existingQ = currentQuestion;
         const sec = ensureSection();

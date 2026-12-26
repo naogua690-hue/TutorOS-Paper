@@ -136,8 +136,20 @@ def parse_paste_text(
             and not current_question["options"]
             and bool(_NUM_SUBPART_START_RE.match(line[2:].strip()))
         )
-        if (line.startswith("  ") or dialogue) and active_target is not None and not indented_subpart:
-            cont = line[2:] if line.startswith("  ") else line
+        soft_indented_cont = (
+            active_target in ("answer", "explanation")
+            and current_question is not None
+            and line.startswith(" ")
+            and not line.startswith("  ")
+            and bool(line.strip())
+            and not _SECTION_RE.match(line.strip())
+            and not _ANSWER_RE.match(line.strip())
+            and not _EXPLANATION_RE.match(line.strip())
+            and not _RUBRIC_RE.match(line.strip())
+            and not _QUESTION_RE.match(line.strip())
+        )
+        if (line.startswith("  ") or soft_indented_cont or dialogue) and active_target is not None and not indented_subpart:
+            cont = line[2:] if line.startswith("  ") else (line.lstrip(" ") if soft_indented_cont else line)
             if active_target == "stem" and current_question is not None:
                 current_question["stem"] = (
                     f"{current_question['stem']}\n{cont}" if current_question["stem"] else cont
@@ -530,7 +542,13 @@ def parse_paste_text(
         # 9. Answer: 答案： / 参考范文：
         m = _ANSWER_RE.match(stripped)
         if m:
-            collapsed = parse_collapsed_answers(m.group(1))
+            allow_collapsed = (
+                current_shared_group is not None
+                and (current_question is None or not current_question["subparts"])
+                and (current_section["section_type"] if current_section else "general")
+                in ("cloze", "grammar", "word_bank", "task_reading", "translation")
+            )
+            collapsed = parse_collapsed_answers(m.group(1)) if allow_collapsed else []
             if len(collapsed) >= 2 and current_shared_group is not None:
                 sec = ensure_section()
                 if current_question is not None:

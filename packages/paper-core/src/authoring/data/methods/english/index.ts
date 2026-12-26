@@ -9,7 +9,7 @@ export const ENGLISH_METHOD_CARDS: MethodCard[] = [
     goals: ["comprehensive_exam", "context_comprehension", "pre_exam_review"],
     priority: 20,
     hardRules: [
-      "每篇阅读必须是一篇完整连贯的原创英语短文，篇幅与词汇契合目标学段。",
+      "每篇阅读必须是一篇完整连贯的原创英语短文，包含 3–4 个完整自然段（严禁缩成单段短文）；七年级每篇 160–220 词，八九年级每篇 220–320 词；多篇阅读按应用文/记叙文/说明文/议论文梯度编排，每篇严格围绕独立主题。",
       "每道设问前提必须在原文中准确定位，严禁凭空编造原文未提及的细节。",
     ],
     instructions: [
@@ -60,7 +60,7 @@ export const ENGLISH_METHOD_CARDS: MethodCard[] = [
     hardRules: [
       "【词库词根与唯一性清单】备选词库须列在短文开头，严格按词根原形（lemma）给出且数量与蓝图 wordBankSize 一致（如 10 词填 9 空，恰留 1 个多余干扰词）；严禁出现重复词或同词根派生词并列（如不可同时列出 friend 与 friendly、care 与 careful）。",
       "【消耗核对模板】命题时须逐空完成词库消耗核对：每个已用词根仅消耗 1 次（不重用、不遗漏），未用干扰词恰剩 wordBankSize - 空位数 个，且每空在且仅在目标位置成立（严禁两空互换也完全通顺导致多解）。",
-      "短文空位按全卷连续题号标出（如 (36)____ … (44)____），且备选词库与目标答案词严禁在前文阅读理解或完形填空材料中提前原词泄露。",
+      "短文空位按全卷连续题号标出（如 (36)____ … (44)____），且备选词库与目标答案词严禁在前文阅读理解或完形填空材料中提前原词泄露；JSON 输出时每道小题的 stem 仅写空位题号（如 (36)____），严禁在小题中重复抄写完整短文句子。",
     ],
     instructions: [
       "结合固定搭配、句法位置与上下文语义设置选词依据，适量安排需要词形变化的空位（名词单复数、已学动词时态、形容词/副词比较级或词性转换），严格遵守本学段语法范围。",
@@ -89,7 +89,7 @@ export const ENGLISH_METHOD_CARDS: MethodCard[] = [
     goals: ["comprehensive_exam", "knowledge_discrimination", "pre_exam_review", "quick_quiz"],
     priority: 20,
     hardRules: [
-      "语篇语法填空必须配 1 篇连贯短文，空位按全卷连续题号标为 (51)____ 或 (51)____ (give)，严禁拆成互不相关的单句。",
+      "语篇语法填空必须配 1 篇连贯短文，空位按全卷连续题号标为 (51)____ 或 (51)____ (give)，严禁拆成互不相关的单句；JSON 输出时每道小题的 stem 仅写空位题号与提示词（如 (51)____ (give)），严禁在小题中重复抄写完整句子。",
       "通读上下文核对时态与时间状语、主谓一致；合理多解（如 to clean / cleaning、will go / are going to go）必须收紧语境锁定唯一解或在答案中并列注明。",
       "无提示词空优先考查冠词、介词、连词、代词等唯一解虚词；若考查情态动词或时间连词存在合理多解，教师答案栏必须用「/」并列写出可接受解（如 can / may）。",
     ],
@@ -106,7 +106,7 @@ export const ENGLISH_METHOD_CARDS: MethodCard[] = [
     goals: ["comprehensive_exam", "pre_exam_review", "quick_quiz"],
     priority: 20,
     hardRules: [
-      "写作题必须带全卷连续题号（如 61. ），题干、评分要点、参考范文与解析完整齐全。",
+      "写作题必须包含完整题干、评分要点、参考范文与解析（纯文本模式带全卷连续题号如 61. ，JSON 模式 stem 不含题号以避免重复编号）。",
       "全部评分硬要求（要点条目、词数范围、是否不得出现真实姓名校名）100% 写进学生题干，杜绝隐藏扣分项。",
     ],
     instructions: [

@@ -15,7 +15,7 @@ function buildApiDiagramGuidance(subject: string): string {
   const s = (subject || "").trim().toLowerCase();
   if (s === "math") {
     return [
-      "5. 【内置灰度 PNG软引导（按需配图、无硬配额）】凡几何、函数、数轴或统计题适合图示表达时，建议在对应 question（或共享材料 section）上附 diagram JSON 对象，系统将直接渲染为高清灰度 PNG。可选 kind：triangle、quadrilateral、circle、number_line、function、conic、solid_geometry、force_diagram、bar、line、pie（纯文字题无需配图，几何图严禁提前标出待证结论）。示例：",
+      "5. 【内置灰度 PNG 配图规范（完整试卷必须配图）】整卷（≥80分）须在几何、函数、数轴或统计题中至少配置 3–5 个 diagram JSON 对象（系统直接渲染为高清灰度 PNG）。可选 kind：triangle、quadrilateral、circle、number_line、function、conic、solid_geometry、force_diagram、bar、line、pie（几何图严禁提前标出待证结论；严禁出现“如图所示”却漏写 diagram 字段）。示例：",
       '   - 几何：{"kind":"triangle","construct":{"type":"isosceles_triangle","base":6,"height":5},"labels":["A","B","C"],"derived_points":[{"name":"D","kind":"midpoint","of":"BC"}],"extra_segments":["AD"]}',
       '   - 函数：{"kind":"function","expression":"2*x - 1","x_range":[-3,4],"y_range":[-4,5],"points":[{"x":0,"y":-1,"label":"B"},{"x":2,"y":3,"label":"A"}]}',
       '   - 数轴：{"kind":"number_line","range":[-4,5],"interval":[-1,3,false,true]}',
@@ -24,16 +24,21 @@ function buildApiDiagramGuidance(subject: string): string {
   }
   if (s === "science" || s === "zj_science" || s === "physics" || s === "chemistry") {
     return [
-      "5. 【内置灰度 PNG软引导（按需配图、无硬配额）】力学受力或实验数据统计/变化趋势适合图示时，建议在对应 question/section 附 diagram JSON 对象。可选 kind：force_diagram、line、bar、pie、triangle、quadrilateral、circle、number_line、function、conic、solid_geometry。还可用 meter（min、max、value、unit）和 circuit（单灯串联，closed 布尔值），摩擦方向未知时禁止添加摩擦箭头。不支持电路图自动布线、光路/透镜装置图或化学实验装置图：严禁为其写出“如图所示/下图为”等悬空引图语，须改写为自洽文字或 Markdown 表格。",
+      "5. 【内置灰度 PNG 配图规范（完整试卷必须配图）】整卷（≥80分）须在力学受力、实验数据曲线/柱状图、仪表读数或简单串联电路题中至少配置 2–4 个 diagram JSON 对象。可选 kind：force_diagram、line、bar、pie、meter（min、max、value、unit）、circuit（单灯串联，closed 布尔值）、triangle、quadrilateral、circle、number_line、function。摩擦方向未知时禁止添加摩擦箭头。不支持电路图自动布线（复杂多支路电路）、光路/透镜装置图或化学实验装置图：严禁为其写出“如图所示/下图为”等悬空引图语，须改写为自洽文字或 Markdown 表格。",
       '   - 受力图示例：{"kind":"force_diagram","scene":"incline","angle":30,"forces":[{"label":"G","angle":-90},{"label":"N","angle":120},{"label":"f","angle":30}]}',
       '   - 数据折线/柱状图示例：{"kind":"line","labels":["0s","2s","4s","6s"],"values":[0,4,8,12],"y_label":"路程/m"}',
     ].join("\n");
   }
-  if (s === "english") return "票据阅读可用 diagram：ticket，填写 event、date、time、seat、price 字符串。";
+  if (s === "english") {
+    return [
+      "5. 【内置灰度 PNG 配图规范】应用文阅读（如海报、票据、活动日程、统计图表）鼓励附 diagram JSON 对象，可用 kind：ticket（填写 event、date、time、seat、price 字符串）、bar、line、pie。",
+    ].join("\n");
+  }
   if (s === "social" || s === "zj_social" || s === "geography") {
     return [
-      "5. 【内置灰度 PNG软引导（按需配图、无硬配额）】时间轴可用 timeline（events 数组包含 year 和 label）。统计趋势或占比材料建议附 diagram JSON 对象（支持 bar、line、pie 等模板）。不支持地图、洋流、气压带图：严禁写出“如图所示/读图”等悬空引图语，须改写为文字情境或 Markdown 表格。",
-      '   - 示例：{"kind":"bar","labels":["2020","2022","2024"],"values":[120,165,210],"y_label":"亿元"}',
+      "5. 【内置灰度 PNG 配图规范（完整试卷建议配图）】整卷（≥80分）须结合史料年代或经济/人口/气候统计材料至少配置 1–2 个 diagram JSON 对象：历史时间轴用 timeline（events 数组含 year 和 label），统计趋势或占比用 bar、line、pie。不支持政区地图、洋流、气压带图：严禁写出“如图所示/读图”等悬空引图语，须改写为文字情境或 Markdown 表格。",
+      '   - 统计示例：{"kind":"bar","labels":["2020","2022","2024"],"values":[120,165,210],"y_label":"亿元"}',
+      '   - 时间轴示例：{"kind":"timeline","events":[{"year":"1919","label":"五四运动"},{"year":"1921","label":"中共一大"},{"year":"1949","label":"新中国成立"}]}',
     ].join("\n");
   }
   return "";
@@ -60,7 +65,7 @@ function formatSocialMixLines(spec: PaperSpec): string[] {
 const API_JSON_CONTRACT = [
   "【四、JSON 输出契约（严禁输出纯文本标记如「材料：」「组结束」「试卷结束」或代码围栏）】",
   "1. 仅返回一个合法 JSON 对象，顶层包含 target（{count, points, minutes}）、title、sections。",
-  "2. 每个 section 含 name（不含序号）、type（英文题型代码）、points（本大题默认单小题分值；非均匀分值大题填第一问或默认分值，严禁填整大题总分）、instruction（作答要求）、questions（小题数组）；共享短文的大题每篇独立成 section 并附 passage 字符串。选词填空的 section 另附 word_bank 字符串数组。",
+  "2. 每个 section 含 name（不含序号）、type（英文题型代码）、points（本大题默认单小题分值；非均匀分值大题填第一问或默认分值，严禁填整大题总分）、instruction（作答要求）、questions（小题数组）；共享短文的大题每篇独立成 section 并附 passage 字符串，同属同一大题的多篇阅读（如阅读理解 A/B/C/D 篇）或综合材料题，name 须统一使用「大题名（A篇）」或相同大题名以便系统自动归入同一一级大题下。选词填空/语法填空的 section 附 passage 与 word_bank 字符串数组，其小题 stem 仅写空位题号（如 (36)____），严禁重复抄写完整短文句子。",
   "3. 每道 question 含 stem（不含题号）、answer（唯一最终答案，多空用 | 分隔）、explanation（解析依据），并支持可选数值字段 points（同一大题内各小题分值不等时必填，如解答题 [6, 6, 8, 8, 10, 10, 12, 12]）；选择题另附 options 字符串数组（不带 A./B. 前缀），写作与主观大题另附 rubric 字符串数组。",
   "4. 严格核对 target.count 等于全卷小题总数，且按逐题 question.points ?? section.points 累加的总分严格等于 target.points；JSON 字符串内引语使用单引号或转义 \\\"。",
 ].join("\n");
@@ -166,10 +171,22 @@ export function renderApiPrompt(
   }
 
   const hardRules: string[] = [];
+  const subjLower = (spec.subject || "").trim().toLowerCase();
   if (spec.sections.length >= 2) {
-    hardRules.push(
-      "[全卷通用] 主题隔离硬约束：当教师仅为某一特定大题或篇章指定主题（如某篇阅读为科技类）时，其余未指定主题的大题必须各自切换不同日常、校园、人文、自然或生活话题，严禁全卷重复单一主题或高频复用同一批主题词汇；后文词汇/填空题答案词严禁在前文阅读或完形材料中提前原词泄露。",
-    );
+    if (subjLower === "english") {
+      hardRules.push(
+        "[全卷通用] 主题隔离硬约束：当教师仅为某一特定大题或篇章指定主题时，其余未指定主题的大题必须各自切换不同日常、校园、人文、自然或生活话题，严禁全卷重复单一主题或高频复用同一批主题词汇；后文词汇/选词/语法填空题的答案词严禁在前文阅读或完形材料中提前原词泄露。",
+      );
+    } else {
+      hardRules.push(
+        "[全卷通用] 主题隔离硬约束（跨题防重复与防泄答）：不同大题与不同材料须覆盖不同知识点与情境，严禁跨大题或跨分段出现重复题干、重复数值或重复考点；后文填空/简答/解答题的核心答案严禁在前文题干或材料中直接泄露。",
+      );
+    }
+    if ((summary.totalPoints ?? 0) >= 80) {
+      hardRules.push(
+        "[全卷通用] 难度梯度约束：整卷须体现清晰梯度（基础题约 70%、中档题约 20%、拔高/压轴题约 10%），各客观题与主观题按由易到难排列。",
+      );
+    }
   }
   const methodInstructions: string[] = [];
   for (const card of methods) {

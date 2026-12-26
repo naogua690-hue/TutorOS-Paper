@@ -35,12 +35,19 @@ export function checkUnit(job:PaperJob,text:string) {
   return text;
 }
 
+function cleanAssembledTitle(text: string): string {
+  return text.replace(
+    /^(标题\s*[:：]\s*[^\n]*?)(?:[（(][^）)\n]*(?:选择题|填空题|解答题|计算题|阅读理解|完形填空|部分|卷[一二三123])[^）)\n]*[）)]|[—\-–]\s*(?:选择题|填空题|解答题|部分))\s*$/m,
+    "$1",
+  );
+}
+
 export function assemble(job:PaperJob) {
   if (job.results.length!==job.plan.length) throw Error("请先完成剩余大题。");
   let n=0;
   return job.results.map((raw,i)=>{
     const text=segmentBody(raw);
-    const body=i?text.replace(/^标题\s*[:：].*\n/,""):text;
+    const body=i?text.replace(/^标题\s*[:：].*\n/,""):cleanAssembledTitle(text);
     // Rewrite only question starts identified by the parser, never numbered passage lines.
     const {draft}=parsePasteTextOffline(body,{subject_id:job.spec.subject});
     const chars=Array.from(body);
