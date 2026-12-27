@@ -487,14 +487,17 @@ def _check_scoring_text_consistency(
         return f"采分点标注最高得分（{max(all_caps):g} 分）与题分（{expected:g} 分）不一致，请核对。"
 
     # 3. Rubric item scores ("要点一（2分）" / "要点二（2分）")
+    # Never let a matching total statement in explanation/answers (e.g. "本题满分10分")
+    # mask an explicit rubric item sum contradiction (e.g. 6 + 6 = 12 != 10).
+    rub_totals_exempt = rub_subtotals_match or rub_combined_match
     if rub_item_scores:
         rub_sum = sum(rub_item_scores, Decimal("0"))
         all_tagged = rub_tagged_count == len(rubric_items)
         if all_tagged and rub_sum != expected:
             capped_ok = rub_sum > expected and has_alt_cap_hint and (not all_caps or has_matching_cap)
-            if not capped_ok and not has_matching_total:
+            if not capped_ok and not rub_totals_exempt:
                 return f"评分要点分值合计（{rub_sum:g} 分）与题分（{expected:g} 分）不一致，请核对。"
-        elif not all_tagged and rub_sum > expected and not has_matching_total:
+        elif not all_tagged and rub_sum > expected and not rub_totals_exempt:
             capped_ok = has_alt_cap_hint and (not all_caps or has_matching_cap)
             if not capped_ok:
                 return f"评分要点已标注分值合计（{rub_sum:g} 分）超过题分（{expected:g} 分），请核对。"

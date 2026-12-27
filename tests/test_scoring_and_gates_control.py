@@ -390,3 +390,37 @@ def test_control_repeated_subpart_headers_and_auxiliary_rubric_lines():
     )
     codes_bad = {i["code"] for i in collect_unready_p0_items(doc_aux_bad)}
     assert "rubric_score_mismatch" in codes_bad
+
+
+def test_codex_audit_counterexamples_scoring_exemption_and_optional_subparts():
+    """Verify Codex audit counterexamples: explanation total cannot mask rubric sum error; optional-choice subparts do not false-alarm."""
+    # Counterexample #2: 10-pt question with rubric 6 + 6 = 12 AND explanation "本题满分10分" -> MUST still trigger rubric_score_mismatch
+    doc_masked_error = _single_q_doc(
+        subject_id="math",
+        stem="解方程并说明过程。",
+        points=10,
+        explanation="本题满分10分，先列式再计算。",
+        rubric=["列式得6分。", "计算得6分。"],
+    )
+    codes_masked = {i["code"] for i in collect_unready_p0_items(doc_masked_error)}
+    assert "rubric_score_mismatch" in codes_masked
+
+    # Counterexample A: 6-pt question with mutually exclusive optional subparts ("任选一题作答") -> MUST NOT trigger subpart_score_sum_mismatch
+    doc_optional_choice = _single_q_doc(
+        subject_id="history",
+        stem="以下两题任选一题作答。\n（1）说明原因（6分）\n（2）分析影响（6分）",
+        points=6,
+        rubric=["任选一题完整作答得6分。"],
+    )
+    codes_optional = {i["code"] for i in collect_unready_p0_items(doc_optional_choice)}
+    assert "subpart_score_sum_mismatch" not in codes_optional
+
+    # Guardrail: optional choice where a single option exceeds question points (8 > 6) -> MUST still flag subpart_score_sum_mismatch
+    doc_optional_overflow = _single_q_doc(
+        subject_id="history",
+        stem="以下两题任选一题作答。\n（1）说明原因（8分）\n（2）分析影响（6分）",
+        points=6,
+        rubric=["任选一题完整作答得6分。"],
+    )
+    codes_overflow = {i["code"] for i in collect_unready_p0_items(doc_optional_overflow)}
+    assert "subpart_score_sum_mismatch" in codes_overflow

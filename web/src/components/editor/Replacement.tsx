@@ -69,17 +69,32 @@ function showField(q: Question, key: Repair["fields"][number]) {
   return (typeof value === "string" ? value : value.join("\n")) || "（空）";
 }
 
-async function checkBeforeApply(original: PaperDocument, next: PaperDocument, task: Repair, signal: AbortSignal) {
+const HARD_BLOCK_REPAIR_CODES = new Set([
+  "rubric_score_mismatch",
+  "declared_total_score_mismatch",
+  "parse_loss",
+  "option_conflict",
+  "mixed_editions",
+]);
+
+async function checkBeforeApply(
+  original: PaperDocument,
+  next: PaperDocument,
+  task: Repair,
+  signal: AbortSignal,
+): Promise<{issues: CheckIssue[]; softWarnings: string[]}> {
   const [before, after] = await Promise.all([original,next].map(d=>checkRepairDraft(d,signal)));
-  const added = after.unready_items.find(item=>
+  const matchedUnready = after.unready_items.filter(item=>
     !before.unready_items.some(b=>b.code===item.code && b.question_id===item.question_id && b.message===item.message)
     || (item.question_id===task.id && (task.mode==="replace" ||
         (task.fields.includes("rubric") && item.code.startsWith("rubric_")))));
-  if (added) throw Error(added.message);
+  const hardItem = matchedUnready.find(item=>HARD_BLOCK_REPAIR_CODES.has(item.code));
+  if (hardItem) throw Error(hardItem.message);
   const error = after.issues.find(i=>i.level==="error" && !before.issues.some(old=>
     old.entity_id===i.entity_id && old.code===i.code && old.message===i.message));
   if (error) throw Error(error.message);
-  return after.issues;
+  const softWarnings = matchedUnready.map(item=>item.message);
+  return {issues: after.issues, softWarnings};
 }
 
 export function Replacement({editor,id}:{editor:EditorState;id:string}) {
@@ -89,6 +104,7 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
   const [raw,setRaw]=useState("");
   const [note,setNote]=useState("");
   const [preview,setPreview]=useState<Preview>();
+  const [softWarnings,setSoftWarnings]=useState<string[]>([]);
   const [message,setMessage]=useState("");
   const [busy,setBusy]=useState(false);
   const [requests]=useState(repairRequests);
@@ -98,7 +114,7 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
 
   function clear() {
     requests.cancel();
-    setBusy(false);setTask(undefined);setRaw("");setNote("");setPreview(undefined);setMessage("");
+    setBusy(false);setTask(undefined);setRaw("");setNote("");setPreview(undefined);setSoftWarnings([]);setMessage("");
   }
   function begin(mode: RepairMode) {
     clear();
@@ -110,13 +126,13 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
     if (!task) return;
     const fields = task.fields.includes(key) ? task.fields.filter(f=>f!==key) : [...task.fields,key];
     if (!fields.length) { setMessage("至少保留一项。");return; }
-    setTask({...task,fields});setPreview(undefined);setMessage("");
+    setTask({...task,fields});setPreview(undefined);setSoftWarnings([]);setMessage("");
   }
 
   async function inspect(api: boolean) {
     if (!task || busy) return;
     const signal = requests.start();
-    setBusy(true);setPreview(undefined);setMessage(api?"正在请求单题修改…":"");
+    setBusy(true);setPreview(undefined);setSoftWarnings([]);setMessage(api?"正在请求单题修改…":"");
     try {
       assertCurrent(doc,task);
       const patch = api ? (await requestRepair(repairPrompt(task,note,true),task.fields,signal)).patch
@@ -135,14 +151,23 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
     }
   }
 
-  async function confirm() {
+  async function confirm(allowSoftWarnings = false) {
     if (!task || !preview || busy) return;
     const signal = requests.start();
     setBusy(true);setMessage("正在核对分值和试卷内容…");
     try {
       const next = applyRepair(doc,task,preview.patch).doc;
       let issues: CheckIssue[] = editor.issues;
-      if (!offlineMode) issues = await checkBeforeApply(doc,next,task,signal);
+      if (!offlineMode) {
+        const checked = await checkBeforeApply(doc,next,task,signal);
+        if (!requests.current(signal)) return;
+        if (checked.softWarnings.length && !allowSoftWarnings) {
+          setSoftWarnings(checked.softWarnings);
+          setMessage("自动核对发现以下提醒。如您已确认内容无误，可点击“我已核对，仍要应用修改”。");
+          return;
+        }
+        issues = checked.issues;
+      }
       if (!requests.current(signal)) return;
       const current = latest.current;
       assertCurrent(current.doc,task);
@@ -155,7 +180,10 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
       clear();
       setMessage(offlineMode?"已应用，本地仅检查结构。正式印发前请在桌面复检。":"已应用修改，可撤销。");
     } catch(e) {
-      if (requests.current(signal)) setMessage((e as Error).message);
+      if (requests.current(signal)) {
+        setSoftWarnings([]);
+        setMessage((e as Error).message);
+      }
     } finally {
       if (requests.current(signal)) setBusy(false);
     }
@@ -181,7 +209,7 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
     </div>}
     {task.hints.map((hint,i)=><p key={i}>原卷待核对　{hint}</p>)}
     <input className="input" aria-label="修改要求" placeholder="可选，例如补充其他合理答案与给分条件" disabled={busy}
-      value={note} onChange={e=>{setNote(e.target.value);setPreview(undefined);setMessage("")}}/>
+      value={note} onChange={e=>{setNote(e.target.value);setPreview(undefined);setSoftWarnings([]);setMessage("")}}/>
     <details><summary>查看发送内容与回填格式</summary><div style={{whiteSpace:"pre-wrap"}}>{prompt}</div></details>
     <div className="field-row" style={{flexWrap:"wrap"}}>
       <button type="button" className="btn btn-sm" disabled={busy} onClick={async()=>{
@@ -192,8 +220,9 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
         onClick={()=>void inspect(true)}>发送本题与材料给已连接 AI（可能计费）</button>}
     </div>
     <textarea className="textarea" rows={4} aria-label="局修回复" value={raw} disabled={busy}
-      placeholder="粘贴外部 AI 的纯文本回复" onChange={e=>{setRaw(e.target.value);setPreview(undefined);setMessage("")}}/>
+      placeholder="粘贴外部 AI 的纯文本回复" onChange={e=>{setRaw(e.target.value);setPreview(undefined);setSoftWarnings([]);setMessage("")}}/>
     <div role="status">{message}</div>
+    {softWarnings.map((warn,i)=><p key={`soft-${i}`} role="alert">待教师确认　{warn}</p>)}
     {preview?.hints.map((hint,i)=><p key={i} role="alert">候选仍需核对　{hint}</p>)}
     {preview && task.fields.map(k=><div key={k} style={{whiteSpace:"pre-wrap"}}>
       <strong>{fieldLabels[k]}</strong>
@@ -203,7 +232,8 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
     {busy ? <button type="button" className="btn" onClick={()=>{requests.cancel();setBusy(false);setMessage("已取消，原题保留。")}}>取消处理</button> :
       <div className="field-row" style={{flexWrap:"wrap"}}>
         <button type="button" className="btn" disabled={!raw.trim()} onClick={()=>void inspect(false)}>核对粘贴内容</button>
-        {preview && <button type="button" className="btn btn-primary" onClick={()=>void confirm()}>确认应用修改</button>}
+        {preview && !softWarnings.length && <button type="button" className="btn btn-primary" onClick={()=>void confirm(false)}>确认应用修改</button>}
+        {preview && !!softWarnings.length && <button type="button" className="btn btn-primary" onClick={()=>void confirm(true)}>我已核对，仍要应用修改</button>}
         <button type="button" className="btn" onClick={clear}>放弃修改</button>
       </div>}
   </div>;

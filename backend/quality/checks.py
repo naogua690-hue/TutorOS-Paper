@@ -346,9 +346,19 @@ def check_paper(
                         except Exception:
                             all_sp_have_pts = False
                             break
+                    optional_choice_cue = bool(
+                        stem
+                        and re.search(
+                            r"(?:任选|选做|选答|选择其中)\s*[一二两三四五\d]+\s*(?:题|问|小题|个|项)"
+                            r"|(?:二选一|三选一|四选一|三选二|四选二)"
+                            r"|从以下.{0,12}中任选",
+                            stem,
+                        )
+                    )
                     if all_sp_have_pts and sp_pts_list:
                         sp_sum = sum(sp_pts_list, Decimal("0"))
-                        if abs(sp_sum - pts) > Decimal("0.01"):
+                        optional_ok = optional_choice_cue and all(s <= pts + Decimal("0.01") for s in sp_pts_list)
+                        if abs(sp_sum - pts) > Decimal("0.01") and not optional_ok:
                             add_issue(
                                 "warning",
                                 "subpart_score_sum_mismatch",
@@ -380,9 +390,10 @@ def check_paper(
                                 else:
                                     seg_scores.append(None)
                             known_scores = [x for x in seg_scores if x is not None]
+                            optional_inline_ok = optional_choice_cue and all(s <= pts + Decimal("0.01") for s in known_scores)
                             if len(known_scores) == len(seg_scores):
                                 inline_sum = sum(known_scores, Decimal("0"))
-                                if abs(inline_sum - pts) > Decimal("0.01"):
+                                if abs(inline_sum - pts) > Decimal("0.01") and not optional_inline_ok:
                                     add_issue(
                                         "warning",
                                         "subpart_score_sum_mismatch",
@@ -394,7 +405,7 @@ def check_paper(
                                     )
                             elif len(known_scores) >= 2:
                                 partial_sum = sum(known_scores, Decimal("0"))
-                                if partial_sum > pts + Decimal("0.01"):
+                                if partial_sum > pts + Decimal("0.01") and not optional_inline_ok:
                                     add_issue(
                                         "warning",
                                         "subpart_score_sum_mismatch",
