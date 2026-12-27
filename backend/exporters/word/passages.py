@@ -101,7 +101,10 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
     body = unescape_literal_newlines(body)
     if kind == "reading" and show_label:
         label = chr(65 + index)
-        doc.add_paragraph(label, "TOSArticle")
+        source = re.match(r"^\s*([一二三四五六七八九十])\s*\n\s*材料[一二三四五六七八九十\d]", body)
+        if source:
+            label = source[1]
+        doc.add_paragraph(f"（{label}）" if source else label, "TOSArticle").paragraph_format.keep_with_next = True
         body = _strip_leading_passage_label(body, label)
     if kind in ("cloze", "grammar", "word_bank", "translation") or _passage_has_inline_blank(body):
         blank_pat = _INLINE_BLANK_TOKEN_RE

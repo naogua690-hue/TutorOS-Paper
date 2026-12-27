@@ -14,6 +14,10 @@ export function extractInlineScore(text: string): { stem: string; points?: numbe
     }
   }
   m = INLINE_SCORE_SUFFIX_RE.exec(s);
+  if (m && !/本题|共/.test(m[0])) {
+    const { parts } = splitInlineSubparts(s);
+    if (parts.slice(0, -1).some(part => INLINE_SCORE_SUFFIX_RE.test(part))) return { stem: s };
+  }
   if (m) {
     const val = Number(m[1]);
     if (Number.isFinite(val) && val > 0) {
@@ -144,7 +148,7 @@ export function remapChoiceRefs(qObj: Question, mapping: Map<string, OptionKey>)
   }
 }
 
-export const INLINE_SUBPART_SPLIT_RE = /(?:^|(?<=[\s。：:；;？?！!\n]))[（(]\s*([1-9]\d?)\s*[）)]\s*/g;
+export const INLINE_SUBPART_SPLIT_RE = /(?:^|(?<=[\s。：:；;？?！!\n])|(?<=分[）)\]】])|(?<=分\s[）)\]】]))[（(]\s*([1-9]\d?)\s*[）)]\s*/g;
 
 export function splitInlineSubparts(stem: string): { lead: string; parts: string[] } {
   const s = String(stem || "").trim();

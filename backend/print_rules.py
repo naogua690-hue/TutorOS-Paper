@@ -560,6 +560,8 @@ def answer_area(q, kind, profile):
                 min_rows = 4 if score >= 8 else 3
                 return "lines", (max(min_rows, min(5, len(parts) + 1)) if parts else min_rows)
             by_score = ceil(score * 0.7) if score > 0 else 3
+            if len(parts) >= 2 and score >= 12 and q.get("subject_id") in {"history", "social", "zj_social"}:
+                return "lines", min(12, ceil(score * 2 / 3))
             rows = max(3, min(8, max(by_score, len(parts) * 2))) if parts else max(3, min(6, by_score))
             return "lines", rows
     if kind == "translation" and not options and not is_tf and not (q.get("passage_body") and not stem.strip()):
@@ -603,7 +605,11 @@ def part_lines(parts, lines):
         (parts[i].get("points") or 1) * (1.5 if re.search("分析|论述|证明|解释", parts[i].get("text") or "") else 1)
         for i in open_indices
     ]
-    for _ in range(lines):
+    # Reserve space for every response before distributing by relative weight.
+    floor = min(2, lines // len(open_indices))
+    for i in open_indices:
+        counts[i] = floor
+    for _ in range(lines - sum(counts)):
         pos = max(range(len(open_indices)), key=lambda k: (counts[open_indices[k]] == 0, weights[k] / (1 + counts[open_indices[k]])))
         counts[open_indices[pos]] += 1
     return counts

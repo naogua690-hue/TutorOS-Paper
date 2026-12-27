@@ -20,7 +20,10 @@ def _parse_year(value):
             if s.startswith("公元前"):
                 y = -abs(y)
             return _number(y)
-    return _number(value)
+        decade = re.fullmatch(r"([1-9]\d?)\s*世纪\s*([1-9]0)\s*年代", s)
+        if decade:
+            return (int(decade[1]) - 1) * 100 + int(decade[2])
+    raise ValueError("时间轴请使用年份或年代，如 1840年、19世纪60年代。")
 
 
 def timeline(spec, s):
@@ -34,7 +37,9 @@ def timeline(spec, s):
     span = dates[-1] - dates[0]
     prop_xs = [210 + 1080 * (d - dates[0]) / span for d in dates]
     min_gap = min(prop_xs[i + 1] - prop_xs[i] for i in range(len(prop_xs) - 1))
-    if min_gap < 150:
+    # Decades are approximate. Do not imply an exact date or a time scale.
+    if min_gap < 205 or any("年代" in str(e["year"]) for e in events):
+        s.label((750, 858), "按先后顺序排列，间距不代表时长", face=s.small_font)
         xs = [210 + 1080 * i / (len(dates) - 1) for i in range(len(dates))]
     else:
         xs = prop_xs
@@ -42,11 +47,20 @@ def timeline(spec, s):
         sign = 1 if i % 2 else -1
         s.line([(x, 450), (x, 450+sign*136)], 5)
         s.draw.ellipse((x-10, 440, x+10, 460), fill=0)
-        year_txt = str(event["year"]).strip() if isinstance(event["year"], str) and len(event["year"].strip()) <= 8 else f"{date:g}"
-        s.label((x, 450+sign*189), year_txt, face=s.measure_font)
+        year_txt = re.sub(r"\s+", "", str(event["year"])) if isinstance(event["year"], str) else f"{date:g}"
+        s.label((x, 450+sign*163), year_txt, face=s.measure_font)
         lbl = _text(str(event["label"]).strip(), 14)
-        lbl_font = s.small_font if len(lbl) > 6 else s.measure_font
-        s.label((x, 450+sign*260), lbl, face=lbl_font)
+        # Keep the two rows of events clear of adjacent labels and page edges.
+        width = min(2*x, 2*(1500-x), 396)
+        face = s.title_font if s.draw.textlength(lbl, font=s.title_font) <= width else s.measure_font
+        if s.draw.textlength(lbl, font=face) > width:
+            mid = (len(lbl) + 1) // 2
+            lines = [lbl[:mid], lbl[mid:]]
+        else:
+            lines = [lbl]
+        top = 450 + sign*255 - (len(lines)-1)*31
+        for row, text in enumerate(lines):
+            s.label((x, top+62*row), text, face=face)
 
 
 def meter(spec, s):

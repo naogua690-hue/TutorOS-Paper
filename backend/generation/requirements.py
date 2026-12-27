@@ -142,6 +142,20 @@ def detect_requested_count(raw_requirement):
         if val and 1 <= val <= 100:
             return val
 
+    # A nested illustration quota is a subset. A range or an unnumbered
+    # question category makes the total unknown even if other counts are exact.
+    cleaned = re.sub(r"[（(]\s*(?:其中|带|配|至少)[^（）()]*[）)]", "", cleaned)
+    clauses = _split_top_level_clauses(cleaned)
+    if re.search(r"[一二两三四五六七八九十\d]\s*(?:到|至|[-~～–])\s*[一二两三四五六七八九十\d]+\s*(?:道|题|个?小?问|空)", cleaned):
+        return None
+    for clause in clauses:
+        if re.match(r"^(?:每(?:道|小)?题|均为|全为|全部|都是|题型为|不含|不要|不用|不出|不考)", clause):
+            continue
+        if re.search(r"(?:选择题|填空题|判断题|计算题|解答题|探究题|应用题|分析题|默写|写作|作文)\s*$", clause) and not re.search(
+            r"[一二两三四五六七八九十\d]+\s*(?:道|个|篇|题|空)", clause
+        ):
+            return None
+
     # 2. Compound breakdown joined by '+' / '＋' / '、' / '，' / '；'
     # (e.g. "1 篇阅读（3 题）+ 1 篇语法填空（5 空）+ 1 道短写作", "含2道病句修改、1篇课外阅读3道简答题、1道写话")
     if len(clauses) >= 2:

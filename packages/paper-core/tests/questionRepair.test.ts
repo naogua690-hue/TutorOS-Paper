@@ -133,3 +133,14 @@ test("option count, keys and answer must match the independent replacement",()=>
   assert.throws(()=>applyRepair(doc,task,{...patch,answers:["C"]}));
   assert.deepEqual(applyRepair(doc,task,patch).candidate.options,[{key:"A",text:"2"},{key:"B",text:"3"}]);
 });
+
+test("inline marks belong to each part, with a separate total or a section default",()=>{
+  for (const stem of ["（1）概括。（4分）（2）分析。（6分）（3）评价。（4分）",
+      "根据材料：(1)概括(4分) (2)分析(6分)(3)评价(4分)（本题共14分）"]) {
+    const doc=parsePasteTextOffline("标题：练习\n大题：材料分析 | 阅读理解 | 14\n1. "+stem+"\n答案：甲|乙|丙",{subject_id:"history"}).draft;
+    const q=doc.sections[0].groups[0].questions[0];
+    assert.deepEqual(q.subparts.map(p=>p.points_value),[4,6,4]);
+    assert.equal(computeNumbering(doc).totalScore,14);
+    assert.equal(q.points_value,stem.includes("本题")?14:undefined);
+  }
+});

@@ -254,3 +254,92 @@ def test_stacked_fractions_share_width_and_long_drills_keep_their_role():
     assert not needs_working_prefix(q, "calculation", {"working": True})
     q["stem"] += "请说明理由。"
     assert needs_working_prefix(q, "calculation", {"working": True})
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("6道选择题，以及2道材料分析大题（其中1道配图）", 8),
+    ("选择题和填空题（带1道图像题），以及2道解答题", None),
+    ("基础概念选择题、1道探究题、1道计算题", None),
+    ("名句默写、1篇阅读（3到4个小问）、1道作文", None),
+    ("共12题，其中1道配图，2道探究题", 12),
+    ("3道选择题、1篇阅读（3题）、2道简答题", 8),
+])
+def test_count_keeps_parent_quota_and_rejects_partial_lists(text, expected):
+    from backend.generation.requirements import detect_requested_count
+    assert detect_requested_count(text) == expected
+
+
+def test_decade_timeline_preserves_approximation_and_rejects_bad_dates():
+    from backend.figures.canvas import make_drawing
+    from backend.figures.lessons import timeline
+
+    labels = []
+    drawing = make_drawing()._replace(label=lambda xy, text, **kwargs: labels.append(text))
+    events = [dict(year=1840, label="甲"), dict(year="19 世纪 60 年代", label="乙"), dict(year=1894, label="丙")]
+    timeline(dict(events=events), drawing)
+    assert "19世纪60年代" in labels and "1860" not in labels
+    assert any("间距不代表时长" in x for x in labels)
+    for invalid in ("19世纪63年代", "18世纪60年代", "不详"):
+        events[1]["year"] = invalid
+        with pytest.raises(ValueError):
+            timeline(dict(events=events), drawing)
+
+
+def test_material_diagram_and_scores_survive_full_replay():
+    images = {}
+    def save(raw):
+        images["b"*64] = raw
+        return "b"*64
+
+    group = dict(name="材料分析（一）", type="reading", points=14,
+                 passage="材料一 事件时间轴如下：\n材料二 对照记录。",
+                 diagram=dict(kind="timeline", events=[dict(year=1840, label="事件甲"),
+                                                       dict(year="19世纪60年代", label="事件乙")]),
+                 questions=[dict(stem="（1）概括。（4分）（2）分析。（6分）（3）评价。（4分）",
+                                 answer="甲|乙|丙", explanation="结合两则材料作答。",
+                                 rubric=["第（1）问4分：甲4分", "第（2）问6分：乙6分", "第（3）问4分：丙4分"])])
+    raw = dict(title="历史练习（满分32分，限时40分钟）", target=dict(count=2, points=32, minutes=40),
+               sections=[group, dict(name="材料分析（二）", type="reading", points=18, passage="材料一 另一份记录。",
+                                     questions=[dict(stem="（1）概括。（6分）（2）分析。（6分）（3）评价。（6分）",
+                                                     answer="甲|乙|丙", explanation="按顺序说明。")])])
+    result = unpack(json.dumps(raw, ensure_ascii=False), save_asset=save)
+    doc = paper(result["text"], "history")
+    plan = plan_export(doc, has_asset=images.__contains__)
+    assert not plan["unready_items"] and plan["original_total_score"] == 32
+    qs = [g["questions"][0] for g in doc["sections"][0]["groups"]]
+    assert [[p["points_value"] for p in q["subparts"]] for q in qs] == [[4, 6, 4], [6, 6, 6]]
+    word = Document(io.BytesIO(render(doc, images=lambda b: images[b["asset_id"]])))
+    paragraphs = word.paragraphs
+    image_pos = next(i for i, p in enumerate(paragraphs) if p._p.xpath(".//w:drawing"))
+    assert "时间轴" in paragraphs[image_pos - 1].text
+    assert "材料二" in paragraphs[image_pos + 1].text
+    assert paragraphs[0].text == "历史练习"
+    assert "（一）" in [p.text for p in paragraphs] and not any(p.text == "A" for p in paragraphs)
+    assert sum(p.style.name == "TOSLine" for p in paragraphs) == 22
+    qs[0]["subparts"][1]["points_value"] = 3
+    assert "subpart_score_sum_mismatch" in {i["code"] for i in plan_export(doc)["unready_items"]}
+
+
+def test_illustrated_arithmetic_preserves_real_writing_space(tmp_path):
+    from backend.word_edition import read_edition
+    from backend.exporters.word.teacher import _grouped_criteria
+
+    doc = paper("标题：练习\n大题：解决问题 | 解答题 | 6\n说明：写出算式与答语。\n"
+                "1. 根据条形统计图计算平均数。\n答案：15\n解析：总数除以组数。")
+    q = doc["sections"][0]["groups"][0]["questions"][0]
+    q["media"] = [dict(type="image", asset_id="a"*64, alt="统计图")]
+    asset = render_diagram(dict(kind="bar", values=[10, 20], labels=["甲", "乙"]))
+    word = render(doc, images=lambda _: asset)
+    table = Document(io.BytesIO(word)).tables[0]
+    assert table.style.name == "TOSFigureWork"
+    assert len(table.cell(0, 1).paragraphs) == 4 and "cantSplit" in table.rows[0]._tr.xml
+    assert '"figure_work_lines":4' in read_edition(word, tmp_path).ast.model_dump_json()
+    with pdfium.PdfDocument(render(doc, "pdf", lambda _: asset)) as pdf:
+        assert len(pdf) == 1
+    q["answer_lines"] = 5
+    custom = Document(io.BytesIO(render(doc, images=lambda _: asset)))
+    assert not custom.tables
+    assert sum(p.style.name in {"TOSWorking", "TOSSpace", "TOSLine"} for p in custom.paragraphs) == 5
+    steps = [dict(criterion=c) for c in ["第（1）问4分：甲2分", "乙2分", "第（2）问2分：丙2分"]]
+    assert _grouped_criteria(steps, 2)[0][1] == ["甲2分", "乙2分"]
+    assert not _grouped_criteria(steps[::-1], 2)

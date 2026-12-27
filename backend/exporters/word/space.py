@@ -77,11 +77,10 @@ def _essay_grid(doc, rows: int, cell_mm: float, *, start_cells: int = 0, cols: i
             run.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
 
 
-def _space(doc, count: int, *, working: bool = False, follow: bool = False) -> None:
+def _space(doc, count: int, *, working: bool = False, follow: bool = False, reuse_first: bool = False) -> None:
     for index in range(count):
-        p = doc.add_paragraph(
-            style="TOSWorking" if working and not index else "TOSSpace" if working else "TOSLine"
-        )
+        p = doc.paragraphs[0] if reuse_first and index == 0 else doc.add_paragraph()
+        p.style = "TOSWorking" if working and not index else "TOSSpace" if working else "TOSLine"
         if working and not index:
             p.add_run("解：")
         else:

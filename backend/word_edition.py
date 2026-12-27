@@ -255,7 +255,7 @@ def read_edition(raw,assets,title=""):
             children.append(child)
             bindings[id(child)] = (element, child.model_dump())
             continue
-        if element.tag==qn("w:tbl") and printed and getattr(Table(element,doc).style,"style_id","") in ("TOSCloze", "TOSChoices", "TOSPractice"):
+        if element.tag==qn("w:tbl") and printed and getattr(Table(element,doc).style,"style_id","") in ("TOSCloze", "TOSChoices", "TOSPractice", "TOSFigureWork"):
             # Keep the native four columns as a table; legacy table sniffing would flatten them.
             rows = [[schema.TableCell(inlines=adapter._inlines(
                 [node.model_dump(mode="json") for node in reader.read(cell.paragraphs[0])]))
@@ -263,7 +263,8 @@ def read_edition(raw,assets,title=""):
             table = Table(element, doc)
             style = table.style.style_id
             height = table.rows[0].height if style == "TOSPractice" and rows else None
-            child = schema.TableBlock(rows=rows, cloze_grid=style == "TOSCloze",
+            work_lines = len(table.cell(0, 1).paragraphs) if style == "TOSFigureWork" else 0
+            child = schema.TableBlock(rows=rows, figure_work_lines=work_lines, cloze_grid=style == "TOSCloze",
                 choice_grid=style == "TOSChoices", practice_mm=round(height.mm, 1) if height else 0,
                 repeat_header=False)
             children.append(child)

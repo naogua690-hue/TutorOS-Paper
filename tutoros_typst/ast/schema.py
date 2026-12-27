@@ -125,6 +125,7 @@ class TableBlock(Model):
     essay_start_cells: int = Field(default=0, ge=0, le=10000)
     cloze_grid: bool = False
     choice_grid: bool = False
+    figure_work_lines: int = Field(default=0, ge=0, le=60)
     practice_mm: float = Field(default=0, ge=0, le=120)
 
 

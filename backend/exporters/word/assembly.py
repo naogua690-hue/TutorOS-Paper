@@ -101,6 +101,12 @@ def render_word_bytes(
 
     title = material["title"]
     total = material.get("total_score", 0)
+    # Hide only metadata repeated exactly in the identity line. A disagreement
+    # must stay visible (including on an explicitly acknowledged draft).
+    minutes = material.get("minutes")
+    if type(minutes) is int and 0 < minutes <= 600:
+        suffix = rf"\s*[（(]\s*满分\s*{re.escape(f'{total:g}')}\s*分[，,、]\s*限时\s*{minutes}\s*分钟\s*[）)]$"
+        title = re.sub(suffix, "", title) or title
     header_p = doc.add_paragraph(style="TOSHeader")
     title_run = header_p.add_run(title)
     title_run.font.size = Pt(profile["title_pt"] if len(title) <= 20 or not student else 14)
@@ -113,7 +119,6 @@ def render_word_bytes(
         edge.set(qn("w:" + key), value)
     border.append(edge)
     meta_p._p.get_or_add_pPr().append(border)
-    minutes = material.get("minutes")
     has_minutes = isinstance(minutes, int) and not isinstance(minutes, bool) and 0 < minutes <= 600
     grade = str(material.get("grade") or spec.get("grade") or "").strip()
     subject_name = str(spec.get("subject_name") or "").strip()
@@ -197,6 +202,9 @@ def render_word_bytes(
                 and len(passage) <= 420
                 and 1 <= len(questions) <= 2
             )
+            images = [b for b in (shared or {}).get("content", []) if b.get("type") == "image"]
+            split = None
+            timeline = kind == "reading" and len(images) == 1 and "时间轴" in (passage or "")
             if student and passage:
                 render_passage = passage
                 if shared_opts:
@@ -206,22 +214,25 @@ def render_word_bytes(
                         if qi not in shared_blank_idxs and not _is_passage_inline_blank_only(q, passage)
                     ]
                     render_passage = _strip_embedded_shared_lines(passage, shared_opts, remaining_qs)
+                # Anchor the sole timeline to its caption, ahead of the next source.
+                split = re.search(r"时间轴如下[：:]\s*\n(?=\s*材料[一二三四五六七八九十\d]+)", render_passage) if timeline else None
                 _passage(
                     doc,
-                    render_passage,
-                    section["title"],
-                    kind,
-                    index,
-                    no + 1,
-                    profile,
-                    q_count=len(questions),
-                    show_label=len(bundles) > 1,
+                    render_passage[:split.end()] if split else render_passage,
+                    section["title"], kind, index, no + 1, profile,
+                    q_count=len(questions), show_label=len(bundles) > 1,
                     keep_with_questions=keep_reading_group,
                 )
-            if shared and (student or image_resolver is not None):
-                for block in shared.get("content", []):
-                    if block.get("type") == "image":
-                        _picture(doc.add_paragraph(style="TOSStem"), image_resolver, block, compact=bool(compact) or not student, ultra_compact=bool(ultra_compact))
+            if student or image_resolver is not None:
+                for block in images:
+                    fig = doc.add_paragraph(style="TOSStem")
+                    fig.paragraph_format.keep_with_next = True
+                    _picture(fig, image_resolver, block, compact=bool(compact) or not student,
+                             ultra_compact=bool(ultra_compact),
+                             width_mm=(108 if student and not compact else 90) if timeline else None)
+            if student and passage and split:
+                _passage(doc, render_passage[split.end():], section["title"], kind, index, no + 1,
+                         profile, q_count=len(questions), show_label=False, keep_with_questions=keep_reading_group)
             if student and shared_opts:
                 _shared_options_box(doc, shared_opts, profile)
             if (

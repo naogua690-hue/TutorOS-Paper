@@ -49,6 +49,23 @@ def _split_math_steps(text: str) -> list[str]:
     return lines
 
 
+def _grouped_criteria(steps, part_count):
+    """Join semicolon-split continuations only under complete, ordered part labels."""
+    groups = []
+    for step in steps:
+        text = _teacher_text(step["criterion"])
+        match = re.match(r"^第\s*[（(](\d+)[）)]\s*问\s*\d+(?:\.\d+)?\s*分\s*[：:]", text)
+        if match:
+            if int(match[1]) != len(groups) + 1:
+                return []
+            groups.append((match[0], [text[match.end():]]))
+        elif groups:
+            groups[-1][1].append(text)
+        else:
+            return []
+    return groups if len(groups) == part_count else []
+
+
 def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | None = None):
     answers = [_teacher_text(a) for a in q.get("answers") or []]
     payload = q.get("payload") or {}
@@ -106,6 +123,8 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
                 _picture(fig_p, image_resolver, block, compact=True)
     explanation = re.sub(r"(?:【|\[)?题库\s*#\s*\d+(?:】|\])?", "", q.get("explanation") or "").strip()
     explanation = _teacher_text(explanation)
+    if q.get("options") and len(answers) == 1 and re.fullmatch("[A-H]", answers[0]):
+        explanation = re.sub(rf"^(?:参考)?答案\s*[:：]?\s*{answers[0]}\s*[。．.]\s*", "", explanation)
     answer_text = "；".join(answers)
     if explanation and answer_text and (is_writing or len(answer_text) >= 80):
         if "【参考范文】" in explanation and answer_text[:60] in explanation:
@@ -134,6 +153,15 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
             label = doc.add_paragraph(method.get("name") or f"解法 {i}", "TOSCriterion")
             label.paragraph_format.keep_with_next = True
         steps = method.get("steps") or []
+        if hide_auto_points and len(parts) >= 2:
+            groups = _grouped_criteria(steps, len(parts))
+            if groups:
+                for label, items in groups:
+                    sub = doc.add_paragraph(style="TOSCriterion")
+                    sub.add_run(label).bold = True
+                    rich_text(sub, _native("；".join(items), profile))
+                    sub.paragraph_format.keep_together = True
+                continue
         from backend.text_parser import strip_rubric_prefix
         from backend.to_material import extract_explicit_line_score
         for j, step in enumerate(steps):
@@ -146,6 +174,9 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
             if not numbered:
                 if not hide_auto_points and (explicit is None or explicit == Decimal(str(step["points"]))):
                     sub.add_run(f"{step['points']:g} 分　").bold = True
+                    suffix = re.search(r"[，,]\s*得\s*(\d+(?:\.\d+)?)\s*分[。.]?$", criterion_raw)
+                    if suffix and Decimal(suffix[1]) == Decimal(str(step["points"])):
+                        criterion_raw = criterion_raw[:suffix.start()]
                 else:
                     sub.add_run("•　").bold = True
             rich_text(sub, _native(criterion_raw, profile))

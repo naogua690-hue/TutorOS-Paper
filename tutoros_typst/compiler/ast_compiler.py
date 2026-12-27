@@ -311,6 +311,11 @@ class _Writer:
                        and nodes[stop].keep_next and isinstance(nodes[stop+1], s.ParagraphBlock)
                        and nodes[stop+1].print_role in ("Stem", "Option")):
                     stop += 1
+                if stop + 1 < len(nodes) and isinstance(nodes[stop + 1], s.TableBlock) and nodes[stop + 1].figure_work_lines:
+                    value = "\n".join(self.block(p) for p in nodes[index:stop+2])
+                    parts.append("#block(width: 100%, breakable: false)[" + value + "]")
+                    skip = stop + 2
+                    continue
                 has_img_in_group = any(
                     any(isinstance(x, s.InlineImage) for x in nodes[k].inlines)
                     for k in range(index, stop + 1)
@@ -431,6 +436,13 @@ class _Writer:
         if n.essay_rows:
             return (f'#answer-area("grid", {n.essay_rows}, columns: {n.essay_columns}, '
                     f'height-mm: {n.essay_rows * n.essay_cell_mm:g}mm, start-cells: {n.essay_start_cells})')
+        if n.figure_work_lines and len(n.rows) == 1 and len(n.rows[0]) == 2:
+            figure = self.inlines(n.rows[0][0].inlines)
+            ruled = self.print_paragraph(s.ParagraphBlock(print_role="Line", inlines=[]))
+            lines = "\n".join([ruled] * n.figure_work_lines)
+            return ("#block(width: 100%, breakable: false, above: 3pt, below: 3pt)["
+                    "#grid(columns: (80mm, 1fr), gutter: 3mm, align: center + horizon, "
+                    f"[{figure}], [{lines}])]")
         if n.practice_mm:
             rows = []
             for row in n.rows:

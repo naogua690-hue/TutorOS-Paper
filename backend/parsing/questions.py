@@ -25,6 +25,11 @@ def _extract_inline_score(text: str) -> tuple[str, int | float | None]:
             pts: int | float = int(val) if val.is_integer() else val
             return (rest if rest else s), pts
     m = _INLINE_SCORE_SUFFIX_RE.search(s)
+    if m and not re.search(r"本题|共", m[0]):
+        # A sequence of individually marked parts owns its last score too.
+        _, parts = _split_inline_subparts(s)
+        if any(_INLINE_SCORE_SUFFIX_RE.search(part) for part in parts[:-1]):
+            return s, None
     if m:
         val = float(m.group(1))
         if math.isfinite(val) and val > 0:
@@ -148,7 +153,7 @@ def _remap_q_choice_refs(q_obj: dict[str, Any], mapping: dict[str, str]) -> None
             q_obj["explanation"] = expl
 
 
-_INLINE_SUBPART_SPLIT_RE = re.compile(r"(?:^|(?<=[\s。：:；;？?！!\n]))[（(]\s*([1-9]\d?)\s*[）)]\s*")
+_INLINE_SUBPART_SPLIT_RE = re.compile(r"(?:^|(?<=[\s。：:；;？?！!\n])|(?<=分[）)\]】])|(?<=分\s[）)\]】]))[（(]\s*([1-9]\d?)\s*[）)]\s*")
 
 
 def _split_inline_subparts(stem: str) -> tuple[str, list[str]]:

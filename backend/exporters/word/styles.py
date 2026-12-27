@@ -60,5 +60,5 @@ def _styles(doc, profile: dict) -> None:
             fmt.space_after = Pt(0)
             fmt.line_spacing = Mm(profile["answer_mm"])
             fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    for name in ("TOSCloze", "TOSChoices", "TOSEssay", "TOSWordBank", "TOSPractice"):
+    for name in ("TOSCloze", "TOSChoices", "TOSEssay", "TOSWordBank", "TOSPractice", "TOSFigureWork"):
         doc.styles.add_style(name, WD_STYLE_TYPE.TABLE)

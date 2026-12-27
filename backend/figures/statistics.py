@@ -168,8 +168,15 @@ def draw_statistics(spec: dict, surface: Drawing) -> None:
                 line(points, 5)
                 for x, y in points:
                     draw.ellipse((x - 8, y - 8, x + 8, y + 8), fill=0)
+        value_font = small_font if dense_x else font
+        if kind == "bar" and not dense_x:
+            large = font.font_variant(size=66)
+            if all(draw.textlength(f"{v:g}", font=large) + 24 < step for v in values):
+                value_font = large
         for (x, y), value in zip(points, values):
             candidates = [((x, y - 28), "mm"), ((x, y - 50), "mm")]
+            if value_font.size > font.size:
+                candidates = [((x, y - 45), "mm"), ((x, y + 48), "mm")]
             if y < 96:
                 candidates.append(((x, y + 32), "mm"))
-            place_free(candidates, f"{value:g}", face=small_font if dense_x else font, halo=True, fallback=True)
+            place_free(candidates, f"{value:g}", face=value_font, halo=True, fallback=True)

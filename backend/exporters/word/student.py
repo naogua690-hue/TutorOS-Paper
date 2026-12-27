@@ -18,7 +18,9 @@ from backend.print_rules import (
     part_lines,
 )
 from backend.word_rich import rich_text
-from docx.shared import Pt
+from docx.shared import Mm, Pt
+from docx.oxml import OxmlElement
+from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
 
 
 _LETTER_SALUTATION_RE = re.compile(
@@ -88,7 +90,32 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
             chain.append(p)
     if head:
         chain.append(doc.add_paragraph(head, "TOSStem"))
-    for block in payload.get("content", []):
+    content = payload.get("content") or []
+    # Short arithmetic: give pupils a working column alongside the diagram.
+    # Keep full-width space for proofs, multipart questions and explicit layouts.
+    if (q.get("subject_id") == "math" and not options and not parts and area == "lines"
+            and 2 <= lines <= 5 and len(stem) <= 125 and len(content) == 1 and content[0]["type"] == "image"
+            and not q.get("answer_area") and not payload.get("answer_area") and not q.get("passage_id")
+            and re.search("线段图|条形图|条形统计图|柱状图", stem)
+            and not re.search("画出|补全|作图|证明|推导|函数", stem)):
+        for p in chain:
+            p.paragraph_format.keep_with_next = True
+            p.paragraph_format.keep_together = True
+        row_table = doc.add_table(rows=1, cols=2, style="TOSFigureWork")
+        row_table.autofit = False
+        row = row_table.rows[0]
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        left, right = row.cells
+        width = 210 - 2 * profile["margin_x_mm"]
+        for col, cell, size in zip(row_table.columns, row.cells, (80, width-80)):
+            col.width = cell.width = Mm(size)
+            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+        pic = left.paragraphs[0]
+        pic.paragraph_format.space_after = Pt(0)
+        _picture(pic, image_resolver, content[0], width_mm=76)
+        _space(right, max(4, lines), reuse_first=True)
+        return
+    for block in content:
         p = doc.add_paragraph(style="TOSStem")
         if block["type"] == "text":
             rich_text(p, _native(paper_text(block["text"]), profile))

@@ -31,7 +31,7 @@ def _attach_vector(p, pic, svg):
     pic._inline.graphic.graphicData.pic.blipFill.blip.append(extensions)
 
 
-def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: bool = False, ultra_compact: bool = False) -> None:
+def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: bool = False, ultra_compact: bool = False, width_mm: float | None = None) -> None:
     if image_resolver is None:
         raise ValueError("缺少题图加载器，无法嵌入图片。")
     raw = verify_image_bytes(image_resolver(block))
@@ -39,6 +39,8 @@ def _picture(p, image_resolver: ImageResolver | None, block: dict, *, compact: b
         raw = composite(raw, block["overlay"])
     max_w = 58.0 if ultra_compact else (68.0 if compact else 105.0)
     max_h = 22.0 if ultra_compact else (26.0 if compact else 50.0)
+    if width_mm:
+        max_w, max_h = width_mm, width_mm * 0.6
     with Image.open(BytesIO(raw)) as img:
         if img.format == "WEBP" or img.getexif().get(274, 1) != 1:
             normalized = ImageOps.exif_transpose(img)
