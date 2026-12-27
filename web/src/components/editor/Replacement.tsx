@@ -1,12 +1,18 @@
 import {useEffect,useRef,useState} from "react";
-import {lockQuestion,replaceLocked} from "../../../../packages/paper-core/src/generation/patches";
+import {lockQuestion,replaceLocked,coupled,locateQuestion} from "../../../../packages/paper-core/src/generation/patches";
 import {createJob} from "../../../../packages/paper-core/src/generation/jobs";
 import {execute,requestUnit} from "../../../../packages/paper-core/src/generation/executor";
 import {parseDraft} from "../PasteImport";
 import type {EditorState} from "./useEditor";
-import type {PaperDocument} from "../../../../contracts/types";
+import type {PaperDocument, Question, CheckIssue} from "../../../../contracts/types";
+import {checkRepairDraft, requestRepair} from "../../api";
+import {
+  applyRepair, assertCurrent, beginRepair, fieldLabels, independent, parseRepairText,
+  repairPrompt, repairRequests, type Repair, type RepairMode, type TeacherField,
+} from "../../../../packages/paper-core/src/authoring/questionRepair";
+import {knownQuestionScore} from "../../../../packages/paper-core/src/numbering";
 
-export function Replacement({editor,id}:{editor:EditorState;id:string}) {
+function GroupReplacement({editor,id}:{editor:EditorState;id:string}) {
   const {doc,offlineMode,onChange}=editor;
   const [lock,setLock]=useState<ReturnType<typeof lockQuestion>>();
   const [raw,setRaw]=useState("");
@@ -15,7 +21,7 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
   const [busy,setBusy]=useState(false);
   const controller=useRef<AbortController|null>(null);
   useEffect(()=>()=>controller.current?.abort(),[]);
-  if (!lock) return <button className="btn btn-sm" onClick={()=>setLock(lockQuestion(doc,id))}>原位换题</button>;
+  if (!lock) return <button className="btn btn-sm" onClick={()=>setLock(lockQuestion(doc,id))}>整组换题</button>;
   const prompt=lock.prompt;
   async function preview(api:boolean) {
     const c=new AbortController();
@@ -51,5 +57,149 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
     </>}
     {candidate&&<p>将按上方候选替换，保留原题分值。原题附图随题替换，请核对配图。</p>}
     <div role="status">{message}</div>
+  </div>;
+}
+
+type Preview = {patch: unknown; candidate: Question};
+const teacherFields: TeacherField[] = ["answers","explanation","rubric"];
+
+function showField(q: Question, key: Repair["fields"][number]) {
+  if (key === "options") return q.options.map(o=>o.key+". "+o.text).join("\n");
+  const value = q[key];
+  return (typeof value === "string" ? value : value.join("\n")) || "（空）";
+}
+
+async function checkBeforeApply(original: PaperDocument, next: PaperDocument, task: Repair, signal: AbortSignal) {
+  const [before, after] = await Promise.all([original,next].map(d=>checkRepairDraft(d,signal)));
+  const added = after.unready_items.find(item=>
+    !before.unready_items.some(b=>b.code===item.code && b.question_id===item.question_id && b.message===item.message)
+    || (item.question_id===task.id && (task.mode==="replace" ||
+        (task.fields.includes("rubric") && item.code.startsWith("rubric_")))));
+  if (added) throw Error(added.message);
+  const error = after.issues.find(i=>i.level==="error" && !before.issues.some(old=>
+    old.entity_id===i.entity_id && old.code===i.code && old.message===i.message));
+  if (error) throw Error(error.message);
+  return after.issues;
+}
+
+export function Replacement({editor,id}:{editor:EditorState;id:string}) {
+  const {doc,offlineMode}=editor;
+  const target = locateQuestion(doc,id);
+  const [task,setTask]=useState<Repair>();
+  const [raw,setRaw]=useState("");
+  const [note,setNote]=useState("");
+  const [preview,setPreview]=useState<Preview>();
+  const [message,setMessage]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [requests]=useState(repairRequests);
+  const latest=useRef(editor);
+  latest.current=editor;
+  useEffect(()=>()=>requests.cancel(),[requests]);
+
+  function clear() {
+    requests.cancel();
+    setBusy(false);setTask(undefined);setRaw("");setNote("");setPreview(undefined);setMessage("");
+  }
+  function begin(mode: RepairMode) {
+    clear();
+    const fields: TeacherField[] = target.q.subparts.length ? ["explanation"] : ["answers","explanation"];
+    if (target.q.qtype==="writing" || target.section.section_type==="writing" || target.q.rubric.length) fields.push("rubric");
+    setTask(beginRepair(doc,id,mode,fields));
+  }
+  function toggle(key:TeacherField) {
+    if (!task) return;
+    const fields = task.fields.includes(key) ? task.fields.filter(f=>f!==key) : [...task.fields,key];
+    if (!fields.length) { setMessage("至少保留一项。");return; }
+    setTask({...task,fields});setPreview(undefined);setMessage("");
+  }
+
+  async function inspect(api: boolean) {
+    if (!task || busy) return;
+    const signal = requests.start();
+    setBusy(true);setPreview(undefined);setMessage(api?"正在请求单题修改…":"");
+    try {
+      assertCurrent(doc,task);
+      const patch = api ? (await requestRepair(repairPrompt(task,note,true),task.fields,signal)).patch
+        : parseRepairText(task,raw);
+      if (!requests.current(signal)) return;
+      const {candidate} = applyRepair(latest.current.doc,task,patch);
+      setPreview({patch,candidate});
+      setMessage("请核对修改内容与答案依据，确认后才会写入试卷。");
+    } catch(e) {
+      if (requests.current(signal)) setMessage((e as Error).message);
+    } finally {
+      if (requests.current(signal)) setBusy(false);
+    }
+  }
+
+  async function confirm() {
+    if (!task || !preview || busy) return;
+    const signal = requests.start();
+    setBusy(true);setMessage("正在核对分值和试卷内容…");
+    try {
+      const next = applyRepair(doc,task,preview.patch).doc;
+      let issues: CheckIssue[] = editor.issues;
+      if (!offlineMode) issues = await checkBeforeApply(doc,next,task,signal);
+      if (!requests.current(signal)) return;
+      const current = latest.current;
+      assertCurrent(current.doc,task);
+      const merged = applyRepair(current.doc,task,preview.patch).doc;
+      if (JSON.stringify(merged.sections)!==JSON.stringify(next.sections) ||
+          current.doc.meta.title!==doc.meta.title ||
+          JSON.stringify(current.doc.unparsed_blocks)!==JSON.stringify(doc.unparsed_blocks))
+        throw Error("核对期间试卷已变化，已保留候选，请重新确认。");
+      current.onChange(merged,issues);
+      clear();
+      setMessage(offlineMode?"已应用，本地仅检查结构。正式印发前请在桌面复检。":"已应用修改，可撤销。");
+    } catch(e) {
+      if (requests.current(signal)) setMessage((e as Error).message);
+    } finally {
+      if (requests.current(signal)) setBusy(false);
+    }
+  }
+
+  if (!task) return <>
+    <div className="field-row" style={{flexWrap:"wrap"}}>
+      <button type="button" className="btn btn-sm" onClick={()=>begin("teacher")}>补改答案、解析或评分</button>
+      {independent(target) && knownQuestionScore(target.q,target.section)!==null &&
+        <button type="button" className="btn btn-sm" onClick={()=>begin("replace")}>换一道同类题</button>}
+    </div>
+    {coupled(target.section,target.group) && <GroupReplacement editor={editor} id={id}/>}
+    {message && <div role="status">{message}</div>}
+  </>;
+  const prompt = repairPrompt(task,note,false);
+  return <div className="waveBox" style={{minWidth:0,overflowWrap:"anywhere"}}>
+    <strong>第 {task.no} 题 · {task.mode==="teacher"?"仅更新勾选的教师内容":"换一道同类题"}
+      {task.points!==null && " · 保留 "+task.points+" 分"}</strong>
+    {task.mode==="teacher" && <div className="field-row" style={{flexWrap:"wrap"}}>
+      {teacherFields.filter(k=>k!=="rubric" || !task.q.options.length || task.q.rubric.length).map(k=><label key={k}><input type="checkbox" disabled={busy || (k==="answers" && !!task.q.subparts.length)}
+        checked={task.fields.includes(k)} onChange={()=>toggle(k)}/>{fieldLabels[k]}</label>)}
+      {!!task.q.subparts.length && <small>各分问答案请在小问中编辑。</small>}
+    </div>}
+    <input className="input" aria-label="修改要求" placeholder="可选，例如补充其他合理答案与给分条件" disabled={busy}
+      value={note} onChange={e=>{setNote(e.target.value);setPreview(undefined);setMessage("")}}/>
+    <details><summary>查看发送内容与回填格式</summary><div style={{whiteSpace:"pre-wrap"}}>{prompt}</div></details>
+    <div className="field-row" style={{flexWrap:"wrap"}}>
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={async()=>{
+        try {await navigator.clipboard.writeText(prompt);setMessage("已复制，粘贴 AI 回复后核对。")}
+        catch {setMessage("请展开要求手动复制。")}
+      }}>复制修改指令</button>
+      {!offlineMode && <button type="button" className="btn btn-sm" disabled={busy}
+        onClick={()=>void inspect(true)}>发送本题与材料给已连接 AI（可能计费）</button>}
+    </div>
+    <textarea className="textarea" rows={4} aria-label="局修回复" value={raw} disabled={busy}
+      placeholder="粘贴外部 AI 的纯文本回复" onChange={e=>{setRaw(e.target.value);setPreview(undefined);setMessage("")}}/>
+    <div role="status">{message}</div>
+    {preview && task.fields.map(k=><div key={k} style={{whiteSpace:"pre-wrap"}}>
+      <strong>{fieldLabels[k]}</strong>
+      <div className="muted">原文　{showField(task.q,k)}</div>
+      <div>修改后　{showField(preview.candidate,k)}</div>
+    </div>)}
+    {busy ? <button type="button" className="btn" onClick={()=>{requests.cancel();setBusy(false);setMessage("已取消，原题保留。")}}>取消处理</button> :
+      <div className="field-row" style={{flexWrap:"wrap"}}>
+        <button type="button" className="btn" disabled={!raw.trim()} onClick={()=>void inspect(false)}>核对粘贴内容</button>
+        {preview && <button type="button" className="btn btn-primary" onClick={()=>void confirm()}>确认应用修改</button>}
+        <button type="button" className="btn" onClick={clear}>放弃修改</button>
+      </div>}
   </div>;
 }

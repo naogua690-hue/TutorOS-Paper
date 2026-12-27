@@ -1,20 +1,20 @@
 import type {PaperDocument, QuestionGroup, PaperSection} from "../types.ts";
 import {knownQuestionScore} from "../numbering.ts";
 
-function locate(doc:PaperDocument,id:string) {
+export function locateQuestion(doc:PaperDocument,id:string) {
   const hits=doc.sections.flatMap(section=>section.groups.flatMap(group=>
     group.questions.filter(q=>q.id===id).map(q=>({section,group,q}))));
   if (hits.length!==1) throw Error("无法唯一定位原题。");
   return hits[0];
 }
 
-function coupled(section:PaperSection,g:QuestionGroup) {
+export function coupled(section:PaperSection,g:QuestionGroup) {
   return !!(g.word_bank?.length || g.task_options?.length ||
     /cloze|word_bank|完形|选词|词库|七选五/i.test(section.section_type+section.title));
 }
 
 export function lockQuestion(doc:PaperDocument,id:string) {
-  const {section,group,q}=locate(doc,id);
+  const {section,group,q}=locateQuestion(doc,id);
   const whole=coupled(section,group);
   const targets=whole?group.questions:[q];
   const prompt=[
@@ -32,7 +32,7 @@ export function lockQuestion(doc:PaperDocument,id:string) {
 export function replaceLocked(doc:PaperDocument, lock:ReturnType<typeof lockQuestion>, candidate:PaperDocument) {
   if (JSON.stringify(doc)!==lock.version) throw Error("试卷已变化，请重新换题。");
   const next=structuredClone(doc);
-  const {section,group,q}=locate(next,lock.id);
+  const {section,group,q}=locateQuestion(next,lock.id);
   const incoming=candidate.sections.flatMap(s=>s.groups);
   const g=incoming[0];
   const targets=lock.whole?group.questions:[q];

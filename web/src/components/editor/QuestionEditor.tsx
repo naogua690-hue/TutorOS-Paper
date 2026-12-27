@@ -31,6 +31,7 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
     setMaterial, showKeys, updateQuestion, uploadingId,
   } = editor;
   const displayNum = numbering.questionNoById[q.id];
+  const essay = q.qtype==="writing" || sec.section_type==="writing";
   const move = (delta: -1 | 1) => {
     onChange(edit.moveQuestion(doc, sec.id, grp.id, q.id, delta));
     onHighlight(q.id);
@@ -95,6 +96,7 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
           <strong>答案　</strong><MathText text={q.answers.join("；")||"待补充"}/>
           {q.subparts.map((part,i)=><div key={part.id}>（{i+1}）<MathText text={part.answers.join("；")}/></div>)}
           {q.explanation&&<div><MathText text={q.explanation}/></div>}
+            {q.rubric.map((line,i)=><div key={i}>{i===0&&<strong>评分　</strong>}<MathText text={line}/></div>)}
         </div>}
       </div>
       <div className="questionActions" role="group" aria-label={"第 " + displayNum + " 题操作"}>
@@ -111,7 +113,9 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
       className={`question-block ${highlightedId === q.id ? "highlighted" : ""}`}
       onKeyDown={e => { if (e.key === "Escape" && !e.nativeEvent.isComposing) setActive(null); }}
       onBlur={e => {
-        if (!pointerDown.current && !e.currentTarget.contains(e.relatedTarget)) setActive(null);
+        // Disabling the AI button or switching windows moves focus to null.
+        // Keep the pending reply mounted. Outside clicks are handled by useEditor.
+        if (e.relatedTarget && !pointerDown.current && !e.currentTarget.contains(e.relatedTarget)) setActive(null);
       }}
     >
       <div className="field-row" style={{ justifyContent: "space-between" }}>
@@ -148,7 +152,7 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
         </div>
       </div>
 
-      <Replacement editor={editor} id={q.id}/>
+      <Replacement key={JSON.stringify([doc.meta.id, q.id])} editor={editor} id={q.id}/>
       <label className="field-label">题干（支持 $...$ 行内公式与 $$...$$ 独立公式）</label>
       <textarea
         aria-label="题干"
@@ -241,6 +245,10 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
 
       <div className="field-row" style={{ marginTop: 8 }}>
         <div style={{ flex: "1 1 160px" }}>
+          {essay ? <label className="field-label">参考范文
+            <textarea aria-label="参考范文" className="textarea" rows={5} value={q.answers.join("\n")}
+              onChange={e=>updateQuestion(sIdx,gIdx,qIdx,cur=>({...cur,answers:e.target.value?[e.target.value]:[]}))}/>
+          </label> : <>
           <label className="field-label">答案（多空用分号；分隔）</label>
           <input
             className="input"
@@ -256,6 +264,7 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
               }));
             }}
           />
+          </>}
         </div>
         <div style={{ width: 90 }}>
           <label className="field-label">留白行数</label>
@@ -290,6 +299,13 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
           }))
         }
       />
+
+      {(!q.options.length || q.rubric.length>0) && <details>
+        <summary>编辑评分要点{q.rubric.length>0 ? "（"+q.rubric.length+" 条）":""}</summary>
+        <textarea aria-label="评分要点" className="textarea" rows={4}
+          placeholder="每行一条，保留分值和给分条件" value={q.rubric.join("\n")}
+          onChange={e=>updateQuestion(sIdx,gIdx,qIdx,cur=>({...cur,rubric:e.target.value?e.target.value.split("\n"):[]}))}/>
+      </details>}
 
       {/* 题图上传 / 绘制题图 / 表格 */}
       <div className="field-row" style={{ marginTop: 8, marginBottom: 0 }}>

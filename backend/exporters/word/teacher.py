@@ -140,10 +140,14 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
             sub = doc.add_paragraph(style="TOSCriterion")
             criterion_raw = strip_rubric_prefix(_teacher_text(step["criterion"]))
             explicit = extract_explicit_line_score(criterion_raw)
-            if not hide_auto_points and (explicit is None or explicit == Decimal(str(step["points"]))):
-                sub.add_run(f"{step['points']:g} 分　").bold = True
-            else:
-                sub.add_run("•　").bold = True
+            # Numbered criteria with their own marks already have a label and a score.
+            # Preserve the complete original criterion instead of printing three numbers.
+            numbered = explicit is not None and re.match(r"^\d+[.．、]\s*\D", criterion_raw)
+            if not numbered:
+                if not hide_auto_points and (explicit is None or explicit == Decimal(str(step["points"]))):
+                    sub.add_run(f"{step['points']:g} 分　").bold = True
+                else:
+                    sub.add_run("•　").bold = True
             rich_text(sub, _native(criterion_raw, profile))
             sub.paragraph_format.keep_together = True
             sub.paragraph_format.keep_with_next = j < len(steps) - 1 and len(steps) <= 5

@@ -19,6 +19,7 @@ from backend.generation.reasoning import (
     needs_reasoning,
 )
 from backend.local_ai import LLMError
+from backend.question_repair import repair_reply, repair_system
 from backend.setup_ai import current_config_info, modules, settings
 from backend.structured import (
     SYSTEM,
@@ -57,10 +58,13 @@ def generate(
     save_asset=None,
     authoring_v2=False,
     reasoning_override=None,
+    repair_fields=None,
 ):
     from backend.design import design_system, instructions, parse_reply
     system = SYSTEM_BASE_V2 if (task == "generate" and authoring_v2) else SYSTEM
-    if task == "plan":
+    if task == "repair":
+        system = repair_system(repair_fields)
+    elif task == "plan":
         system = design_system(mode)
     elif task == "author":
         system = instructions("education-skill-creator") + '只返回 JSON 对象，name 是小写英文短横线技能名，description 为中文用途和触发条件，body 是完整 Markdown 正文字符串，不含 YAML 头。'
@@ -110,6 +114,8 @@ def generate(
             if getattr(reply, "finish_reason", "") == "length":
                 raise HTTPException(502, "深度思考耗尽了最大输出额度，未能输出试题正文。")
             raise HTTPException(502, "AI 没有返回试题，请保留要求并检查模型配置。")
+        if task == "repair":
+            return repair_reply(reply, repair_fields)
         result = unpack(reply.content, effective_limits or None, raw_requirement=source_req, save_asset=save_asset) if task=="generate" else parse_reply(reply.content, task=="author")
         raw_prompt_tokens = getattr(reply, "prompt_tokens", None)
         raw_completion_tokens = getattr(reply, "completion_tokens", None)

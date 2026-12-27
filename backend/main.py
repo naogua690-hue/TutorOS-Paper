@@ -266,6 +266,29 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
             reasoning_override=body.get("reasoning_override") if isinstance(body.get("reasoning_override"), bool) else None,
         )
 
+    @app.post("/api/ai/repair")
+    async def api_ai_repair(request: Request):
+        if (request.headers.get("x-paper-action") != "repair" or
+                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+            raise HTTPException(403, "请从本机试卷编辑页操作。")
+        body = await read_strict_json_body(request)
+        return await run_in_threadpool(
+            paper_ai.generate, body.get("prompt"), task="repair",
+            repair_fields=body.get("fields"), reasoning_override=False,
+        )
+
+    @app.post("/api/repair/check")
+    async def api_check_candidate(request: Request):
+        # Check the in-memory draft before adding it to history or autosaving.
+        from backend.exporters.preflight import collect_unready_p0_items
+        doc = await read_strict_json_body(request)
+        try:
+            validate_paper_document(doc, require_digest_match=False)
+        except SchemaValidationError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        report = check_paper(doc, has_asset=store.has_asset)
+        return {"issues": report["issues"], "unready_items": collect_unready_p0_items(doc, report=report)}
+
     @app.post("/api/design/{task}")
     async def api_design(task: str, request: Request):
         from backend.design import package

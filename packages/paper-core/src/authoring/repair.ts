@@ -1,3 +1,4 @@
+import { knownQuestionScore } from "../numbering.ts";
 import { methodBlock } from "./adapters/shared.ts";
 import { getSectionTypeLabel, getSubjectLabel } from "../constants.ts";
 import { resolveMethods } from "./resolveMethods.ts";
@@ -183,9 +184,7 @@ export interface MergeRepairedQuestionResult {
 }
 
 function effectiveScore(q: Question, sec: PaperSection): number | undefined {
-  if (typeof q.points_value === "number" && Number.isFinite(q.points_value)) return q.points_value;
-  if (typeof sec.score_each === "number" && Number.isFinite(sec.score_each)) return sec.score_each;
-  return undefined;
+  return knownQuestionScore(q, sec) ?? undefined;
 }
 
 function nonEmptyList(items: unknown): boolean {
