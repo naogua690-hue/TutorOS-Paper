@@ -12,7 +12,7 @@ from backend.exporters.word.directions import _is_redundant_direction
 from backend.exporters.word.images import _picture
 from backend.exporters.word.grid import practice_grid
 from backend.response_layout import grid_for, grid_runs
-from backend.exporters.word.passages import _passage
+from backend.exporters.word.passages import _passage, compact_data_passage
 from backend.exporters.word.sections import _sections
 from backend.exporters.word.shared import (
     _detect_shared_option_blanks,
@@ -61,6 +61,13 @@ def render_word_bytes(
     if practice_count >= 4 and not compact and not ultra_compact:
         # Exercise sheets keep normal type and handwriting size, with less paragraph furniture.
         profile.update(line_pt=18, gap_pt=2, stem_space_pt=2, margin_y_mm=15, margin_x_mm=16)
+    elif student and not compact and not ultra_compact and any(
+        len(g["questions"]) > 1 and compact_data_passage(g.get("passage_body"))
+        for _, bundles, _ in all_sections for g in bundles
+    ):
+        # Use the printable width for data columns and their linked questions.
+        for margin in ("margin_x_mm", "margin_y_mm"):
+            profile[margin] = min(profile[margin], 15)
     elif student and not compact and not ultra_compact and 1 <= total_q <= 8 and not has_long:
         profile["line_pt"] = max(profile["line_pt"], 24)
         profile["stem_space_pt"] = 10
@@ -205,7 +212,9 @@ def render_word_bytes(
             images = [b for b in (shared or {}).get("content", []) if b.get("type") == "image"]
             split = None
             timeline = kind == "reading" and len(images) == 1 and "时间轴" in (passage or "")
-            if student and passage:
+            data_source = not images and kind not in ("cloze", "grammar", "word_bank") and compact_data_passage(passage)
+            show_data = data_source and audience == "teacher" and not shared_opts and not slots.entries
+            if (student and passage) or show_data:
                 render_passage = passage
                 if shared_opts:
                     remaining_qs = [
@@ -221,7 +230,7 @@ def render_word_bytes(
                     render_passage[:split.end()] if split else render_passage,
                     section["title"], kind, index, no + 1, profile,
                     q_count=len(questions), show_label=len(bundles) > 1,
-                    keep_with_questions=keep_reading_group,
+                    keep_with_questions=keep_reading_group or data_source,
                 )
             if student or image_resolver is not None:
                 for block in images:
@@ -245,6 +254,7 @@ def render_word_bytes(
                 _cloze_grid(doc, questions, no + 1, profile)
                 no += len(questions)
                 continue
+            before_group = len(doc.paragraphs) if student and data_source else None
             for qi, q in enumerate(questions):
                 no += 1
                 score = q.get("points_value", section["score_each"])
@@ -279,6 +289,17 @@ def render_word_bytes(
                         keep_next_question=keep_reading_group and qi < len(questions) - 1,
                         forced_columns=group_choice_cols,
                     )
+
+            if before_group is not None and len(questions) <= 5:
+                # Count rendered lines, including handwriting space. Never bind a long
+                # answer area, a diagram or another table into the stimulus.
+                group_lines = doc.paragraphs[before_group:]
+                cost = sum(1 + len(p.text) // 32 for p in group_lines)
+                if (cost <= 18 and all(p.style.name in ("TOSStem", "TOSLine", "TOSPart") for p in group_lines)
+                        and all(not q.get("options") and not (q.get("payload") or {}).get("content") and "|" not in q.get("stem", "")
+                                for q in questions)):
+                    for para in group_lines[:-1]:
+                        para.paragraph_format.keep_with_next = True
 
     stream = BytesIO()
     doc.save(stream)

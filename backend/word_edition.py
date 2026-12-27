@@ -295,6 +295,15 @@ def read_edition(raw,assets,title=""):
         converted=[node for block in blocks for node in adapter._blocks(block.model_dump(mode="json"))]
         # A blank line, native section break or other Word object still occupies a position.
         for child in converted or [schema.ParagraphBlock(inlines=[])]:
+            if printed and isinstance(child, schema.TableBlock) and element.tag == qn("w:tbl"):
+                rows = Table(element, doc).rows
+                child.keep_next = bool(rows and len(rows) <= 7 and all(
+                    c.paragraphs[-1].paragraph_format.keep_with_next for c in rows[-1].cells
+                ))
+                if child.keep_next:
+                    for row in child.headers + child.rows:
+                        for cell in row:
+                            cell.align = "center"
             if role and isinstance(child, schema.ParagraphBlock):
                 # Preserve run boundaries. The legacy reader joins the first form label to the title.
                 if role in ("Header", "Section") and len(para.runs) == 2:

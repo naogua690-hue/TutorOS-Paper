@@ -15,7 +15,7 @@ from tutoros_typst.renderer.fonts import discover_font_dirs
 from tutoros_typst.renderer.pdf_renderer import TypstCompilationError, TypstPDFRenderer
 
 
-RENDERER_VERSION = "k12-response-v1"
+RENDERER_VERSION = "k12-evidence-v2"
 _FONT_VERSION = f"fonts-{len(discover_font_dirs())}"
 
 
@@ -212,7 +212,10 @@ def render_locked_document(
             edition = read_edition(c_docx, assets_dir, title)
             ast = edition.ast
             if ast.header.integrated_header and "font_size_pt" not in settings.model_fields_set:
-                target_pt = 8.0 if use_ultra else (8.6 if use_compact else 12.0)
+                # Bring the regular answer edition closer to the Word type size
+                # before considering a drastic squeeze for a sparse final page.
+                regular_pt = 11.0 if audience == "teacher" else 12.0
+                target_pt = 8.0 if use_ultra else (8.6 if use_compact else regular_pt)
                 settings = settings.model_copy(update={"font_size_pt": target_pt})
             renderer = TypstPDFRenderer(asset_root=assets_dir)
             try:

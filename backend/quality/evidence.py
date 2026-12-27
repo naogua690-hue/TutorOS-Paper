@@ -11,9 +11,10 @@ from itertools import combinations
 import re
 
 from backend.docx_helpers import _stem_blocks
+from backend.print_rules import parse_explicit_essay_grid
 from backend.math_verify import equation_answer_error, normalize_math
 
-_SCIENCE = {"chemistry", "physics", "science", "zj_science"}
+_SCIENCE = {"chemistry", "physics", "science", "zj_science", "biology"}
 _GROUP = re.compile(r"^(?:实验|试验)?(?:组别|组号|编号|序号|组|次数|代号)$|^(?:实验|试验)$")
 _RESULT = re.compile(r"现象|结果|读数|所需时间|耗时|用时|测得|变化量|产量|生成量|速率|记录值|观察值")
 _MISSING = {"", "—", "-", "/", "?", "？", "未测", "未知", "略"}
@@ -89,7 +90,11 @@ def _comparison(group, q, direction):
     if len(pairs) <= 1:
         return
     rubric = "；".join(q.get("rubric") or [])
-    if re.search(r"任(?:意|选|写|答|举|取|一)|均可|都可|等价|也可|亦可|仅比较|只比较", rubric):
+    # "任写一个控制量" must not exempt an unrelated fixed pair of group labels.
+    selection = [clause for clause in re.split("[；。]", rubric)
+                 if re.search("配对|组合|对照|实验|组别|组号|两组|一组|选组|成对", clause)]
+    if any(re.search(r"任(?:意|选|写|答|举|取|一)|均可|都可|等价|也可|亦可|仅比较|只比较", s)
+           for s in selection):
         return
     if not re.search(r"(?:选|实验|组)[^；。]{0,12}得\s*\d|仅限|唯一", rubric):
         return
@@ -156,11 +161,24 @@ def review_evidence(subject, group, q, direction):
         if subject == "math" and (message := _choice_reason(q)):
             yield "choice_reason_mismatch", "explanation", message
         return
+    if subject == "chinese" and q.get("qtype") == "writing" and q.get("answer_lines") is None:
+        task = direction + "\n" + stem
+        grid = parse_explicit_essay_grid(stem) or parse_explicit_essay_grid(task)
+        targets = re.findall(r"(?<!\d)(\d{2,4})\s*字(?!词|形|符|以内|以下)", task)
+        if (grid and len(targets) == 1 and not re.search(r"不超过|至多|最多|限写|上限|不多于", task)):
+            rows, cols = grid
+            target = int(targets[0])
+            if rows * cols <= target:
+                yield "essay_grid_capacity", "stem", (
+                    f"写作目标为{target}字，指定{rows}行×{cols}格共{rows*cols}格。"
+                    "标题、分段和标点也可能占格，建议多留几行。已保留指定规格。"
+                )
     # Reuse the exact polynomial verifier on the import/save/repair path too.
     # Do not compare a restricted domain, a single requested root or an applied
     # problem against the unrestricted real solution set.
     if (subject == "math" and not q.get("subparts") and not group.get("passage_body")
-            and len(stem) <= 100 and not re.search(r"正根|负根|整数|范围|限制|一个解|其中|大于|小于|取值|[<>≤≥]", direction)
+            and not (group.get("media") or q.get("media"))
+            and len(stem) <= 100 and not re.search(r"正根|负根|整数|范围|限制|一个解|其中|大于|小于|取值|复数|虚数|[<>≤≥]", direction)
             and re.fullmatch(r"\s*(?:请)?解(?:一元[一二]次)?方程\s*[：:]?\s*[$\da-z+\-−=^²{}()（）.×* \t]+\s*[。.]?", stem)
             and stem.count("=") == 1 and stem.count("^") + stem.count("²") <= 3
             and not re.search(r"\^\s*[-({]|\*\*|\d{10}|\^\s*\d\s*\^", stem)

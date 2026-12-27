@@ -257,6 +257,16 @@ class _Writer:
                 continue
             if isinstance(node, s.ParagraphBlock) and node.page_break_before:
                 parts.append("#colbreak(weak: true)" if self.profile.columns > 1 else "#pagebreak(weak: true)")
+            if isinstance(node, s.TableBlock) and node.keep_next:
+                # Native tables have a blank spacer. Carry their last-row keep
+                # into PDF without counting that spacer as the next question.
+                end = index + 1
+                if (end < len(nodes) and isinstance(nodes[end], s.ParagraphBlock)
+                        and not nodes[end].print_role and not nodes[end].inlines):
+                    end += 1
+                parts.append("#block(width: 100%, breakable: false, sticky: true)[" + self.block(node) + "]")
+                skip = end
+                continue
             if (
                 not self.teacher
                 and isinstance(node, s.ParagraphBlock)
@@ -419,7 +429,8 @@ class _Writer:
                 if plain_cap and len(plain_cap) <= 80 and (nxt_is_image_para or isinstance(nxt, s.MediaBlock)):
                     cap_block = self.block(node)
                     img_block = self.block(nxt)
-                    parts.append("#block(width: 100%, breakable: false)[" + cap_block + "\n" + img_block + "]")
+                    sticky = nxt_is_image_para and nxt.keep_next
+                    parts.append(f"#block(width: 100%, breakable: false, sticky: {str(sticky).lower()})[" + cap_block + "\n" + img_block + "]")
                     skip = index + 2
                     continue
                 if plain_cap and len(plain_cap) <= 80 and isinstance(nxt, s.TableBlock) and re.match(r"^(?:图|表)\s*[0-9一二三四五六七八九十]+", plain_cap):

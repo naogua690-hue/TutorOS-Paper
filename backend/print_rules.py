@@ -427,9 +427,21 @@ def is_inline_blank_only_text(text: str) -> bool:
     return True
 
 
+def _single_reaction(q, profile):
+    """A single symbolic response needs writing room, even in a calculation section."""
+    stem = q.get("stem") or ""
+    payload = q.get("payload") or {}
+    return (profile.get("chemistry") and not (q.get("options") or payload.get("subparts") or payload.get("work_lines"))
+            and (q.get("points_value") or 0) <= 3 and len(stem) <= 55
+            and re.fullmatch(r"(?:请)?(?:写出|书写|写下|配平)[^，,；;。？\n]{0,36}化学方程式[。．：:]?", stem)
+            and not re.search(r"计算|解释|说明|分别|各|两|[二三四五六\d]个|过程|步骤|并|推导", stem))
+
+
 def needs_working_prefix(q: dict, kind: str, profile: dict, *, parts: list | None = None, part_text: str | None = None) -> bool:
     """Only emit '解：' working blocks for math/physics calculation/proof solutions, never pure fills or non-calc prompts."""
     if not profile.get("working"):
+        return False
+    if not parts and part_text is None and _single_reaction(q, profile):
         return False
     if kind not in ("solution", "calculation"):
         return False
@@ -473,6 +485,8 @@ def answer_area(q, kind, profile):
         return style, min(60, count) if type(count) is int and count > 0 else default
     if kind == "writing":
         return _writing_lines(q, stem, profile)
+    if kind in ("solution", "calculation", "short_answer") and _single_reaction(q, profile):
+        return "lines", 2
     options = q.get("options") or []
     is_tf = is_true_false_question(q, kind)
     section_title = q.get("section_title") or ""

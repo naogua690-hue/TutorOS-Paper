@@ -97,6 +97,20 @@ def _word_bank_box(doc, line: str, profile: dict) -> None:
     rich_text(p, _native(body_text, profile))
 
 
+def compact_data_passage(text):
+    """Bound the setup and data together. Leave long sources and multiline cells in flow."""
+    if not text or len(text) > 480 or "|" not in text:
+        return False
+    blocks = list(_stem_blocks(text))
+    if not blocks or isinstance(blocks[-1], str) or any(not isinstance(b, str) for b in blocks[:-1]):
+        return False
+    header, rows = blocks[-1]
+    return (2 <= len(header) <= 6 and 1 <= len(rows) <= 6
+            and sum(b.count("\n") + 1 for b in blocks[:-1]) <= 5
+            and all(len(cell) <= 22 for cell in header)
+            and all(len(cell) <= 10 for row in rows for cell in row))
+
+
 def _passage(doc, body: str, title: str, kind: str, index: int, first: int, profile: dict, q_count: int = 0, show_label: bool = True, keep_with_questions: bool = False) -> None:
     body = unescape_literal_newlines(body)
     if kind == "reading" and show_label:
@@ -133,7 +147,13 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
         for b_idx, blk in enumerate(blocks):
             if not isinstance(blk, str):
                 columns, data = blk
-                table(doc, columns, data, [min(4.2, 17 / max(1, len(columns)))] * len(columns), centered=True)
+                linked = keep_with_questions and b_idx == len(blocks) - 1 and compact_data_passage(body)
+                grid = table(doc, columns, data, [min(4.2, 17 / max(1, len(columns)))] * len(columns),
+                             centered=True, compact=linked)
+                if linked:
+                    for cell in grid.rows[-1].cells:
+                        cell.paragraphs[-1].paragraph_format.keep_with_next = True
+                    doc.paragraphs[-1].paragraph_format.keep_with_next = True  # spacer
                 continue
             lines_in_blk = [s.strip() for s in blk.splitlines() if s.strip()]
             next_is_table = b_idx + 1 < len(blocks) and not isinstance(blocks[b_idx + 1], str)

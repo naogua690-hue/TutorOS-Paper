@@ -78,6 +78,11 @@ test("only aligned multipart answers can be repaired, with evidence for this que
   assert.deepEqual(revised.answers,[]);
   assert.deepEqual(revised.subparts.map(p=>p.answers),[["修订甲"],["修订乙"]]);
   assert.deepEqual(answerLines(revised),candidate.answers);
+  const labelled=structuredClone(q);
+  labelled.subparts[0].answers=["（2）错位"];
+  assert.ok(!canEditAnswers(labelled));
+  labelled.subparts[0].answers=["（1）甲"];
+  assert.equal(answerLines(labelled)[0],"（1）甲");
   q.subparts[1].points_value=3;
   assert.throws(()=>applyRepair(doc,nested,patch),/变化/);
 });

@@ -225,12 +225,14 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
             numbered = explicit is not None and re.match(r"^\d+[.．、]\s*\D", criterion_raw)
             if not numbered:
                 if not hide_auto_points and (explicit is None or explicit == Decimal(str(step["points"]))):
-                    sub.add_run(f"{step['points']:g} 分　").bold = True
-                    suffix = re.search(r"[，,]\s*得\s*(\d+(?:\.\d+)?)\s*分[。.]?$", criterion_raw)
-                    if not suffix and not is_writing:
+                    suffix = re.search(r"[，,]?\s*(?<![获赢未不少])可?得\s*(\d+(?:\.\d+)?)\s*分(?=[。.]?$|[，,]\s*共\s*\d+(?:\.\d+)?\s*分[。.]?$)", criterion_raw)
+                    if not suffix:
                         suffix = re.search(r"[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)][。.]?$", criterion_raw)
                     if suffix and suffix.start() and Decimal(suffix[1]) == Decimal(str(step["points"])):
-                        criterion_raw = criterion_raw[:suffix.start()]
+                        criterion_raw = criterion_raw[:suffix.start()] + criterion_raw[suffix.end():].rstrip("。.")
+                        sub.add_run(f"{step['points']:g} 分　").bold = True
+                    elif explicit is None:
+                        sub.add_run(f"{step['points']:g} 分　").bold = True
                 else:
                     sub.add_run("•　").bold = True
             rich_text(sub, _native(criterion_raw, profile))

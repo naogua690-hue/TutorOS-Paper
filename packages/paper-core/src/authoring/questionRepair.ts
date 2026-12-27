@@ -38,7 +38,10 @@ const partLabel = /^[（(]\s*(\d{1,2})\s*[）)]\s*/;
 // Never merge answers from two different storage locations or guess multi-blank alignment.
 export function canEditAnswers(q: Question) {
   if (!q.subparts.length) return true;
-  if (q.subparts.some(p=>p.answers.length)) return !q.answers.length && q.subparts.every(p=>p.answers.length<=1);
+  if (q.subparts.some(p=>p.answers.length)) return !q.answers.length && q.subparts.every((p,i)=>{
+    const label = partLabel.exec(p.answers[0] ?? "");
+    return p.answers.length<=1 && (!label || Number(label[1])===i+1);
+  });
   return !q.answers.length || (q.answers.length===q.subparts.length && q.answers.every((a,i)=>{
     const label = partLabel.exec(a);
     return !label || Number(label[1])===i+1;
@@ -47,7 +50,7 @@ export function canEditAnswers(q: Question) {
 
 export function answerLines(q: Question): string[] {
   if (!q.subparts.length || !canEditAnswers(q)) return q.answers;
-  return q.subparts.map((p,i)=>"（"+(i+1)+"）"+(q.answers[i]?.replace(partLabel,"") ?? p.answers[0] ?? ""));
+  return q.subparts.map((p,i)=>"（"+(i+1)+"）"+(q.answers[i]?.replace(partLabel,"") ?? p.answers[0]?.replace(partLabel,"") ?? ""));
 }
 
 function applyAnswers(q: Question, lines: string[]) {
@@ -62,7 +65,9 @@ function applyAnswers(q: Question, lines: string[]) {
     return value;
   });
   if (q.subparts.some(p=>p.answers.length)) {
-    q.subparts.forEach((part,i)=>{ part.answers=[values[i]]; });
+    q.subparts.forEach((part,i)=>{
+      part.answers=[partLabel.test(part.answers[0] ?? "") ? lines[i] : values[i]];
+    });
   } else q.answers=lines;
 }
 

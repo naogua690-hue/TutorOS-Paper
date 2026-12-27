@@ -35,6 +35,8 @@ def test_control_pair_scope_is_advisory_and_uses_actual_rows():
     assert "甲与乙、甲与丙、乙与丙" in found["message"] and "丁" not in found["message"]
     assert "零值" in found["message"] and found["entity_id"] == q["id"]
     assert not plan_export(doc)["unready_items"] and doc == original
+    q["rubric"][-1] = "控制量任写一个得1分。"
+    assert issues(doc, "control_pair_scope")
     q["rubric"] = ["同种材料且温度相同的任一有效组合得3分"]
     assert not issues(doc, "control_pair_scope")
     q["answers"] = ["乙", "丁"]
@@ -143,3 +145,79 @@ def test_plain_criteria_do_not_invent_point_values_and_bands_keep_their_descript
     ranked = draft("chinese", "写一段文字。", "略。", rubric="一档（2—3分）：主题明确；叙述流畅；二档（0—1分）：偏题；表意不清")
     text = teacher(ranked)
     assert "主题明确；叙述流畅" in text and "偏题；表意不清" in text
+
+
+def test_data_passage_carries_across_both_print_paths_without_teacher_leakage(tmp_path):
+    import io
+    from docx import Document
+    from backend.render_word import render_word_bytes
+    from backend.to_material import to_material
+    from backend.word_edition import read_edition
+    doc, group, q = table_task()
+    group["passage_body"] = "本次实验均使用同一仪器。"
+    next_q = copy.deepcopy(q)
+    next_q.update(id="next", stem="选取两组，说明理由。", answers=["另一个答案。"])
+    group["questions"].append(next_q)
+    for audience in ("teacher", "student", "teacher_quick"):
+        raw = render_word_bytes(to_material(doc, audience), audience)
+        word = Document(io.BytesIO(raw))
+        if audience == "teacher_quick":
+            assert not word.tables
+            continue
+        assert len(word.tables) == 1
+        assert all(c.paragraphs[0].paragraph_format.keep_with_next for c in word.tables[0].rows[-1].cells)
+        ast = read_edition(raw, tmp_path).ast.sections[0].children
+        linked, = [n for n in ast if n.type == "table"]
+        assert linked.keep_next and linked.rows[-1][0].align == "center"
+        text = "".join(p.text for p in word.paragraphs)
+        assert "同一仪器" in text
+        assert ("另一个答案" in text) == (audience == "teacher")
+        if audience == "student":
+            first = next(p for p in word.paragraphs if "探究长度" in p.text)
+            assert first.paragraph_format.keep_with_next
+    group["media"][0]["rows"] *= 3
+    assert "同一仪器" not in teacher(doc)
+
+
+def test_symbolic_response_does_not_inherit_calculation_working_space():
+    from backend.print_rules import answer_area, print_profile
+    q = dict(section_title="综合计算题", points_value=2, stem="写出反应的化学方程式。")
+    profile = print_profile("chemistry")
+    assert answer_area(q, "calculation", profile) == ("lines", 2)
+    assert answer_area(dict(q, answer_area={"kind": "lines", "lines": 7}), "calculation", profile) == ("lines", 7)
+    for stem in ("写出反应的化学方程式并计算产量。", "分别写出两种反应的化学方程式。", "计算生成物质量。"):
+        mode, rows = answer_area(dict(q, stem=stem), "calculation", profile)
+        assert mode == "working" and rows >= 4
+
+
+def test_author_allocations_are_printed_only_once():
+    doc = draft("chemistry", "说明依据。", "甲。", rubric="选对得1分。；阐明理由可得2分。")
+    assert "1 分　选对\n2 分　阐明理由" in teacher(doc)
+
+
+def test_explicit_grid_capacity_warning_never_changes_requested_cells():
+    from backend.print_rules import answer_area, print_profile
+    text = "标题：练笔\n大题：作文 | writing | 20\n1. 写一篇短文，240字左右。每行20格，共12行。\n答案：略。"
+    doc = parse_paste_text(text, subject_id="chinese")["draft"]
+    q = doc["sections"][0]["groups"][0]["questions"][0]
+    assert "240格" in issues(doc, "essay_grid_capacity")[0]["message"]
+    assert answer_area(q, "writing", print_profile("chinese")) == ("essay_grid", 12)
+    assert not plan_export(doc)["unready_items"]
+    for stem in ("240字以内，每行20格，共12行。", "约240字，每行20格，共15行。", "不少于240字。"):
+        q["stem"] = stem
+        assert not issues(doc, "essay_grid_capacity")
+
+
+def test_long_answer_mentions_are_not_standalone_keys_but_copied_sentences_still_surface():
+    shared = "老桥边的风"
+    sentence = shared + "，把摊位上的纸风车吹得飞快，孩子们追着风车跑过小巷。"
+    def paper(kind, answer):
+        raw = (f"标题：阅读与表达\n大题：阅读 | reading | 3\n材料：\n{sentence}\n材料结束\n"
+               f"1. 分析“{shared}”的作用。\n答案：引出故事。\n组结束\n"
+               f"大题：表达 | {kind} | 4\n2. 描绘一个场面。\n答案：{answer}")
+        return parse_paste_text(raw, subject_id="chinese")["draft"]
+    essay = shared + "，让我想起很多年前的事情。我和姐姐只要背上书包，就比赛谁先跑过那段长长的石板路。雨天我们会慢下来。"
+    assert not issues(paper("writing", essay), "cross_question_leak")
+    assert not any("关键词" in w["message"] for w in issues(paper("short_answer", essay), "cross_question_leak"))
+    assert issues(paper("writing", essay + sentence), "cross_question_leak")
+    assert issues(paper("short_answer", shared), "cross_question_leak")

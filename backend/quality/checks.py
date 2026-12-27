@@ -649,6 +649,11 @@ def check_paper(
             # Also check the full answer normalized
             candidates = [ans, *clauses]
             min_cjk = 4 if is_dictation else 5
+            if not is_dictation and "writing" in (qm["qtype"], qm["sec_type"]) and _cjk_len(ans) >= 40:
+                # A common phrase in a model essay is not an answer key. Keep
+                # substantial overlap visible, including entire copied sentences.
+                candidates = [ans, *re.split(r"[。！？\n]+", ans), *clauses]
+                min_cjk = 16
             for cand in candidates:
                 c_norm = _norm_leak_text(cand)
                 if not c_norm or c_norm in _GENERIC_STOP_ANSWERS:
@@ -722,6 +727,9 @@ def check_paper(
             later_tokens = [
                 tok.strip()
                 for ans in later_answers
+                # Splitting a long argument at every comma turns incidental
+                # names into stand-alone answers. Short keys and lists still count.
+                if _cjk_len(ans) <= 32 or _DICTATION_HINT_RE.search(later["stem"])
                 for tok in re.split(r"[；;。，,、|\n]+", ans)
                 if tok.strip()
             ]
