@@ -13,6 +13,7 @@ from backend.parsing.grammar import (
     _FENCE_RE,
     _GROUP_END_RE,
     _IMAGE_RE,
+    _MINUTES_RE,
     _NON_CONTINUATION_LINE_RE,
     _OPTION_RE,
     _PAPER_END_RE,
@@ -58,6 +59,7 @@ def parse_paste_text(
 
     lines = _line_spans(raw_source)
     title = ""
+    explicit_minutes: int | None = None
     sections: list[dict[str, Any]] = []
     unparsed_blocks: list[dict[str, Any]] = []
     parse_warnings: list[dict[str, Any]] = []
@@ -71,6 +73,7 @@ def parse_paste_text(
     current_shared_group: dict[str, Any] | None = None
     current_question: dict[str, Any] | None = None
     current_q_fields: set[str] = set()
+    answer_is_essay = False
     active_target: str | None = None  # "stem" | "subpart" | "option" | "answer" | "explanation" | "rubric" | "direction"
     last_entity_id: str | None = None
     pending_word_bank_line: str | None = None
@@ -107,12 +110,13 @@ def parse_paste_text(
         return current_section
 
     def finalize_question() -> None:
-        nonlocal current_question, current_q_fields, active_target, part_seq
+        nonlocal current_question, current_q_fields, answer_is_essay, active_target, part_seq
         part_seq = finish_question(
             current_question, current_section, part_seq, source_id, parse_warnings, unparsed_blocks,
         )
         current_question = None
         current_q_fields = set()
+        answer_is_essay = False
         active_target = None
 
     i = 0
@@ -214,6 +218,16 @@ def parse_paste_text(
                 add_unparsed(start, end, "试卷正文中出现额外的标题行")
             else:
                 title = m.group(1).strip()
+            active_target = None
+            i += 1
+            continue
+
+        # 1b. Duration line: 时长：N 分钟
+        m = _MINUTES_RE.match(stripped)
+        if m and not sections:
+            parsed_min = int(m.group(1))
+            if 0 < parsed_min <= 600 and explicit_minutes is None:
+                explicit_minutes = parsed_min
             active_target = None
             i += 1
             continue
@@ -403,7 +417,7 @@ def parse_paste_text(
         # 6. Question start: 1. / 1． / 1、
         m = _QUESTION_RE.match(stripped)
         if m:
-            if active_target == "rubric" and current_question is not None and current_question["qtype"] == "writing":
+            if active_target == "rubric" and current_question is not None:
                 item_no = int(m.group(1))
                 last_qno = seen_q_numbers[-1] if seen_q_numbers else 0
                 if (
@@ -674,20 +688,23 @@ def parse_paste_text(
                 re.match(r"^(?:参考范文|范文)\s*[:：]", stripped)
                 and (
                     "answer" not in current_q_fields
-                    or (
-                        current_question["qtype"] == "writing"
-                        and (
-                            not current_question["answers"]
-                            or bool(re.match(r"^(?:评分(?:要点|标准|细则)|采分点)", str(current_question["answers"][0]).strip()))
-                        )
-                    )
+                    or not current_question["answers"]
+                    or bool(re.match(r"^(?:评分(?:要点|标准|细则)|采分点)", str(current_question["answers"][0]).strip()))
                 )
             ):
                 essay_head = m.group(1).strip()
                 current_question["answers"] = [essay_head] if essay_head else []
                 current_q_fields.add("answer")
+                answer_is_essay = True
                 current_question["span"]["end"] = end
                 active_target = "answer"
+            elif (
+                "answer" in current_q_fields
+                and not m.group(1).strip()
+                and current_question["answers"]
+            ):
+                current_question["span"]["end"] = end
+                active_target = None
             elif (
                 current_question["qtype"] == "writing"
                 and "answer" not in current_q_fields
@@ -814,18 +831,31 @@ def parse_paste_text(
                 i += 1
                 continue
 
-        # 10e. Unindented multiline writing model essay continuation
+        # 10e. Unindented multiline essay answer / explanation continuation (order-independent)
         if (
             current_question is not None
             and active_target == "answer"
-            and current_question["qtype"] == "writing"
-            and "explanation" not in current_q_fields
+            and (current_question["qtype"] == "writing" or answer_is_essay)
             and not _NON_CONTINUATION_LINE_RE.match(stripped)
         ):
             if current_question["answers"]:
                 current_question["answers"][-1] = f"{current_question['answers'][-1]}\n{stripped}"
             else:
                 current_question["answers"].append(stripped)
+            current_question["span"]["end"] = end
+            i += 1
+            continue
+
+        if (
+            current_question is not None
+            and active_target == "explanation"
+            and not _NON_CONTINUATION_LINE_RE.match(stripped)
+        ):
+            current_question["explanation"] = (
+                f"{current_question['explanation']}\n{stripped}"
+                if current_question["explanation"]
+                else stripped
+            )
             current_question["span"]["end"] = end
             i += 1
             continue
@@ -875,4 +905,5 @@ def parse_paste_text(
     return build_result(
         raw_source, title, sections, seen_q_numbers, parse_warnings, unparsed_blocks,
         subject_id, preset, show_binding_line, source_id, entry,
+        explicit_minutes=explicit_minutes,
     )

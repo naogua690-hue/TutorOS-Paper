@@ -199,7 +199,8 @@ def read_edition(raw,assets,title=""):
         role = ""
         if element.tag == qn("w:tbl") and printed and getattr(Table(element, doc).style, "style_id", "") == "TOSEssay":
             grid = Table(element, doc)
-            writing_rows = [tr for tr in grid._tbl.tr_lst if len(tr.tc_lst) == ESSAY_COLUMNS_DEFAULT]
+            col_count = len(grid.columns) if len(grid.columns) > 0 else ESSAY_COLUMNS_DEFAULT
+            writing_rows = [tr for tr in grid._tbl.tr_lst if len(tr.tc_lst) == col_count]
             row_count = len(writing_rows) if writing_rows else len(grid.rows)
             row_h_mm = 7.0
             try:
@@ -213,11 +214,11 @@ def read_edition(raw,assets,title=""):
                 row_h_mm = 7.0
             child = schema.TableBlock(
                 essay_rows=row_count,
-                essay_columns=ESSAY_COLUMNS_DEFAULT,
+                essay_columns=col_count,
                 essay_cell_mm=max(1.0, min(15.0, row_h_mm)),
                 essay_start_cells=essay_cells_cursor,
             )
-            essay_cells_cursor += row_count * ESSAY_COLUMNS_DEFAULT
+            essay_cells_cursor += row_count * col_count
             children.append(child)
             bindings[id(child)] = (element, child.model_dump())
             continue

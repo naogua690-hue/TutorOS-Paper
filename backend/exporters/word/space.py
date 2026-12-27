@@ -25,8 +25,9 @@ def _set_cell_borders(cell, *, top=None, bottom=None, left="none", right="none")
     tcPr.append(borders)
 
 
-def _essay_grid(doc, rows: int, cell_mm: float, *, start_cells: int = 0) -> None:
-    grid = doc.add_table(rows=0, cols=ESSAY_COLUMNS, style="TOSEssay")
+def _essay_grid(doc, rows: int, cell_mm: float, *, start_cells: int = 0, cols: int = ESSAY_COLUMNS) -> None:
+    col_count = max(1, min(40, int(cols or ESSAY_COLUMNS)))
+    grid = doc.add_table(rows=0, cols=col_count, style="TOSEssay")
     grid.alignment = WD_TABLE_ALIGNMENT.CENTER
     grid.autofit = False
     tblPr = grid._tbl.tblPr
@@ -46,7 +47,7 @@ def _essay_grid(doc, rows: int, cell_mm: float, *, start_cells: int = 0) -> None
         row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
         for cell in row.cells:
             cell.width = Mm(cell_mm)
-        total_cells = start_cells + r_idx * ESSAY_COLUMNS
+        total_cells = start_cells + r_idx * col_count
         show_mark = total_cells % 200 == 0 or (start_cells == 0 and rows <= 16 and total_cells == 100)
         if show_mark:
             m_row = grid.add_row()

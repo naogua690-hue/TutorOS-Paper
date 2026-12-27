@@ -198,10 +198,73 @@ def _parse_count(token):
     return None
 
 
+_EXPLICIT_GRID_ROW_COL_RE = re.compile(
+    r"每行\s*(\d{1,2})\s*格\s*[，,、；;\s]*(?:共|合计|计)?\s*(\d{1,2})\s*行"
+)
+_EXPLICIT_GRID_COL_ROW_RE = re.compile(
+    r"(?:共|合计|计)?\s*(\d{1,2})\s*行\s*[，,、；;\s]*每行\s*(\d{1,2})\s*格"
+)
+_EXPLICIT_GRID_MULT_RE = re.compile(
+    r"(\d{1,2})\s*[×xX*]\s*(\d{1,2})\s*(?:个)?(?:作文)?方?格"
+)
+_EXPLICIT_GRID_TOTAL_RE = re.compile(
+    r"(?:合计|总计|共)\s*(\d{2,4})\s*(?:个)?(?:作文)?方?格"
+)
+
+
+def parse_explicit_essay_grid(text: str) -> tuple[int, int] | None:
+    """Return (rows, cols) when text explicitly declares a writing grid specification."""
+    s = str(text or "")
+    if not s:
+        return None
+    m = _EXPLICIT_GRID_ROW_COL_RE.search(s)
+    if m:
+        cols, rows = int(m.group(1)), int(m.group(2))
+        if 1 <= cols <= 40 and 1 <= rows <= 60:
+            return rows, cols
+    m = _EXPLICIT_GRID_COL_ROW_RE.search(s)
+    if m:
+        rows, cols = int(m.group(1)), int(m.group(2))
+        if 1 <= cols <= 40 and 1 <= rows <= 60:
+            return rows, cols
+    m = _EXPLICIT_GRID_MULT_RE.search(s)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        if 1 <= a <= 40 and 1 <= b <= 60:
+            # Prefer ESSAY_COLUMNS (20) as column count when ambiguous.
+            if a == ESSAY_COLUMNS:
+                return b, a
+            if b == ESSAY_COLUMNS:
+                return a, b
+            return b, a
+    m = _EXPLICIT_GRID_TOTAL_RE.search(s)
+    if m:
+        total = int(m.group(1))
+        if 20 <= total <= 1200:
+            return max(1, min(60, ceil(total / ESSAY_COLUMNS))), ESSAY_COLUMNS
+    return None
+
+
+def essay_grid_spec(q, stem, profile, fallback_rows: int = ESSAY_ROWS) -> tuple[int, int]:
+    """Single source of truth for essay grid (rows, cols)."""
+    section_title = q.get("section_title") or "" if isinstance(q, dict) else ""
+    direction = q.get("student_direction") or "" if isinstance(q, dict) else ""
+    combined = f"{section_title}\n{direction}\n{stem}"
+    explicit = parse_explicit_essay_grid(stem) or parse_explicit_essay_grid(combined)
+    if explicit is not None:
+        return explicit
+    return max(1, min(60, int(fallback_rows or ESSAY_ROWS))), ESSAY_COLUMNS
+
+
 def _writing_lines(q, stem, profile):
     section_title = q.get("section_title") or ""
     direction = q.get("student_direction") or ""
     combined = f"{section_title}\n{direction}\n{stem}"
+    if profile.get("numbered_paragraphs"):
+        explicit_grid = parse_explicit_essay_grid(stem) or parse_explicit_essay_grid(combined)
+        if explicit_grid is not None:
+            exp_rows, _exp_cols = explicit_grid
+            return "essay_grid", exp_rows
     word_pat = r"(\d{1,4})\s*(个?单词|词|words?|字)"
     matches = re.findall(word_pat, stem, re.I) or re.findall(word_pat, combined, re.I)
     if matches:

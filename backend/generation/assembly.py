@@ -419,6 +419,18 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
             if section.get("passage"):
                 lines.append("组结束")
         if number:
+            minutes = target.get("minutes")
+            if not (type(minutes) is int and 0 < minutes <= 600) and raw_req:
+                from backend.print_rules import extract_duration_minutes
+                minutes = extract_duration_minutes(raw_req)
+            if not (type(minutes) is int and 0 < minutes <= 600):
+                minutes = _estimate_unpack_minutes(sections)
+            if type(minutes) is int and 0 < minutes <= 600:
+                from backend.print_rules import extract_duration_minutes
+                head_end = next((idx for idx, ln in enumerate(lines) if ln.startswith("大题：")), len(lines))
+                if extract_duration_minutes("\n".join(lines[:head_end])) is None:
+                    insert_at = 1 if lines and lines[0].startswith("标题：") else 0
+                    lines.insert(insert_at, f"时长：{minutes} 分钟")
             result = {"text": "\n".join(lines)}
             prior = limits.get("priorPassages") if isinstance(limits, dict) else None
             if isinstance(prior, str) and prior and limits.get("fragment") is True:
@@ -440,12 +452,6 @@ def assemble(raw, limits=None, *, render_diagram, raw_requirement="", save_asset
                     requested = confirmed
                 if isinstance(requested, (int, float)) and requested > 0 and abs(requested - actual) > 0.001:
                     warnings.append(f"目标为 {requested:g} {unit}，实际为 {actual:g} {unit}。")
-            minutes = target.get("minutes")
-            if not (type(minutes) is int and 0 < minutes <= 600) and raw_req:
-                from backend.print_rules import extract_duration_minutes
-                minutes = extract_duration_minutes(raw_req)
-            if not (type(minutes) is int and 0 < minutes <= 600):
-                minutes = _estimate_unpack_minutes(sections)
             result["minutes"] = minutes
             # Soft workload sanity warning (non-blocking).
             essay_words = 0

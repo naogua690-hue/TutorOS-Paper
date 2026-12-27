@@ -173,8 +173,10 @@ def _student(doc, image_resolver, no, q, score, kind, profile, *, direction="", 
     if area == "essay_grid":
         if chain:
             chain[-1].paragraph_format.space_after = Pt(max(8, profile.get("gap_pt", 4)))
-        height = essay_cell_mm(stem, direction, profile, lines)
-        _essay_grid(doc, lines, height, start_cells=0)
+        from backend.print_rules import essay_grid_spec
+        grid_rows, grid_cols = essay_grid_spec(q, stem, profile, fallback_rows=lines)
+        height = essay_cell_mm(stem, direction, profile, grid_rows)
+        _essay_grid(doc, grid_rows, height, start_cells=0, cols=grid_cols)
     elif area in ("working", "lines") and (not parts or not short):
         _space(doc, lines, working=area == "working")
         if closing:

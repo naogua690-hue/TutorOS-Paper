@@ -63,6 +63,7 @@ export const SECTION_TYPE_ALIASES: Record<string, string> = {
 };
 
 export const TITLE_RE = /^标题\s*[:：]\s*(.*)$/;
+export const MINUTES_RE = /^(?:限时|考试时长|时长|建议用时|用时)\s*[:：]\s*(\d{1,3})\s*(?:分钟|min(?:utes?)?)\s*$/i;
 export const SECTION_RE = /^大题\s*[:：]\s*(.*)$/;
 export const DIRECTION_RE = /^说明\s*[:：]\s*(.*)$/;
 export const PASSAGE_START_RE = /^材料\s*[:：]\s*(.*)$/;

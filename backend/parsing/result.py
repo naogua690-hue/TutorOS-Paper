@@ -8,6 +8,7 @@ from typing import Any
 def build_result(
     raw_source, title, sections, seen_q_numbers, parse_warnings, unparsed_blocks,
     subject_id, preset, show_binding_line, source_id, entry,
+    *, explicit_minutes: int | None = None,
 ) -> dict[str, Any]:
     # Check question number discontinuity (warn only, never fabricate skipped questions)
     if len(seen_q_numbers) >= 2:
@@ -37,7 +38,11 @@ def build_result(
             meta["grade"] = m_grade.group(0)
     raw_head = re.split(r"(?m)^\s*1\s*[.．、]", raw_source, maxsplit=1)[0]
     from backend.print_rules import extract_duration_minutes
-    detected_minutes = extract_duration_minutes(f"{title}\n{raw_head}")
+    detected_minutes = (
+        explicit_minutes
+        if type(explicit_minutes) is int and 0 < explicit_minutes <= 600
+        else extract_duration_minutes(f"{title}\n{raw_head}")
+    )
     if detected_minutes is not None:
         meta["minutes"] = detected_minutes
 

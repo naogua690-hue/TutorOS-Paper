@@ -67,6 +67,7 @@ _SECTION_TYPE_ALIASES = {
     "综合": "general",
 }
 _TITLE_RE = re.compile(r"^标题\s*[:：]\s*(.*)$")
+_MINUTES_RE = re.compile(r"^(?:限时|考试时长|时长|建议用时|用时)\s*[:：]\s*(\d{1,3})\s*(?:分钟|min(?:utes?)?)\s*$", re.I)
 _SECTION_RE = re.compile(r"^大题\s*[:：]\s*(.*)$")
 _DIRECTION_RE = re.compile(r"^说明\s*[:：]\s*(.*)$")
 _PASSAGE_START_RE = re.compile(r"^材料\s*[:：]\s*(.*)$")

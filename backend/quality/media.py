@@ -16,7 +16,9 @@ _FIG_REF_RE = re.compile(
     r"|见下图|看(?:线段|实物)?图列式|看图计算|观察下图"
     r"|根据下?图"
     r"|右图|左图"
-    r"|图\s*[甲乙丙丁\d]+\s*(?:所示|中|为))"
+    r"|图\s*[甲乙丙丁\d]+\s*(?:所示|中|为)"
+    r"|(?:时间轴|示意图|柱状图|折线图|流程图|结构图|分布图|坐标图|函数图像?|图示)(?:如下|如图所示|如图)"
+    r"|见(?:时间轴|示意图|柱状图|折线图|流程图|结构图))"
 )
 _NO_DIAGRAM_NEGATION_RE = re.compile(
     r"(?:无[须需](?:额外)?(?:配图|插图|附图|画图|看图|参考图)"
@@ -26,6 +28,15 @@ _NO_DIAGRAM_NEGATION_RE = re.compile(
     r"|纯文字(?:描述)?(?:无[须需]|不)配图"
     r"|不依赖(?:配图|图示))"
 )
+_TIMELINE_ONLY_REF_RE = re.compile(r"(?:时间轴(?:如下|如图所示|如图)|见时间轴)")
+_TIMELINE_ENTRY_RE = re.compile(r"(?:\d{3,4}\s*年[^\n]{0,40}(?:[→—\-–]{1,3}|->)|[→⟶⇒])")
+
+
+def _has_inline_text_timeline(text: str) -> bool:
+    s = str(text or "")
+    if not s:
+        return False
+    return len(_TIMELINE_ENTRY_RE.findall(s)) >= 2
 
 
 def _stem_requires_diagram(text: str) -> bool:
@@ -33,7 +44,13 @@ def _stem_requires_diagram(text: str) -> bool:
     s = str(text or "")
     if not s or _NO_DIAGRAM_NEGATION_RE.search(s):
         return False
-    return bool(_FIG_REF_RE.search(s))
+    if not _FIG_REF_RE.search(s):
+        return False
+    # If the only visual reference is a timeline and an inline text timeline is present, do not flag.
+    non_timeline = _TIMELINE_ONLY_REF_RE.sub("", s)
+    if non_timeline != s and not _FIG_REF_RE.search(non_timeline) and _has_inline_text_timeline(s):
+        return False
+    return True
 
 
 _TABLE_REF_RE = re.compile(

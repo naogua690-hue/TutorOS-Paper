@@ -9,6 +9,7 @@ export function buildResult(
   parseWarnings: ParseWarning[], unparsedBlocks: UnparsedBlock[], subjectId: string,
   preset: "a4_1" | "b4_2", showBindingLine: boolean, sourceId: string,
   entry: NonNullable<ParsePasteOptions["entry"]>,
+  explicitMinutes?: number,
 ): ParsePasteResult {
   if (seenQNumbers.length >= 2) {
     const startNo = seenQNumbers[0];
@@ -40,7 +41,10 @@ export function buildResult(
 
   const inferredGrade = title ? gradeFromTitle(title) : undefined;
   const headerSlice = `${title}\n${rawSource.split(/^\s*1\s*[.．、]/m)[0] ?? ""}`;
-  const inferredMinutes = extractDurationMinutes(headerSlice);
+  const inferredMinutes =
+    typeof explicitMinutes === "number" && explicitMinutes > 0 && explicitMinutes <= 600
+      ? explicitMinutes
+      : extractDurationMinutes(headerSlice);
   const draft: PaperDocument = {
     schema_version: "1.0",
     meta: {

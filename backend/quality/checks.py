@@ -313,6 +313,79 @@ def check_paper(
                 if pts_warn:
                     add_issue("warning", "score_check", qid, "points_value", f"第 {q_no} 题：{pts_warn}", q_no, grp_id)
 
+                # Subpart score sum vs question points mismatch check (split subparts or inline subparts in stem)
+                if pts is not None and pts > 0:
+                    sp_pts_list: list[Decimal] = []
+                    all_sp_have_pts = len(subparts) >= 2
+                    for sp in subparts:
+                        raw_sp_pts = sp.get("points_value")
+                        if raw_sp_pts is None or raw_sp_pts == "":
+                            all_sp_have_pts = False
+                            break
+                        try:
+                            sp_pts_list.append(Decimal(str(raw_sp_pts)))
+                        except Exception:
+                            all_sp_have_pts = False
+                            break
+                    if all_sp_have_pts and sp_pts_list:
+                        sp_sum = sum(sp_pts_list, Decimal("0"))
+                        if abs(sp_sum - pts) > Decimal("0.01"):
+                            add_issue(
+                                "warning",
+                                "subpart_score_sum_mismatch",
+                                qid,
+                                "points_value",
+                                f"第 {q_no} 题：已拆分小问分值之和（{sp_sum:g} 分）与本题分值（{pts:g} 分）不一致，请核对。",
+                                q_no,
+                                grp_id,
+                            )
+                    elif not subparts and stem:
+                        inline_parts = list(re.finditer(r"[（(]\s*(\d{1,2})\s*[）)]", stem))
+                        inline_nums = [int(pm.group(1)) for pm in inline_parts]
+                        if len(inline_parts) >= 2 and inline_nums[0] == 1 and inline_nums == list(range(1, len(inline_nums) + 1)):
+                            seg_scores: list[Decimal | None] = []
+                            rubric_joined = "\n".join(str(r) for r in (q.get("rubric") or []))
+                            for p_idx, pm in enumerate(inline_parts):
+                                seg_start = pm.end()
+                                seg_end = inline_parts[p_idx + 1].start() if p_idx + 1 < len(inline_parts) else len(stem)
+                                seg_text = stem[seg_start:seg_end]
+                                sm = re.search(r"[（(\[【]\s*(\d+(?:\.\d+)?)\s*分\s*[）)\]】]", seg_text)
+                                if sm:
+                                    seg_scores.append(Decimal(sm.group(1)))
+                                elif p_idx == len(inline_parts) - 1 and rubric_joined:
+                                    rm = re.search(
+                                        rf"第\s*[（(]?\s*{inline_nums[p_idx]}\s*[）)]?\s*问\s*[:：]?\s*(\d+(?:\.\d+)?)\s*分",
+                                        rubric_joined,
+                                    )
+                                    seg_scores.append(Decimal(rm.group(1)) if rm else None)
+                                else:
+                                    seg_scores.append(None)
+                            known_scores = [x for x in seg_scores if x is not None]
+                            if len(known_scores) == len(seg_scores):
+                                inline_sum = sum(known_scores, Decimal("0"))
+                                if abs(inline_sum - pts) > Decimal("0.01"):
+                                    add_issue(
+                                        "warning",
+                                        "subpart_score_sum_mismatch",
+                                        qid,
+                                        "points_value",
+                                        f"第 {q_no} 题：题干显式小问分值之和（{inline_sum:g} 分）与本题分值（{pts:g} 分）不一致，请核对。",
+                                        q_no,
+                                        grp_id,
+                                    )
+                            elif len(known_scores) >= 2:
+                                partial_sum = sum(known_scores, Decimal("0"))
+                                if partial_sum > pts + Decimal("0.01"):
+                                    add_issue(
+                                        "warning",
+                                        "subpart_score_sum_mismatch",
+                                        qid,
+                                        "points_value",
+                                        f"第 {q_no} 题：题干已标注小问分值之和（至少 {partial_sum:g} 分）超过本题分值（{pts:g} 分），请核对。",
+                                        q_no,
+                                        grp_id,
+                                    )
+
                 # Subjective / material question scoring-point consistency check (non-blocking warning)
                 if subparts and len(answers) > 1 and len(answers) != len(subparts) and not all(p.get("answers") for p in subparts):
                     add_issue(
@@ -856,6 +929,20 @@ def check_paper(
                     qm["q_no"],
                     qm["grp_id"],
                 )
+
+    # Declared total score vs computed total score mismatch check
+    meta_title = str((doc.get("meta") or {}).get("title") or "")
+    m_declared = re.search(r"(?:满分|总分|卷面总分)\s*(\d+(?:\.\d+)?)\s*分", meta_title)
+    if m_declared and total_score > 0:
+        declared_total = Decimal(m_declared.group(1))
+        if declared_total >= 5 and abs(declared_total - total_score) > Decimal("0.01"):
+            add_issue(
+                "warning",
+                "declared_total_score_mismatch",
+                "paper",
+                "total_score",
+                f"卷头声明满分 {declared_total:g} 分，但全卷实算总分为 {total_score:g} 分，相差 {abs(declared_total - total_score):g} 分，请核对。",
+            )
 
     errors = [i for i in issues if i["level"] == "error"]
     warnings = [i for i in issues if i["level"] == "warning"]

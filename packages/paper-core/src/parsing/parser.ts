@@ -10,6 +10,7 @@ import {
   FENCE_RE,
   GROUP_END_RE,
   IMAGE_RE,
+  MINUTES_RE,
   NON_CONTINUATION_LINE_RE,
   OPTION_RE,
   PAPER_END_RE,
@@ -56,6 +57,7 @@ export function parsePasteTextOffline(
 
   const lines = lineSpans(rawSource);
   let title = "";
+  let explicitMinutes: number | undefined;
   const sections: PaperSection[] = [];
   const unparsedBlocks: UnparsedBlock[] = [];
   const parseWarnings: ParseWarning[] = [];
@@ -69,6 +71,7 @@ export function parsePasteTextOffline(
   let currentSharedGroup: QuestionGroup | null = null;
   let currentQuestion: Question | null = null;
   let currentQFields = new Set<string>();
+  let answerIsEssay = false;
   let activeTarget:
     | "stem"
     | "subpart"
@@ -116,6 +119,7 @@ export function parsePasteTextOffline(
     );
     currentQuestion = null;
     currentQFields = new Set<string>();
+    answerIsEssay = false;
     activeTarget = null;
   }
 
@@ -222,6 +226,17 @@ export function parsePasteTextOffline(
         addUnparsed(start, end, "试卷正文中出现额外的标题行");
       } else {
         title = m[1].trim();
+      }
+      activeTarget = null;
+      i += 1;
+      continue;
+    }
+
+    m = MINUTES_RE.exec(stripped);
+    if (m && sections.length === 0) {
+      const parsedMin = Number.parseInt(m[1], 10);
+      if (parsedMin > 0 && parsedMin <= 600 && explicitMinutes === undefined) {
+        explicitMinutes = parsedMin;
       }
       activeTarget = null;
       i += 1;
@@ -403,7 +418,7 @@ export function parsePasteTextOffline(
 
     m = QUESTION_RE.exec(stripped);
     if (m) {
-      if (activeTarget === "rubric" && currentQuestion !== null && currentQuestion.qtype === "writing") {
+      if (activeTarget === "rubric" && currentQuestion !== null) {
         const itemNo = Number.parseInt(m[1], 10);
         const lastQno = seenQNumbers.length ? seenQNumbers[seenQNumbers.length - 1] : 0;
         if (
@@ -675,15 +690,22 @@ export function parsePasteTextOffline(
       } else if (
         /^(?:参考范文|范文)\s*[:：]/.test(stripped) &&
         (!currentQFields.has("answer") ||
-          (currentQuestion.qtype === "writing" &&
-            (currentQuestion.answers.length === 0 ||
-              /^(?:评分(?:要点|标准|细则)|采分点)/.test(currentQuestion.answers[0].trim()))))
+          currentQuestion.answers.length === 0 ||
+          /^(?:评分(?:要点|标准|细则)|采分点)/.test(currentQuestion.answers[0].trim()))
       ) {
         const essayHead = m[1].trim();
         currentQuestion.answers = essayHead ? [essayHead] : [];
         currentQFields.add("answer");
+        answerIsEssay = true;
         if (currentQuestion.span) currentQuestion.span.end = end;
         activeTarget = "answer";
+      } else if (
+        currentQFields.has("answer") &&
+        !m[1].trim() &&
+        currentQuestion.answers.length > 0
+      ) {
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = null;
       } else if (
         currentQuestion.qtype === "writing" &&
         !currentQFields.has("answer") &&
@@ -820,8 +842,7 @@ export function parsePasteTextOffline(
     if (
       currentQuestion !== null &&
       activeTarget === "answer" &&
-      currentQuestion.qtype === "writing" &&
-      !currentQFields.has("explanation") &&
+      (currentQuestion.qtype === "writing" || answerIsEssay) &&
       !NON_CONTINUATION_LINE_RE.test(stripped)
     ) {
       if (currentQuestion.answers.length > 0) {
@@ -830,6 +851,19 @@ export function parsePasteTextOffline(
       } else {
         currentQuestion.answers.push(stripped);
       }
+      if (currentQuestion.span) currentQuestion.span.end = end;
+      i += 1;
+      continue;
+    }
+
+    if (
+      currentQuestion !== null &&
+      activeTarget === "explanation" &&
+      !NON_CONTINUATION_LINE_RE.test(stripped)
+    ) {
+      currentQuestion.explanation = currentQuestion.explanation
+        ? `${currentQuestion.explanation}\n${stripped}`
+        : stripped;
       if (currentQuestion.span) currentQuestion.span.end = end;
       i += 1;
       continue;
@@ -883,5 +917,6 @@ export function parsePasteTextOffline(
   return buildResult(
     rawSource, title, sections, seenQNumbers, parseWarnings, unparsedBlocks,
     subjectId, preset, showBindingLine, sourceId, entry,
+    explicitMinutes,
   );
 }

@@ -14,6 +14,8 @@ _UNREADY_P0_CODE_MAP = {
     "dangling_figure_ref": "missing_diagram",
     "dangling_table_ref": "missing_table",
     "option_conflict": "option_conflict",
+    "declared_total_score_mismatch": "declared_total_score_mismatch",
+    "subpart_score_sum_mismatch": "subpart_score_sum_mismatch",
 }
 
 
