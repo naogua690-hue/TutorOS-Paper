@@ -36,6 +36,9 @@ _ADDITIVE_AWARD_RE = re.compile(r"(?:再|另|加|额外)(?:可?得|给|计)")
 _WHOLE_QUESTION_TOTAL_RE = re.compile(
     rf"(?:总计|总分(?:为)?|满分(?:为)?|本题(?:共|满)?|该题(?:共|满)?)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
 )
+_PARTIAL_CAP_RE = re.compile(
+    rf"(?:只答|仅答|单答|只写|仅写|未结合|未说明|缺少|漏答|若只)[^，。；;\n]{{0,16}}(?:最多|至多|最高|不超过)\s*(?:可?得|给|计|获)?\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+)
 
 
 def _mask_inline_alt_awards(text: str) -> str:
@@ -45,7 +48,8 @@ def _mask_inline_alt_awards(text: str) -> str:
             return seg
         return " " * len(seg)
 
-    return _INLINE_ALT_AWARD_RE.sub(_repl, text)
+    masked = _INLINE_ALT_AWARD_RE.sub(_repl, text)
+    return _PARTIAL_CAP_RE.sub(lambda m: " " * len(m.group(0)), masked)
 _STEM_SCORING_PROBLEM_RE = re.compile(r"(?:答对|答错|投中|投篮|比赛|得分|胜一?场|负一?场|平一?场).{0,10}\d+(?:\.\d+)?\s*分")
 _RUBRIC_ITEM_SCORE_RE = re.compile(
     rf"(?:[（(\[【:：]\s*(?:[^）)\]】；;]*[，,]\s*)?(?:可?得|给|计|占)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]?$|(?:^|[,，；;\s])(?:可?得|给|计|共)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}|(?<![获赢未不少])得\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[。；;]?$)"
@@ -100,14 +104,19 @@ def _is_scoring_check_eligible(q: dict[str, Any], sec_type: str) -> bool:
     return True
 
 
+_SUBPART_HEAD_CORE = (
+    r"(?:第\s*[（(]?[一二三四五六七八九十\d]+[）)]?\s*小?问"
+    r"|小?问\s*[（(]?[一二三四五六七八九十\d]+[）)]?)"
+)
 _NESTED_SUBPART_HEAD_RE = re.compile(
-    rf"(?:^|[；;\n])\s*第\s*[（(]?[一二三四五六七八九十\d]+[）)]?\s*问\s*[:：]?\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[:：]?"
+    rf"(?:^|[；;\n])\s*{_SUBPART_HEAD_CORE}\s*(?:[:：]?\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[:：]?"
+    rf"|[（(\[【]\s*(?:共(?:计)?|满分(?:为)?)?\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]\s*[:：]?)"
 )
 
 
 def _extract_step_scores(text: str, *, allow_bare_award: bool) -> tuple[list[Decimal], list[Decimal], list[Decimal]]:
     """Return (explicit_totals, caps, step_scores) from one text field without double-counting."""
-    # P2-05: mask parent subpart header totals ("第（1）问6分：...") when child step points follow, avoiding 6+2+4=12 double-count.
+    # P2-05: mask parent subpart header totals ("第（1）问6分：..." / "小问1（4分）：...") when child step points follow.
     cleaned = _mask_inline_alt_awards(_NESTED_SUBPART_HEAD_RE.sub(" ", text))
     masked, explicit_totals = _mask_spans(cleaned, _EXPLICIT_TOTAL_RE)
     masked, caps = _mask_spans(masked, _CAP_AWARD_RE)
@@ -124,8 +133,28 @@ _INLINE_PAREN_SUBTOTAL_RE = re.compile(
     rf"[（(\[【][^）)\]】]*?(?:共(?:计)?|合计|小计)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
 )
 _INLINE_SUBPART_HEAD_RE = re.compile(
-    rf"^\s*第\s*[（(]?[一二三四五六七八九十\d]+[）)]?\s*问\s*[:：]?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+    rf"^\s*{_SUBPART_HEAD_CORE}\s*(?:[:：]\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+    rf"|[（(\[【]\s*(?:共(?:计)?|满分(?:为)?)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
+    rf"|\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW})"
 )
+_ALT_SOLUTION_HEAD_RE = re.compile(
+    r"^\s*((?:解?法|方法|思路|方案|途径)\s*[一二三四五六七八九十\d]+)\s*(?:[：:]|[（(])"
+)
+_SCORE_RANGE_RE = re.compile(rf"\d+(?:\.\d+)?\s*[-—–~～至]\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}")
+_FULL_MARK_MENTION_RE = re.compile(rf"满分\s*(?:为)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}")
+_PARTIAL_TIER_RE = re.compile(
+    rf"(?:答(?:出|对)|写(?:出|对)|列(?:出|对))(?:任意|任选|其中|至少|仅|只)?[一二两三四五六七八九十\d]+(?:个|项|点|条|句|处|阶段|方面|例|组)[^，。；;\n]{{0,12}}(?:可?得|给|计)\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+)
+
+
+def _match_subpart_head(text: str) -> tuple[Decimal, int] | None:
+    m = _INLINE_SUBPART_HEAD_RE.match(text)
+    if not m:
+        return None
+    raw = next((g for g in m.groups() if g is not None), None)
+    if raw is None:
+        return None
+    return Decimal(raw), m.end()
 
 
 _BAND = re.compile(
@@ -136,7 +165,7 @@ _MARK = re.compile(rf"(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}")
 
 
 def verified_rubric_scheme(lines: list[str], expected: Decimal) -> bool:
-    """Verify alternative grades or nested subtotals without adding them twice."""
+    """Verify alternative grades, nested subparts, or parallel equivalent solutions without adding them twice."""
     rows = [str(x).strip() for x in lines if str(x).strip()]
     if len(rows) < 2 or expected <= 0:
         return False
@@ -163,17 +192,73 @@ def verified_rubric_scheme(lines: list[str], expected: Decimal) -> bool:
                 and (not components or sum(components) == expected))
 
     # Each subquestion must reconcile internally as well as with the parent.
-    if _INLINE_SUBPART_HEAD_RE.match(rows[0]):
-        totals: list[Decimal] = []
-        steps: list[Decimal] = []
+    if _match_subpart_head(rows[0]):
+        groups: list[tuple[Decimal, list[str]]] = []
         for row in rows:
-            head = _INLINE_SUBPART_HEAD_RE.match(row)
+            head = _match_subpart_head(row)
             if head:
-                totals.append(Decimal(head[1]))
-                steps.append(Decimal(0))
-                row = row[head.end():]
-            steps[-1] += sum(Decimal(n) for n in _MARK.findall(row))
-        return len(totals) >= 2 and sum(totals) == expected and steps == totals
+                groups.append((head[0], [row[head[1]:]]))
+            else:
+                groups[-1][1].append(row)
+        if len(groups) < 2 or sum((g[0] for g in groups), Decimal("0")) != expected:
+            return False
+        for sub_total, body_rows in groups:
+            body = "\n".join(body_rows)
+            for fm in _FULL_MARK_MENTION_RE.findall(body):
+                fm_val = Decimal(fm)
+                if fm_val != sub_total and fm_val != expected:
+                    return False
+            # If a subpart contains tiered ranges, caps, deductions, unit scores, or inline alternatives,
+            # trust its explicit subpart header total (already reconciled against expected).
+            has_complex = bool(
+                _SCORE_RANGE_RE.search(body)
+                or _ALT_CAP_HINT_RE.search(body)
+                or _PARTIAL_CAP_RE.search(body)
+                or _PARTIAL_TIER_RE.search(body)
+                or _DEDUCT_SCORE_RE.search(body)
+                or _UNIT_SCORE_RE.search(body)
+                or _INLINE_ALT_AWARD_RE.search(body)
+                or _INLINE_PAREN_SUBTOTAL_RE.search(body)
+                or _FULL_MARK_MENTION_RE.search(body)
+                or re.search(rf"各\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}", body)
+            )
+            if not has_complex:
+                marks = [Decimal(n) for n in _MARK.findall(body)]
+                if marks and sum(marks, Decimal("0")) != sub_total:
+                    return False
+        return True
+
+    # Parallel equivalent full-credit solution branches (e.g. "解法一：... / 解法二：...").
+    if _ALT_SOLUTION_HEAD_RE.match(rows[0]):
+        branch_order: list[str] = []
+        branch_rows: dict[str, list[str]] = {}
+        current_branch: str | None = None
+        for row in rows:
+            m_sol = _ALT_SOLUTION_HEAD_RE.match(row)
+            if m_sol:
+                label = re.sub(r"\s+", "", m_sol.group(1))
+                if label not in branch_rows:
+                    branch_order.append(label)
+                    branch_rows[label] = []
+                current_branch = label
+                branch_rows[label].append(row[m_sol.end():])
+            elif current_branch is not None:
+                # Attach continuation lines with score marks to the current branch;
+                # ignore trailing general instructions that carry no score marks.
+                if _MARK.search(row):
+                    branch_rows[current_branch].append(row)
+        if len(branch_order) >= 2:
+            for label in branch_order:
+                branch_text = "\n".join(branch_rows[label])
+                b_totals, b_caps, b_steps = _extract_step_scores(branch_text, allow_bare_award=True)
+                b_ok = (
+                    (bool(b_steps) and sum(b_steps, Decimal("0")) == expected)
+                    or any(t == expected for t in b_totals)
+                    or (bool(b_caps) and max(b_caps) == expected)
+                )
+                if not b_ok:
+                    return False
+            return True
 
     # Full credit and explicitly partial alternatives, never arbitrary descending scores.
     awards = []
@@ -222,10 +307,29 @@ def _check_scoring_text_consistency(
     rub_tagged_count = 0
     rub_item_effective_count = 0
     rub_item_effective_sum = Decimal("0")
-    for item in rubric_items:
-        m_head = _INLINE_SUBPART_HEAD_RE.match(item)
+    for idx, item in enumerate(rubric_items):
+        m_head = _match_subpart_head(item)
         if m_head:
-            val = Decimal(m_head.group(1))
+            val, head_end = m_head
+            rest = item[head_end:]
+            next_is_cont = (idx + 1 < len(rubric_items)) and (_match_subpart_head(rubric_items[idx + 1]) is None)
+            if not next_is_cont:
+                has_complex = bool(
+                    _SCORE_RANGE_RE.search(rest)
+                    or _ALT_CAP_HINT_RE.search(rest)
+                    or _PARTIAL_CAP_RE.search(rest)
+                    or _PARTIAL_TIER_RE.search(rest)
+                    or _DEDUCT_SCORE_RE.search(rest)
+                    or _UNIT_SCORE_RE.search(rest)
+                    or _INLINE_ALT_AWARD_RE.search(rest)
+                    or _INLINE_PAREN_SUBTOTAL_RE.search(rest)
+                    or _FULL_MARK_MENTION_RE.search(rest)
+                    or re.search(rf"各\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}", rest)
+                )
+                if not has_complex:
+                    sub_marks = [Decimal(n) for n in _MARK.findall(rest)]
+                    if sub_marks and sum(sub_marks, Decimal("0")) != val:
+                        return f"小问评分细则分值合计（{sum(sub_marks, Decimal('0')):g} 分）与该小问标注分（{val:g} 分）不一致，请核对。"
             rub_tagged_count += 1
             rub_item_scores.append(val)
             rub_item_effective_count += 1

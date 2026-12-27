@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { parsePasteTextOffline } from "../src/parsing/parser.ts";
 import { computeNumbering } from "../src/numbering.ts";
-import { applyRepair, beginRepair, parseRepairText, repairPrompt, repairRequests } from "../src/authoring/questionRepair.ts";
+import { applyRepair, beginRepair, parseRepairText, repairHints, repairPrompt, repairRequests } from "../src/authoring/questionRepair.ts";
 import type {PaperDocument} from "../src/types.ts";
 
 const fixtures = JSON.parse(readFileSync(new URL("../../../tests/fixtures/k12_synthetic.json",import.meta.url),"utf8"));
@@ -143,4 +143,14 @@ test("inline marks belong to each part, with a separate total or a section defau
     assert.equal(computeNumbering(doc).totalScore,14);
     assert.equal(q.points_value,stem.includes("本题")?14:undefined);
   }
+});
+
+test("repairHints surfaces blocking rubric/media/error issues during preview while ignoring other questions",()=>{  const hints=repairHints([
+    {level:"warning",code:"rubric_score_mismatch",entity_id:"q_6",field:"rubric",message:"分值不一致"},
+    {level:"warning",code:"dangling_figure_ref",entity_id:"q_6",field:"media",message:"缺少配图"},
+    {level:"error",code:"broken_math",entity_id:"q_6",field:"stem",message:"公式错误"},
+    {level:"warning",code:"choice_answer_bias",entity_id:"q_6",field:"answers",message:"全选A"},
+    {level:"warning",code:"rubric_score_mismatch",entity_id:"q_9",field:"rubric",message:"他题告警"}
+  ],"q_6");
+  assert.deepEqual(hints,["分值不一致","缺少配图","公式错误"]);
 });

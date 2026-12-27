@@ -27,10 +27,12 @@ function dependencies(doc: PaperDocument, id: string) {
 }
 
 const evidenceCodes = new Set(["control_pair_scope", "control_pair_conflict", "claim_evidence_scope",
-  "period_coverage", "choice_reason_mismatch", "equation_solution_set", "rubric_scope_mismatch"]);
+  "period_coverage", "choice_reason_mismatch", "equation_solution_set", "rubric_scope_mismatch",
+  "rubric_score_mismatch", "rubric_render_conflict", "dangling_figure_ref", "dangling_table_ref",
+  "option_conflict", "subpart_score_sum_mismatch"]);
 
 export function repairHints(issues: CheckIssue[], id: string): string[] {
-  return issues.filter(i=>i.entity_id===id && evidenceCodes.has(i.code)).map(i=>i.message);
+  return issues.filter(i=>i.entity_id===id && (i.level==="error" || evidenceCodes.has(i.code))).map(i=>i.message);
 }
 
 const partLabel = /^[（(]\s*(\d{1,2})\s*[）)]\s*/;

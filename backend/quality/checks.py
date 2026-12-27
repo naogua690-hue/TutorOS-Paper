@@ -879,13 +879,13 @@ def check_paper(
             and (has_asset is None or has_asset(m["asset_id"]))
             for m in media
         )
-        if not has_img and (_stem_requires_diagram(q_text) or _stem_requires_diagram(raw_p)):
+        if not has_img and (_stem_requires_diagram(q_text, raw_p) or _stem_requires_diagram(raw_p, q_text)):
             add_issue(
                 "warning",
                 "dangling_figure_ref",
                 qm["id"],
                 "media",
-                f"第 {qm['q_no']} 题提及图示/下图，但本题与共享材料均未附图片，请补图或改为纯文字情境。",
+                f"第 {qm['q_no']} 题提及图示/时间轴/下图，但本题与共享材料均未附图片，请补图或改为纯文字情境。",
                 qm["q_no"],
                 qm["grp_id"],
             )
@@ -950,12 +950,17 @@ def check_paper(
                     qm["grp_id"],
                 )
 
-    # Declared total score vs computed total score mismatch check
+    # Declared total score vs computed total score mismatch check (title + section declarations)
     meta_title = str((doc.get("meta") or {}).get("title") or "")
-    m_declared = re.search(r"(?:满分|总分|卷面总分)\s*(\d+(?:\.\d+)?)\s*分", meta_title)
+    m_declared = (
+        re.search(r"(?:满分|总分|卷面总分)\s*(\d+(?:\.\d+)?)\s*分", meta_title)
+        or re.search(r"\d+\s*分钟\s*[，,、/·\s]*(\d+(?:\.\d+)?)\s*分", meta_title)
+    )
+    paper_total_mismatch = False
     if m_declared and total_score > 0:
         declared_total = Decimal(m_declared.group(1))
         if declared_total >= 5 and abs(declared_total - total_score) > Decimal("0.01"):
+            paper_total_mismatch = True
             add_issue(
                 "warning",
                 "declared_total_score_mismatch",
@@ -963,6 +968,33 @@ def check_paper(
                 "total_score",
                 f"卷头声明满分 {declared_total:g} 分，但全卷实算总分为 {total_score:g} 分，相差 {abs(declared_total - total_score):g} 分，请核对。",
             )
+    if not paper_total_mismatch:
+        _sec_total_re = re.compile(r"(?:共(?:计)?|合计|满分(?:为)?|总分(?:为)?)\s*(\d+(?:\.\d+)?)\s*分(?![钟秒米])")
+        for sec in doc.get("sections", []):
+            sec_dir = str(sec.get("student_direction") or "")
+            m_sec = _sec_total_re.search(sec_dir)
+            if not m_sec:
+                continue
+            sec_declared = Decimal(m_sec.group(1))
+            if sec_declared < 2:
+                continue
+            sec_actual = Decimal("0")
+            for grp in sec.get("groups", []):
+                for q in grp.get("questions", []):
+                    q_pts, _ = effective_question_score(q, sec)
+                    if q_pts is not None:
+                        sec_actual += q_pts
+            if sec_actual > 0 and abs(sec_declared - sec_actual) > Decimal("0.01"):
+                sec_title = str(sec.get("title") or "大题")
+                loss_hint = "（存在未归位原文，疑似解析丢题）" if doc.get("unparsed_blocks") else ""
+                add_issue(
+                    "warning",
+                    "declared_total_score_mismatch",
+                    "paper",
+                    "total_score",
+                    f"大题“{sec_title}”说明声明共 {sec_declared:g} 分，但实算为 {sec_actual:g} 分{loss_hint}，请核对。",
+                )
+                break
 
     errors = [i for i in issues if i["level"] == "error"]
     warnings = [i for i in issues if i["level"] == "warning"]

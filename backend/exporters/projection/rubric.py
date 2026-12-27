@@ -43,11 +43,22 @@ def _strip_subtotals(item: str) -> tuple[str, list[Decimal]]:
 
 
 _SUBPART_HEAD_SCORE_RE = re.compile(
-    rf"^\s*第\s*[（(]?[一二三四五六七八九十\d]+[）)]?\s*问\s*[:：]?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+    rf"^\s*(?:第\s*[（(]?[一二三四五六七八九十\d]+[）)]?\s*小?问|小?问\s*[（(]?[一二三四五六七八九十\d]+[）)]?)\s*"
+    rf"(?:[:：]\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+    rf"|[（(\[【]\s*(?:共(?:计)?|满分(?:为)?)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
+    rf"|\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW})"
 )
 _PAREN_SUBTOTAL_RE = re.compile(
     rf"[（(\[【][^）)\]】]*?(?:共(?:计)?|合计|小计)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
 )
+
+
+def _match_subpart_head_score(item: str) -> Decimal | None:
+    m = _SUBPART_HEAD_SCORE_RE.match(item)
+    if not m:
+        return None
+    raw = next((g for g in m.groups() if g is not None), None)
+    return Decimal(raw) if raw is not None else None
 
 
 def extract_explicit_line_score(raw: str) -> Decimal | None:
@@ -55,11 +66,10 @@ def extract_explicit_line_score(raw: str) -> Decimal | None:
     item = str(raw or "").strip()
     if not item:
         return None
-    # 1) Leading explicit subpart total: "第（1）问6分：……"
-    m_head = _SUBPART_HEAD_SCORE_RE.match(item)
-    if m_head:
-        val = Decimal(m_head.group(1))
-        return val if val > 0 else None
+    # 1) Leading explicit subpart total: "第（1）问6分：……" / "小问1（4分）：……"
+    head_val = _match_subpart_head_score(item)
+    if head_val is not None:
+        return head_val if head_val > 0 else None
     # 2) Single parenthetical subtotal on a compound line: "……（各1分，共3分）"
     paren_subs = _PAREN_SUBTOTAL_RE.findall(item)
     if len(paren_subs) == 1:
@@ -96,12 +106,11 @@ def _parse_explicit_rubric_points(rubric_lines: list[str], score_dec: Decimal) -
         item = str(raw or "").strip()
         if not item:
             return None
-        m_head = _SUBPART_HEAD_SCORE_RE.match(item)
-        if m_head:
-            val = Decimal(m_head.group(1))
-            if val <= 0:
+        head_val = _match_subpart_head_score(item)
+        if head_val is not None:
+            if head_val <= 0:
                 return None
-            parsed.append(val)
+            parsed.append(head_val)
             running_sub = Decimal("0")
             continue
         paren_subs = _PAREN_SUBTOTAL_RE.findall(item)

@@ -17,8 +17,10 @@ _FIG_REF_RE = re.compile(
     r"|根据下?图"
     r"|右图|左图"
     r"|图\s*[甲乙丙丁\d]+\s*(?:所示|中|为)"
-    r"|(?:时间轴|示意图|柱状图|折线图|流程图|结构图|分布图|坐标图|函数图像?|图示)(?:如下|如图所示|如图)"
-    r"|见(?:时间轴|示意图|柱状图|折线图|流程图|结构图))"
+    r"|(?:时间轴|年代尺|示意图|柱状图|折线图|流程图|结构图|分布图|坐标图|函数图像?|图示)(?:如下|如图所示|如图)"
+    r"|见(?:时间轴|年代尺|示意图|柱状图|折线图|流程图|结构图)"
+    r"|(?:阅读|结合|根据|参考|对照|观察|依托|借助)(?:下列|上述|以上|以下|所给)?(?:材料[^，。；\n]{0,12}?(?:和|与|及))?(?:时间轴|年代尺|示意图|柱状图|折线图|流程图|结构图|分布图|坐标图|函数图像?|思维导图)"
+    r"|(?:下列|上述|以下|所给|本)(?:时间轴|年代尺))"
 )
 _NO_DIAGRAM_NEGATION_RE = re.compile(
     r"(?:无[须需](?:额外)?(?:配图|插图|附图|画图|看图|参考图)"
@@ -28,27 +30,41 @@ _NO_DIAGRAM_NEGATION_RE = re.compile(
     r"|纯文字(?:描述)?(?:无[须需]|不)配图"
     r"|不依赖(?:配图|图示))"
 )
-_TIMELINE_ONLY_REF_RE = re.compile(r"(?:时间轴(?:如下|如图所示|如图)|见时间轴)")
+_TIMELINE_ONLY_REF_RE = re.compile(
+    r"(?:(?:时间轴|年代尺)(?:如下|如图所示|如图)"
+    r"|见(?:时间轴|年代尺)"
+    r"|(?:阅读|结合|根据|参考|对照|观察|依托|借助)(?:下列|上述|以上|以下|所给)?(?:材料[^，。；\n]{0,12}?(?:和|与|及))?(?:时间轴|年代尺)"
+    r"|(?:下列|上述|以下|所给|本)(?:时间轴|年代尺))"
+)
 _TIMELINE_ENTRY_RE = re.compile(r"(?:\d{3,4}\s*年[^\n]{0,40}(?:[→—\-–]{1,3}|->)|[→⟶⇒])")
+_TIMELINE_YEAR_NODE_RE = re.compile(r"(?:公元前?\s*\d{1,4}\s*年|前\s*\d{2,4}\s*年|\d{3,4}\s*年)")
 
 
 def _has_inline_text_timeline(text: str) -> bool:
     s = str(text or "")
     if not s:
         return False
-    return len(_TIMELINE_ENTRY_RE.findall(s)) >= 2
+    if len(_TIMELINE_ENTRY_RE.findall(s)) >= 2:
+        return True
+    # Also accept explicit text timeline blocks listing >=3 chronological year nodes under a timeline header.
+    if re.search(r"(?:时间轴|年代尺)", s):
+        for ln in s.splitlines():
+            if len(_TIMELINE_YEAR_NODE_RE.findall(ln)) >= 3:
+                return True
+    return False
 
 
-def _stem_requires_diagram(text: str) -> bool:
+def _stem_requires_diagram(text: str, context_text: str = "") -> bool:
     """Return True iff text references a figure without an explicit no-diagram negation."""
     s = str(text or "")
-    if not s or _NO_DIAGRAM_NEGATION_RE.search(s):
+    combined = f"{s}\n{context_text}" if context_text else s
+    if not s or _NO_DIAGRAM_NEGATION_RE.search(combined):
         return False
     if not _FIG_REF_RE.search(s):
         return False
-    # If the only visual reference is a timeline and an inline text timeline is present, do not flag.
+    # If the only visual reference is a timeline and an inline text timeline is present in stem or passage, do not flag.
     non_timeline = _TIMELINE_ONLY_REF_RE.sub("", s)
-    if non_timeline != s and not _FIG_REF_RE.search(non_timeline) and _has_inline_text_timeline(s):
+    if non_timeline != s and not _FIG_REF_RE.search(non_timeline) and _has_inline_text_timeline(combined):
         return False
     return True
 
