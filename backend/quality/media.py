@@ -122,6 +122,29 @@ def _text_has_table_payload(text: str) -> bool:
         return True
     if "<table" in s.lower():
         return True
+    # Borderless pipe tables (e.g. "实验次数 | R/Ω | U/V | I/A\n1 | 5 | 3.0 | 0.60"):
+    # require consistent column count across consecutive rows (>=2 rows for >=3 cols, >=3 rows for 2 cols).
+    pipe_run = 0
+    prev_pipe_cols = 0
+    for ln in s.splitlines():
+        st = ln.strip()
+        if not st or "|" not in st:
+            pipe_run = 0
+            prev_pipe_cols = 0
+            continue
+        cells = [c.strip() for c in st.strip("|").split("|")]
+        non_empty = [c for c in cells if c]
+        if len(cells) >= 2 and len(non_empty) >= 2:
+            if prev_pipe_cols == len(cells):
+                pipe_run += 1
+            else:
+                pipe_run = 1
+                prev_pipe_cols = len(cells)
+            if pipe_run >= (2 if len(cells) >= 3 else 3):
+                return True
+        else:
+            pipe_run = 0
+            prev_pipe_cols = 0
     # Tab or fullwidth-space tabular blocks (>=2 consecutive structured data rows)
     tab_run = 0
     for ln in s.splitlines():

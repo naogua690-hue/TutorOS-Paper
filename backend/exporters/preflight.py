@@ -16,6 +16,7 @@ _UNREADY_P0_CODE_MAP = {
     "option_conflict": "option_conflict",
     "declared_total_score_mismatch": "declared_total_score_mismatch",
     "subpart_score_sum_mismatch": "subpart_score_sum_mismatch",
+    "unparsed_question_field": "parse_loss",
 }
 
 
@@ -35,7 +36,7 @@ def collect_unready_p0_items(
         if not mapped:
             continue
         qid = str(issue.get("entity_id") or "")
-        is_paper = raw_code == "declared_total_score_mismatch"
+        is_paper = raw_code in ("declared_total_score_mismatch", "unparsed_question_field")
         key = (qid, mapped)
         if key in seen:
             continue

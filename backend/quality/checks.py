@@ -97,6 +97,13 @@ def check_paper(
                   hit.number, hit.group)
 
     if doc.get("unparsed_blocks"):
+        _SUBSTANTIVE_PARSE_LOSS_HINTS = (
+            "重复的分值",
+            "重复的答案",
+            "重复的解析",
+            "重复的评分",
+            "未匹配题干的",
+        )
         for idx, ub in enumerate(doc["unparsed_blocks"]):
             ub_reason = str(ub.get("reason") or "未识别")
             ub_target = ub.get("after_id") or f"unparsed_{idx}"
@@ -107,6 +114,14 @@ def check_paper(
                     ub_target,
                     "options",
                     f"{ub_reason}（已阻断静默覆盖，请人工核对）",
+                )
+            elif any(h in ub_reason for h in _SUBSTANTIVE_PARSE_LOSS_HINTS):
+                add_issue(
+                    "error",
+                    "unparsed_question_field",
+                    ub_target,
+                    "unparsed_blocks",
+                    f"解析丢题风险：{ub_reason}，疑似后续题目被上一题吞并，请核对原文。",
                 )
             add_issue(
                 "warning",

@@ -113,3 +113,28 @@ test("Typst renders varnothing as ∅ and includes meta.minutes in header", () =
   assert.ok(typ.includes("15 分钟"));
   assert.ok(typ.includes("∅"));
 });
+
+test("TS parser does not swallow next question with inline score after rubric while keeping numbered rubric items", () => {
+  const raw = [
+    "标题：八年级地理阶段测验（共30分）",
+    "大题：一、选择题 | 选择题 | 2",
+    "1. 题1", "A. 甲", "B. 乙", "答案：A",
+    "2. 题2", "A. 甲", "B. 乙", "答案：B",
+    "3. 题3", "A. 甲", "B. 乙", "答案：A",
+    "4. 题4", "A. 甲", "B. 乙", "答案：B",
+    "大题：二、综合分析题 | 简答题 | 6",
+    "材料：", "某流域降水记录。", "材料结束",
+    "5. （1）概括特征。（6分）",
+    "分值：6", "答案：波动下降。", "解析：读图。", "评分：答出趋势得6分。",
+    "6. （2）分析原因。（6分）",
+    "分值：6", "答案：上游引水。", "解析：结合材料。", "评分：答出引水得6分。",
+    "7. （3）治理建议。（10分）",
+    "分值：10", "答案：节水与修复。", "解析：多维度。", "评分：",
+    "1. 节水措施得5分", "2. 生态修复得5分",
+  ].join("\n");
+  const res = parsePasteTextOffline(raw, { subject_id: "geography" });
+  const qs = res.draft.sections.flatMap((s) => s.groups.flatMap((g) => g.questions));
+  assert.equal(qs.length, 7);
+  assert.equal(res.draft.unparsed_blocks.length, 0);
+  assert.equal(qs[6].rubric.length, 2);
+});

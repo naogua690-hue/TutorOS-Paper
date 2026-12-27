@@ -30,7 +30,7 @@ _AWARD_CLAUSE_RE = re.compile(
 )
 _ALT_CAP_HINT_RE = re.compile(r"任意|任选|任答|最多|至多|最高|封顶|上限|其中[一二两三四五六七八九十\d]+(?:要点|[点条句处个项方面])")
 _INLINE_ALT_AWARD_RE = re.compile(
-    rf"[；;，,。]\s*(?:(?:若|如果|或(?:者)?|如)[^；;。]*?(?:也|亦|同样|均|都)?(?:可?得|给|计)|[^；;。]*?(?:也|亦|同样)(?:可?得|给|计))\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+    rf"[；;，,。]\s*(?:(?:若|如果|或(?:者)?|如)[^；;。()（）]*?(?:也|亦|同样|均|都)?(?:可?得|给|计)|[^；;。()（）]*?(?:也|亦|同样)(?:可?得|给|计))\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
 )
 _ADDITIVE_AWARD_RE = re.compile(r"(?:再|另|加|额外)(?:可?得|给|计)")
 _WHOLE_QUESTION_TOTAL_RE = re.compile(
@@ -46,13 +46,15 @@ def _mask_inline_alt_awards(text: str) -> str:
         seg = match.group(0)
         if _ADDITIVE_AWARD_RE.search(seg):
             return seg
+        if not _MARK.search(text[:match.start()]):
+            return seg
         return " " * len(seg)
 
     masked = _INLINE_ALT_AWARD_RE.sub(_repl, text)
     return _PARTIAL_CAP_RE.sub(lambda m: " " * len(m.group(0)), masked)
 _STEM_SCORING_PROBLEM_RE = re.compile(r"(?:答对|答错|投中|投篮|比赛|得分|胜一?场|负一?场|平一?场).{0,10}\d+(?:\.\d+)?\s*分")
 _RUBRIC_ITEM_SCORE_RE = re.compile(
-    rf"(?:[（(\[【:：]\s*(?:[^）)\]】；;]*[，,]\s*)?(?:可?得|给|计|占)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]?$|(?:^|[,，；;\s])(?:可?得|给|计|共)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}|(?<![获赢未不少])得\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[。；;]?$)"
+    rf"(?:[（(\[【:：]\s*(?:[^）)\]】；;]*[，,]\s*)?(?:可?得|给|计|占)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]?$|(?:^|[,，；;\s])(?:可?得|给|计|共)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}|(?<![获赢未不少])得\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}(?=\s*[，,。；;]|$))"
 )
 
 
@@ -132,8 +134,14 @@ def _extract_step_scores(text: str, *, allow_bare_award: bool) -> tuple[list[Dec
 _INLINE_PAREN_SUBTOTAL_RE = re.compile(
     rf"[（(\[【][^）)\]】]*?(?:共(?:计)?|合计|小计)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
 )
+_SUBPART_NUM_MAP = {
+    "一": "1", "二": "2", "三": "3", "四": "4", "五": "5",
+    "六": "6", "七": "7", "八": "8", "九": "9", "十": "10",
+}
 _INLINE_SUBPART_HEAD_RE = re.compile(
-    rf"^\s*{_SUBPART_HEAD_CORE}\s*(?:[:：]\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+    rf"^\s*(?:第\s*[（(]?([一二三四五六七八九十\d]+)[）)]?\s*小?问"
+    rf"|小?问\s*[（(]?([一二三四五六七八九十\d]+)[）)]?)\s*"
+    rf"(?:[:：]\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
     rf"|[（(\[【]\s*(?:共(?:计)?|满分(?:为)?)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]"
     rf"|\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW})"
 )
@@ -145,16 +153,25 @@ _FULL_MARK_MENTION_RE = re.compile(rf"满分\s*(?:为)?\s*(\d+(?:\.\d+)?)\s*分{
 _PARTIAL_TIER_RE = re.compile(
     rf"(?:答(?:出|对)|写(?:出|对)|列(?:出|对))(?:任意|任选|其中|至少|仅|只)?[一二两三四五六七八九十\d]+(?:个|项|点|条|句|处|阶段|方面|例|组)[^，。；;\n]{{0,12}}(?:可?得|给|计)\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
 )
+_DOWNGRADED_PARTIAL_LINE_RE = re.compile(
+    r"^\s*(?:(?:若|如|如果)?(?:只|仅)(?:笼统|简单|粗略|部分|片面)?(?:答|写|填|说明|写出|答出|提到|回答|列|罗列)"
+    r"|(?:若|如|如果)?(?:笼统|简单|粗略|片面)(?:答|写|填|说明|写出|答出|概括|回答)"
+    r"|(?:若|如|如果)?(?:少于|不足|未达|漏答|缺少|未结合|未说明)"
+    r"|(?:答得?|表述|回答|说明)(?:不完整|不准确|不规范|不够完整|笼统|片面))"
+)
+_ZERO_CREDIT_LINE_RE = re.compile(r"不得分|不给分|不计分|计\s*0\s*分|得\s*0\s*分")
 
 
-def _match_subpart_head(text: str) -> tuple[Decimal, int] | None:
+def _match_subpart_head(text: str) -> tuple[str, Decimal, int] | None:
     m = _INLINE_SUBPART_HEAD_RE.match(text)
     if not m:
         return None
-    raw = next((g for g in m.groups() if g is not None), None)
-    if raw is None:
+    raw_id = m.group(1) or m.group(2)
+    raw_val = m.group(3) or m.group(4) or m.group(5)
+    if raw_id is None or raw_val is None:
         return None
-    return Decimal(raw), m.end()
+    norm_id = _SUBPART_NUM_MAP.get(raw_id, raw_id)
+    return norm_id, Decimal(raw_val), m.end()
 
 
 _BAND = re.compile(
@@ -192,14 +209,26 @@ def verified_rubric_scheme(lines: list[str], expected: Decimal) -> bool:
                 and (not components or sum(components) == expected))
 
     # Each subquestion must reconcile internally as well as with the parent.
+    # Merge repeated lines sharing the same subpart ID while rejecting conflicting totals.
     if _match_subpart_head(rows[0]):
-        groups: list[tuple[Decimal, list[str]]] = []
+        group_order: list[str] = []
+        group_map: dict[str, tuple[Decimal, list[str]]] = {}
+        current_sid: str | None = None
         for row in rows:
             head = _match_subpart_head(row)
             if head:
-                groups.append((head[0], [row[head[1]:]]))
-            else:
-                groups[-1][1].append(row)
+                sid, sval, end_pos = head
+                if sid in group_map:
+                    if group_map[sid][0] != sval:
+                        return False
+                    group_map[sid][1].append(row[end_pos:])
+                else:
+                    group_order.append(sid)
+                    group_map[sid] = (sval, [row[end_pos:]])
+                current_sid = sid
+            elif current_sid is not None:
+                group_map[current_sid][1].append(row)
+        groups = [group_map[sid] for sid in group_order]
         if len(groups) < 2 or sum((g[0] for g in groups), Decimal("0")) != expected:
             return False
         for sub_total, body_rows in groups:
@@ -260,6 +289,43 @@ def verified_rubric_scheme(lines: list[str], expected: Decimal) -> bool:
                     return False
             return True
 
+    # Primary scoring items summing to expected + optional auxiliary lines
+    # (downgraded partial-credit alternatives, zero-credit lines, or scoreless explanatory notes).
+    primary_scores: list[Decimal] = []
+    has_aux = False
+    aux_valid = True
+    for row in rows:
+        marks = [Decimal(n) for n in _MARK.findall(row)]
+        if not marks:
+            has_aux = True
+            continue
+        if _ZERO_CREDIT_LINE_RE.search(row) and all(v == 0 for v in marks):
+            has_aux = True
+            continue
+        if _DOWNGRADED_PARTIAL_LINE_RE.match(row) and not _ADDITIVE_AWARD_RE.search(row):
+            if len(marks) == 1 and 0 < marks[0] < expected:
+                has_aux = True
+                continue
+            aux_valid = False
+            break
+        cleaned_r = _mask_inline_alt_awards(row)
+        m_r, r_tots = _mask_spans(cleaned_r, _EXPLICIT_TOTAL_RE)
+        m_r, r_caps = _mask_spans(m_r, _CAP_AWARD_RE)
+        m_r, _ = _mask_spans(m_r, _UNIT_SCORE_RE)
+        m_r, _ = _mask_spans(m_r, _DEDUCT_SCORE_RE)
+        _, r_scores = _mask_spans(m_r, _RUBRIC_ITEM_SCORE_RE)
+        if not r_scores:
+            _, r_scores = _mask_spans(m_r, _AWARD_CLAUSE_RE)
+        if len(r_tots) == 1 and 0 < r_tots[0] <= expected and (not r_scores or ("每" in row and all(s <= r_tots[0] for s in r_scores))):
+            primary_scores.append(r_tots[0])
+        elif len(r_scores) == 1 and not r_tots and not r_caps and r_scores[0] > 0:
+            primary_scores.append(r_scores[0])
+        else:
+            aux_valid = False
+            break
+    if aux_valid and has_aux and primary_scores and sum(primary_scores, Decimal("0")) == expected:
+        return True
+
     # Full credit and explicitly partial alternatives, never arbitrary descending scores.
     awards = []
     for row in rows:
@@ -307,12 +373,21 @@ def _check_scoring_text_consistency(
     rub_tagged_count = 0
     rub_item_effective_count = 0
     rub_item_effective_sum = Decimal("0")
+    seen_subparts: dict[str, Decimal] = {}
     for idx, item in enumerate(rubric_items):
         m_head = _match_subpart_head(item)
         if m_head:
-            val, head_end = m_head
+            sub_id, val, head_end = m_head
+            if sub_id in seen_subparts:
+                if seen_subparts[sub_id] != val:
+                    return f"小问 {sub_id} 标注分值前后不一致（{seen_subparts[sub_id]:g} 分 vs {val:g} 分），请核对。"
+                rub_tagged_count += 1
+                rub_item_effective_count += 1
+                continue
+            seen_subparts[sub_id] = val
             rest = item[head_end:]
-            next_is_cont = (idx + 1 < len(rubric_items)) and (_match_subpart_head(rubric_items[idx + 1]) is None)
+            next_head = _match_subpart_head(rubric_items[idx + 1]) if idx + 1 < len(rubric_items) else None
+            next_is_cont = (idx + 1 < len(rubric_items)) and (next_head is None or next_head[0] == sub_id)
             if not next_is_cont:
                 has_complex = bool(
                     _SCORE_RANGE_RE.search(rest)

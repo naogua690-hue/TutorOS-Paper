@@ -250,3 +250,143 @@ def test_control_parse_loss_score_shrink_gate_positive_and_safe_controls():
         rubric=["全对得20分。"],
     )
     assert collect_unready_p0_items(doc_ok) == []
+
+
+def test_control_parser_no_swallow_next_question_with_inline_score_after_rubric():
+    """Rubric state must NOT swallow the next sequential question (even with '(6分)') while keeping numbered rubric sub-items."""
+    from backend.parsing.parser import parse_paste_text
+
+    # Unseen subject (Geography) where Q5 has rubric, followed by Q6 "(2) ...（6分）" and Q7 "(3) ...（10分）"
+    raw_geo = (
+        "标题：八年级地理阶段测验（共30分）\n"
+        "大题：一、选择题 | 选择题 | 2\n"
+        "1. 题1\nA. 甲\nB. 乙\n答案：A\n"
+        "2. 题2\nA. 甲\nB. 乙\n答案：B\n"
+        "3. 题3\nA. 甲\nB. 乙\n答案：A\n"
+        "4. 题4\nA. 甲\nB. 乙\n答案：B\n"
+        "大题：二、综合分析题 | 简答题 | 6\n"
+        "材料：\n某流域近年降水与径流变化记录。\n材料结束\n"
+        "5. （1）概括该流域降水变化特征。（6分）\n"
+        "分值：6\n"
+        "答案：降水呈波动下降趋势。\n"
+        "解析：读材料即可概括。\n"
+        "评分：答出波动下降得4分，结合数据得2分。\n"
+        "6. （2）分析人类活动对径流的影响。（6分）\n"
+        "分值：6\n"
+        "答案：上游修建水库和农业引水导致下游径流减少。\n"
+        "解析：结合流域开发分析。\n"
+        "评分：答出修建水库得3分，答出农业引水得3分。\n"
+        "7. （3）提出流域可持续治理建议。（10分）\n"
+        "分值：10\n"
+        "答案：节水灌溉、生态补水、立法保护。\n"
+        "解析：多维度提出治理措施。\n"
+        "评分：\n"
+        "1. 节水措施得4分\n"
+        "2. 生态修复得3分\n"
+        "3. 制度保障得3分\n"
+    )
+    res = parse_paste_text(raw_geo, subject_id="geography")
+    doc = res["draft"]
+    qs = [q for s in doc["sections"] for g in s["groups"] for q in g["questions"]]
+    assert len(qs) == 7
+    assert doc["unparsed_blocks"] == []
+    # Numbered rubric sub-items (1., 2., 3.) inside Q7 must remain inside Q7.rubric
+    assert len(qs[6]["rubric"]) == 3
+    assert collect_unready_p0_items(doc) == []
+
+    # Substantive parse-loss unparsed block MUST block even when title has no declared total score
+    doc_loss = _single_q_doc(
+        subject_id="biology",
+        title="生物随堂小练",
+        points=6,
+        rubric=["全对得6分。"],
+        unparsed_blocks=[{"raw": "分值：8", "reason": "重复的分值字段", "after_id": "q_1"}],
+    )
+    assert any(i["code"] == "parse_loss" for i in collect_unready_p0_items(doc_loss))
+
+
+def test_control_borderless_pipe_table_positive_and_negative():
+    """Borderless pipe tables satisfy table references across subjects, while prose pipes still trigger missing_table."""
+    # Positive: 4-col borderless pipe table in unseen Biology passage
+    doc_bio = _single_q_doc(
+        subject_id="biology",
+        passage=(
+            "下表记录了不同光照强度下某植物光合速率变化：\n"
+            "组别 | 光照强度/klx | 温度/℃ | 产氧速率\n"
+            "1 | 2 | 25 | 1.2\n"
+            "2 | 6 | 25 | 3.5\n"
+            "3 | 10 | 25 | 4.8"
+        ),
+        stem="根据上表数据，分析光照强度对产氧速率的影响。",
+        points=4,
+        rubric=["答出正相关趋势得2分。", "引用两组数据说明得2分。"],
+    )
+    assert collect_unready_p0_items(doc_bio) == []
+
+    # Negative: single prose line with '|' is NOT a table -> MUST still trigger missing_table
+    doc_prose_pipe = _single_q_doc(
+        subject_id="biology",
+        passage="实验分组包括：对照组 | 实验组，请结合上表数据回答。",
+        stem="根据上表数据得出结论。",
+        points=4,
+        rubric=["答出结论得4分。"],
+    )
+    codes = {i["code"] for i in collect_unready_p0_items(doc_prose_pipe)}
+    assert "missing_table" in codes
+
+
+def test_control_repeated_subpart_headers_and_auxiliary_rubric_lines():
+    """Repeated subpart headers with consistent totals and auxiliary partial/zero/note lines pass; conflicts still block."""
+    # 1) Repeated subpart header across split lines (unseen Politics 12 pts = 4 + 3 + 5)
+    rubric_split_ok = [
+        "小问1（4分）：答出两点基本原则，每点2分。",
+        "小问2（3分）：结合材料说明制度优势得3分。",
+        "小问3（5分）：提出可行建议并论证得5分。",
+        "小问3（5分）补充档：若仅从社区层面提出具体方案且理由充分，得3-4分。",
+        "小问3（5分）扣分细则：脱离材料扣1分；无具体举措得0-1分。",
+    ]
+    assert verified_rubric_scheme(rubric_split_ok, Decimal("12")) is True
+    assert _check_scoring_text_consistency(
+        expected=Decimal("12"), stem="", answers=[], explanation="", rubric=rubric_split_ok
+    ) is None
+
+    # Adversarial 1: same subpart ID declares conflicting totals (5 vs 4) -> MUST FAIL
+    rubric_split_conflict = [
+        "小问1（4分）：答出两点基本原则，每点2分。",
+        "小问2（3分）：结合材料说明制度优势得3分。",
+        "小问3（5分）：提出可行建议并论证得5分。",
+        "小问3（4分）补充档：脱离材料扣1分。",
+    ]
+    assert verified_rubric_scheme(rubric_split_conflict, Decimal("12")) is False
+    assert _check_scoring_text_consistency(
+        expected=Decimal("12"), stem="", answers=[], explanation="", rubric=rubric_split_conflict
+    ) is not None
+
+    # 2) Primary lines + downgraded partial + zero-credit + scoreless note + parenthetical '或' (unseen Biology 4 pts)
+    doc_aux_ok = _single_q_doc(
+        subject_id="biology",
+        stem="说明酶活性受温度影响的原因。",
+        points=4,
+        rubric=[
+            "答出低温抑制活性，或高温破坏空间结构导致失活，得2分。",
+            "结合实验数据说明最适温度（如37℃或35℃）附近活性最高，得2分。",
+            "只笼统答“温度影响酶活性”而未区分高低温机制的得1分。",
+            "答“低温导致酶永久变性”不得分。",
+            "说明：等价表述均可给满分，不因术语细微差异扣分。",
+        ],
+    )
+    assert collect_unready_p0_items(doc_aux_ok) == []
+
+    # Adversarial 2: downgraded partial line exceeds expected OR primary sum mismatches -> MUST FAIL
+    doc_aux_bad = _single_q_doc(
+        subject_id="biology",
+        stem="说明酶活性受温度影响的原因。",
+        points=4,
+        rubric=[
+            "答出低温抑制活性得2分。",
+            "答出高温失活得3分。",
+            "说明：等价表述均可给满分。",
+        ],
+    )
+    codes_bad = {i["code"] for i in collect_unready_p0_items(doc_aux_bad)}
+    assert "rubric_score_mismatch" in codes_bad

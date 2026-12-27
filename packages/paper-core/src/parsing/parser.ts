@@ -36,6 +36,58 @@ import { buildResult } from "./result.ts";
 import { defaultQtype, extractWordBankItems, normalizeSectionType } from "./sections.ts";
 import { lineSpans } from "./source.ts";
 
+const RUBRIC_SCORE_HINT_RE = /[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]|(?:^|[^获赢未不少])得\s*\d+(?:\.\d+)?\s*分/;
+
+function looksLikeNextQuestionAhead(lines: Array<[number, number, string]>, idx: number): boolean {
+  const limit = Math.min(lines.length, idx + 25);
+  for (let j = idx + 1; j < limit; j += 1) {
+    const st = lines[j][2].trim();
+    if (!st) continue;
+    if (
+      SECTION_RE.test(st) ||
+      PASSAGE_START_RE.test(st) ||
+      PASSAGE_END_RE.test(st) ||
+      GROUP_END_RE.test(st) ||
+      PAPER_END_RE.test(st) ||
+      QUESTION_RE.test(st)
+    ) {
+      return false;
+    }
+    if (
+      POINTS_RE.test(st) ||
+      ANSWER_RE.test(st) ||
+      EXPLANATION_RE.test(st) ||
+      RUBRIC_RE.test(st) ||
+      OPTION_RE.test(st)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isNumberedRubricContinuation(
+  currentQuestion: Question,
+  itemNo: number,
+  lastQno: number,
+  stripped: string,
+  lines: Array<[number, number, string]>,
+  idx: number
+): boolean {
+  if (itemNo < lastQno) return true;
+  if (looksLikeNextQuestionAhead(lines, idx)) return false;
+  if (!RUBRIC_SCORE_HINT_RE.test(stripped)) return false;
+  if (itemNo === 1 && lastQno === 1) return true;
+  const existingRubric = currentQuestion.rubric || [];
+  if (existingRubric.length > 0) {
+    const prevM = QUESTION_RE.exec(String(existingRubric[existingRubric.length - 1]).trim());
+    if (prevM && Number.parseInt(prevM[1], 10) === itemNo - 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function parsePasteTextOffline(
   rawSource: string,
   options: ParsePasteOptions = {}
@@ -421,10 +473,7 @@ export function parsePasteTextOffline(
       if (activeTarget === "rubric" && currentQuestion !== null) {
         const itemNo = Number.parseInt(m[1], 10);
         const lastQno = seenQNumbers.length ? seenQNumbers[seenQNumbers.length - 1] : 0;
-        if (
-          itemNo < lastQno ||
-          /[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]/.test(stripped)
-        ) {
+        if (isNumberedRubricContinuation(currentQuestion, itemNo, lastQno, stripped, lines, i)) {
           currentQuestion.rubric.push(stripped);
           if (currentQuestion.span) currentQuestion.span.end = end;
           i += 1;

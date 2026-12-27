@@ -41,6 +41,61 @@ from backend.parsing.sections import _default_qtype, _normalize_section_type, ex
 from backend.parsing.source import _line_spans
 from typing import Any
 
+_RUBRIC_SCORE_HINT_RE = re.compile(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]|(?<![获赢未不少])得\s*\d+(?:\.\d+)?\s*分")
+
+
+def _looks_like_next_question_ahead(lines: list[tuple[int, int, str]], idx: int) -> bool:
+    """Return True when lines after idx contain question-level protocol fields before the next question."""
+    total = len(lines)
+    limit = min(total, idx + 25)
+    for j in range(idx + 1, limit):
+        st = lines[j][2].strip()
+        if not st:
+            continue
+        if (
+            _SECTION_RE.match(st)
+            or _PASSAGE_START_RE.match(st)
+            or _PASSAGE_END_RE.match(st)
+            or _GROUP_END_RE.match(st)
+            or _PAPER_END_RE.match(st)
+            or _QUESTION_RE.match(st)
+        ):
+            return False
+        if (
+            _POINTS_RE.match(st)
+            or _ANSWER_RE.match(st)
+            or _EXPLANATION_RE.match(st)
+            or _RUBRIC_RE.match(st)
+            or _OPTION_RE.match(st)
+        ):
+            return True
+    return False
+
+
+def _is_numbered_rubric_continuation(
+    current_question: dict[str, Any],
+    item_no: int,
+    last_qno: int,
+    stripped: str,
+    lines: list[tuple[int, int, str]],
+    idx: int,
+) -> bool:
+    """Decide whether a numbered line inside active_target=='rubric' is a rubric item rather than a new question."""
+    if item_no < last_qno:
+        return True
+    if _looks_like_next_question_ahead(lines, idx):
+        return False
+    if not _RUBRIC_SCORE_HINT_RE.search(stripped):
+        return False
+    if item_no == 1 and last_qno == 1:
+        return True
+    existing_rubric = current_question.get("rubric") or []
+    if existing_rubric:
+        prev_m = _QUESTION_RE.match(str(existing_rubric[-1]).strip())
+        if prev_m and int(prev_m.group(1)) == item_no - 1:
+            return True
+    return False
+
 
 def parse_paste_text(
     raw_source: str,
@@ -420,10 +475,7 @@ def parse_paste_text(
             if active_target == "rubric" and current_question is not None:
                 item_no = int(m.group(1))
                 last_qno = seen_q_numbers[-1] if seen_q_numbers else 0
-                if (
-                    item_no < last_qno
-                    or bool(re.search(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", stripped))
-                ):
+                if _is_numbered_rubric_continuation(current_question, item_no, last_qno, stripped, lines, i):
                     current_question["rubric"].append(stripped)
                     current_question["span"]["end"] = end
                     i += 1
