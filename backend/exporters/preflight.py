@@ -25,7 +25,7 @@ def collect_unready_p0_items(
     report: dict[str, Any] | None = None,
     has_asset: Callable[[str], bool] | None = None,
 ) -> list[dict[str, Any]]:
-    """Collect single-question P0 unready items (missing diagram/table or option conflict)."""
+    """Collect paper and question blockers for both preflight and export."""
     rep = report if report is not None else check_paper(doc, has_asset=has_asset)
     items: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -35,14 +35,16 @@ def collect_unready_p0_items(
         if not mapped:
             continue
         qid = str(issue.get("entity_id") or "")
+        is_paper = raw_code == "declared_total_score_mismatch"
         key = (qid, mapped)
         if key in seen:
             continue
         seen.add(key)
         items.append(
             {
-                "question_id": qid,
-                "question_no": issue.get("question_no"),
+                "scope": "paper" if is_paper else "question",
+                "question_id": "" if is_paper else qid,
+                "question_no": None if is_paper else issue.get("question_no"),
                 "code": mapped,
                 "raw_code": raw_code,
                 "group_id": issue.get("group_id"),
@@ -51,6 +53,17 @@ def collect_unready_p0_items(
         )
     items.sort(key=lambda x: (x["question_no"] if isinstance(x.get("question_no"), int) else 10**9, x["code"]))
     return items
+
+
+def describe_blockers(items: list[dict[str, Any]]) -> str:
+    parts = [i["message"] for i in items if i["scope"] == "paper"]
+    questions = [i for i in items if i["scope"] == "question"]
+    numbers = sorted({i["question_no"] for i in questions if i["question_no"] is not None})
+    if numbers:
+        parts.append("第 " + "、".join(map(str, numbers)) + " 题未就绪。")
+    if any(i["question_no"] is None for i in questions):
+        parts.append("有未编号的题目需要核对。")
+    return "".join(parts)
 
 
 def plan_export(

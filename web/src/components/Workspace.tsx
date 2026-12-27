@@ -40,6 +40,10 @@ const P0_REASON_LABELS: Record<string, string> = {
   missing_table: "缺少表格",
   dangling_table_ref: "缺少表格",
   option_conflict: "选项冲突",
+  rubric_score_mismatch: "评分合计不符",
+  rubric_render_conflict: "评分标注冲突",
+  declared_total_score_mismatch: "卷面总分不符",
+  subpart_score_sum_mismatch: "小问分值不符",
 };
 
 export function Workspace() {
@@ -519,10 +523,10 @@ export function Workspace() {
             offlineMode={runtimeMode === "offline"}
             compact={compactLayout}
             onCompactChange={runtimeMode === "offline" ? undefined : setCompactLayout}
-            onPrint={runtimeMode === "offline" ? undefined : () => beforePrint(allow => void handleExport("pdf", false, doc, Boolean(allow), true), "打印试卷")}
-            onExport={fmt => beforePrint((allowUnready)=>{
+            onPrint={runtimeMode === "offline" ? undefined : () => beforePrint(() => void handleExport("pdf", false, doc, undefined, true), "打印试卷")}
+            onExport={fmt => beforePrint(()=>{
               if(runtimeMode==="offline")return fmt==="word"?void handleOfflineMobileDocx():handleOfflinePrintPdf()
-              void handleExport(fmt, false, doc, Boolean(allowUnready))
+              void handleExport(fmt)
             }, fmt === "word" ? "导出 Word" : "导出 PDF")} />
         </section>
       </main></>}
@@ -532,11 +536,11 @@ export function Workspace() {
           <div className="modal modal-p0-block" role="alertdialog" aria-modal="true" aria-label="P0 未就绪导出拦截">
             <div className="modal-header modal-header-p0">
               <span className="p0-red-dot" aria-hidden="true" />
-              <span>导出前 P0 阻断：存在 {p0BlockModal.items.length} 处未就绪项</span>
+              <span>印发前请核对以下 {p0BlockModal.items.length} 项</span>
             </div>
             <div className="modal-body">
               <p className="p0-lead">
-                当前试卷仍有未就绪题目，已拦截「{p0BlockModal.actionLabel}」。请先补齐题图、表格或修复选项冲突后再正式印发。
+                已暂停「{p0BlockModal.actionLabel}」。请核对以下问题，修正后再正式印发。
               </p>
               <ul className="p0-issue-list">
                 {p0BlockModal.items.map((item, idx) => (
@@ -544,7 +548,7 @@ export function Workspace() {
                     <div className="p0-issue-main">
                       <span className="p0-issue-badge">{P0_REASON_LABELS[item.code] || "P0 未就绪"}</span>
                       <strong className="p0-issue-qno">
-                        {item.questionNo !== null ? `第 ${item.questionNo} 题` : "未就绪题"}
+                        {item.paper ? "整卷" : item.questionNo !== null ? `第 ${item.questionNo} 题` : "未就绪题"}
                       </strong>
                       <span className="p0-issue-msg">{item.message}</span>
                     </div>
@@ -568,7 +572,7 @@ export function Workspace() {
                 <div className="p0-confirm-box" role="alert">
                   <strong>二次确认（强制草稿导出）：</strong>
                   <span>
-                    强制导出的文件包含上述未就绪题目（可能缺图/缺表/选项冲突），严禁直接用于正式考试印发，仅限内部核对草稿使用。确认继续吗？
+                    强制导出的文件包含上述未解决的问题，严禁直接用于正式考试印发，仅限内部核对草稿使用。确认继续吗？
                   </span>
                 </div>
               )}
@@ -595,7 +599,7 @@ export function Workspace() {
                       if (firstId) jump(firstId);
                     }}
                   >
-                    返回修改 / 定位首题
+                    返回修改
                   </button>
                 </>
               ) : (
@@ -800,7 +804,7 @@ export function Workspace() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => handleExport(preflightModal.format, true, preflightModal.target, Boolean(preflightModal.allowUnready), preflightModal.print)}
+                onClick={() => handleExport(preflightModal.format, true, preflightModal.target, preflightModal.acknowledged, preflightModal.print)}
               >
                 确认跳过并导出
               </button>

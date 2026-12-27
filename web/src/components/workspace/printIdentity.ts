@@ -1,6 +1,7 @@
 import type { Audience, PaperDocument } from "../../../../contracts/types";
 
 export interface P0BlockItem {
+  paper?: boolean;
   questionId: string;
   questionNo: number | null;
   code: string;

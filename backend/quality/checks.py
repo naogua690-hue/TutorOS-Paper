@@ -29,7 +29,7 @@ from backend.quality.patterns import (
     _LEAK_IN_STEM_RE,
     _PINYIN_SAME_STEM_RE,
 )
-from backend.quality.scoring import _check_scoring_text_consistency, _is_scoring_check_eligible
+from backend.quality.scoring import _check_scoring_text_consistency, _is_scoring_check_eligible, verified_rubric_scheme
 from backend.quality.structure import _cjk_len, _norm_leak_text, normalize_section_title
 from backend.text_parser import KNOWN_SECTION_TYPES
 from decimal import Decimal
@@ -429,7 +429,7 @@ def check_paper(
                     )
                     if rubric_warn:
                         add_issue("warning", "rubric_score_mismatch", qid, "rubric", f"第 {q_no} 题：{rubric_warn}", q_no, grp_id)
-                    elif rubric_lines and pts > 0:
+                    elif rubric_lines and pts > 0 and not verified_rubric_scheme(rubric_lines, pts):
                         from backend.to_material import _parse_explicit_rubric_points, extract_explicit_line_score
                         explicit_items = [extract_explicit_line_score(line) for line in rubric_lines]
                         if any(v is not None for v in explicit_items) and _parse_explicit_rubric_points(rubric_lines, pts) is None:

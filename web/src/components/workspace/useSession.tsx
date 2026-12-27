@@ -1,3 +1,4 @@
+import type { UnreadyP0Item } from "../../api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   Audience, CheckIssue, ExportFormat, PaperDocument, PaperListItem, PreflightResult, PrintProfile,
@@ -107,7 +108,7 @@ export function useSession(
     format: ExportFormat;
     preflight: PreflightResult;
     message: string;
-    allowUnready?: boolean;
+    acknowledged?: UnreadyP0Item[];
     print?: boolean;
     target: PaperDocument;
   } | null>(null);

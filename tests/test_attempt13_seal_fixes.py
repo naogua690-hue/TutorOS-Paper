@@ -72,10 +72,11 @@ def test_p0_export_blocked_by_default_and_allowed_with_allow_unready(tmp_path: P
     assert len(payload["unready_items"]) == 1
     assert payload["unready_items"][0]["code"] == "missing_diagram"
 
-    # Explicit allow_unready=true allows draft export with unready warning headers
+    # A bare flag cannot acknowledge blockers the user never saw.
+    assert client.post(f"/api/papers/{pid}/export", json={**base_req, "allow_unready": True}).status_code == 422
     resp_draft = client.post(
         f"/api/papers/{pid}/export",
-        json={**base_req, "allow_unready": True},
+        json={**base_req, "allow_unready": True, "acknowledged_unready": payload["unready_items"]},
     )
     assert resp_draft.status_code == 200
     assert resp_draft.headers.get("X-Paper-Unready-Draft") == "true"

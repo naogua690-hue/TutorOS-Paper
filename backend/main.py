@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from backend import paper_ai
 from backend.diagrams import render_diagram, verify_image_bytes
 from backend.draft_check import check_paper, plan_export
+from backend.exporters.preflight import describe_blockers
 from backend.region_specs import RegionSpecStore, extract_spec_summary
 from backend.render_pdf import render_locked_document
 from backend.schema import SchemaValidationError, parse_strict_json, validate_paper_document
@@ -645,13 +646,15 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
         unready_items = plan.get("unready_items") or []
         unready_ids = plan.get("unready_question_ids") or []
         unready_nos = plan.get("unready_question_nos") or []
+        # Draft consent covers exactly the list shown for this locked revision.
+        if allow_unready and body.get("acknowledged_unready") != unready_items:
+            allow_unready = False
         if not is_preview and unready_items and not allow_unready:
-            nos_label = "、".join(str(n) for n in unready_nos) if unready_nos else str(len(unready_items))
             return JSONResponse(
                 status_code=422,
                 content={
                     "error_code": "unready_questions_blocked",
-                    "message": f"存在 {len(unready_ids) or len(unready_items)} 道 P0 未就绪题（第 {nos_label} 题），已阻断正式导出。请修复后再导出，或经二次确认后按草稿导出。",
+                    "message": f"{describe_blockers(unready_items)}已阻断正式导出。请修复后再导出，或经二次确认后按草稿导出。",
                     "unready_question_ids": unready_ids,
                     "unready_question_nos": unready_nos,
                     "unready_items": unready_items,
@@ -722,10 +725,9 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
         )
         response_warnings = list(rendered.warnings)
         if not is_preview and unready_items and allow_unready:
-            nos_label = "、".join(str(n) for n in unready_nos) if unready_nos else str(len(unready_items))
             response_warnings.insert(
                 0,
-                f"草稿导出告警：第 {nos_label} 题存在 P0 未就绪项，请修复后再正式印发。",
+                f"草稿导出告警：{describe_blockers(unready_items)}请修复后再正式印发。",
             )
         headers = {
             "Content-Disposition": disp,
@@ -742,7 +744,7 @@ def create_app(data_dir: Path | str | None = None) -> FastAPI:
         }
         if not is_preview and unready_items and allow_unready:
             headers["X-Paper-Unready-Draft"] = "true"
-            headers["X-Paper-Unready-Count"] = str(len(unready_ids) or len(unready_items))
+            headers["X-Paper-Unready-Count"] = str(len(unready_items))
             headers["X-Paper-Unready-Questions"] = json.dumps(unready_nos, ensure_ascii=True, separators=(",", ":"))
             headers["X-Paper-Unready-Items"] = quote(json.dumps(unready_items, ensure_ascii=False), safe="")
         return Response(content=rendered.content, media_type=rendered.media_type, headers=headers)

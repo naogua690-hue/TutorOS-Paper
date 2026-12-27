@@ -1,7 +1,7 @@
 import { audienceNames } from "../../../../packages/paper-core/src/paperDisplay";
 import { useMemo } from "react";
 import type { ExportFormat } from "../../../../contracts/types";
-import { ApiError, exportPaper, type UnreadyP0Item } from "../../api";
+import { ApiError, exportPaper, preflightPaper, type UnreadyP0Item } from "../../api";
 import { collectSingleQuestionGateIssues } from "../../../../packages/paper-core/src/authoring/reconcile";
 import { hasTeacherSection, projectDocumentForAudience } from "../../../../packages/paper-core/src/filter";
 import { saveOrShareFile } from "../../nativeExport";
@@ -9,6 +9,18 @@ import { type P0BlockItem } from "./printIdentity";
 import type { usePaperHistory } from "./usePaperHistory";
 import type { useSession } from "./useSession";
 import type { useSave } from "./useSave";
+
+function combineBlockers(server: UnreadyP0Item[], local: P0BlockItem[]) {
+  const items = server.map((u): P0BlockItem => {
+    const paper = u.scope === "paper" || u.code === "declared_total_score_mismatch";
+    return {
+      paper, questionId: paper ? "" : u.question_id,
+      questionNo: paper ? null : u.question_no ?? null,
+      code: u.code, message: u.message,
+    };
+  });
+  return items.concat(local.filter(l => !items.some(i => i.questionId === l.questionId && i.code === l.code)));
+}
 
 export function usePrint(
   paperHistory: ReturnType<typeof usePaperHistory>,
@@ -19,7 +31,7 @@ export function usePrint(
     doc, isDirty, isPersisted, issues,
   } = paperHistory;
   const {
-    audience, compactLayout, printCleanupRef, setConflictCurrent, setExporting, setMobilePane,
+    runtimeMode, audience, compactLayout, printCleanupRef, setConflictCurrent, setExporting, setMobilePane,
     setP0BlockModal, setPendingPrint, setPreflightModal, setPreviewMode, setPrinting,
     setShowConflictDiff, setStatusError, setToastMsg, showToast,
   } = session;
@@ -51,7 +63,7 @@ export function usePrint(
         message: iss.message,
       });
     }
-    for (const ci of issues) {
+    if (runtimeMode === "offline") for (const ci of issues) {
       const mapped =
         ci.code === "dangling_figure_ref"
           ? "missing_diagram"
@@ -74,14 +86,14 @@ export function usePrint(
     }
     out.sort((a, b) => (a.questionNo ?? 1e9) - (b.questionNo ?? 1e9));
     return out;
-  }, [doc, issues]);
+  }, [doc, issues, runtimeMode]);
 
   function beforePrint(run: (allowUnready?: boolean) => void, actionLabel = "导出/打印"){
     if (hasTeacherSection(doc)) {
       setStatusError("参考答案区或听力稿混入题目，请先分卷再导出。");
       return;
     }
-    if (p0UnreadyItems.length > 0) {
+    if (runtimeMode === "offline" && p0UnreadyItems.length > 0) {
       setP0BlockModal({
         items: p0UnreadyItems,
         actionLabel,
@@ -104,7 +116,7 @@ export function usePrint(
     if(doc.unparsed_blocks.length)setPendingPrint({run: () => run(false)})
     else run(false)
   }
-  async function handleExport(format: ExportFormat, skipInvalid = false, target = doc, allowUnready = false, print = false) {
+  async function handleExport(format: ExportFormat, skipInvalid = false, target = doc, acknowledged?: UnreadyP0Item[], print = false) {
     let resolvedTarget = target;
     if (resolvedTarget === doc && (!isPersisted || isDirty)) {
       const saved = await handleSave({ silent: true });
@@ -113,7 +125,26 @@ export function usePrint(
     }
     setExporting(format);
     setStatusError(null);
+    function confirmDraft(blockers: UnreadyP0Item[]) {
+      const items = combineBlockers(blockers, p0UnreadyItems);
+      if (!items.length) return false;
+      setPreflightModal(null);
+      setP0BlockModal({
+        items,
+        actionLabel: print ? "打印试卷" : format === "word" ? "导出 Word" : "导出 PDF",
+        confirmStep: false,
+        run: (forceDraft) => {
+          if (forceDraft) void handleExport(format, skipInvalid, resolvedTarget, blockers, print);
+        },
+      });
+      return true;
+    }
     try {
+      if (!acknowledged) {
+        const {id, revision, version_digest} = resolvedTarget.meta;
+        const plan = await preflightPaper(id, revision, version_digest);
+        if (confirmDraft(plan.unready_items)) return;
+      }
       const { blob, filename, warnings } = await exportPaper(resolvedTarget.meta.id, {
         revision: resolvedTarget.meta.revision,
         version_digest: resolvedTarget.meta.version_digest,
@@ -121,7 +152,8 @@ export function usePrint(
         print_profile: resolvedTarget.meta.print_profile,
         format,
         skip_invalid: skipInvalid,
-        allow_unready: allowUnready,
+        allow_unready: Boolean(acknowledged?.length),
+        acknowledged_unready: acknowledged,
         compact: compactLayout,
       });
       if (print) {
@@ -143,25 +175,14 @@ export function usePrint(
       showToast(`已导出 ${format === "word" ? "Word" : "PDF"}：${filename}${warningSuffix}`);
     } catch (err) {
       if (err instanceof ApiError && err.error_code === "unready_questions_blocked") {
-        const mappedItems: P0BlockItem[] = (err.unready_items ?? []).map((u: UnreadyP0Item) => ({
-          questionId: u.question_id || "",
-          questionNo: typeof u.question_no === "number" ? u.question_no : null,
-          code: u.code || u.raw_code || "missing_diagram",
-          message: u.message || err.message,
-        }));
-        setP0BlockModal({
-          items: mappedItems.length > 0 ? mappedItems : p0UnreadyItems,
-          actionLabel: print ? "打印试卷" : format === "word" ? "导出 Word" : "导出 PDF",
-          confirmStep: false,
-          run: (forceDraft) => void handleExport(format, skipInvalid, resolvedTarget, Boolean(forceDraft), print),
-        });
+        if (!confirmDraft(err.unready_items ?? [])) setStatusError(err.message);
       } else if (err instanceof ApiError && err.error_code === "export_confirmation_required" && err.preflight) {
         setPreflightModal({
           format,
           print, target: resolvedTarget,
           preflight: err.preflight,
           message: err.message,
-          allowUnready,
+          acknowledged,
         });
       } else if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
         setPreflightModal(null);

@@ -87,6 +87,66 @@ _INLINE_SUBPART_HEAD_RE = re.compile(
 )
 
 
+_BAND = re.compile(
+    r"^(?:第?[一二三四五六七八九十\d]+[类档等]|[A-E]档?)\s*[（(]\s*(\d+)"
+    r"(?:\s*分?\s*[-—–~～至]\s*(\d+))?\s*分(以下|以上)?\s*[）)]"
+)
+_MARK = re.compile(rf"(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}")
+
+
+def verified_rubric_scheme(lines: list[str], expected: Decimal) -> bool:
+    """Verify alternative grades or nested subtotals without adding them twice."""
+    rows = [str(x).strip() for x in lines if str(x).strip()]
+    if len(rows) < 2 or expected <= 0:
+        return False
+    bands = []
+    components = []
+    for row in rows:
+        band = _BAND.match(row)
+        if band:
+            lo = Decimal(band[1])
+            hi = Decimal(band[2] or band[1])
+            if band[3] == "以下":
+                lo = Decimal(0)
+            if band[3] == "以上":
+                hi = expected
+            if lo > hi or hi > expected:
+                return False
+            bands.append((lo, hi))
+            row = row[band.end():]
+        components.extend(Decimal(n) for n in _MARK.findall(row))
+    if bands:
+        bands.sort()
+        return (len(bands) >= 2 and bands[-1][1] == expected
+                and all(a[1] <= b[0] <= a[1] + 1 for a, b in zip(bands, bands[1:]))
+                and (not components or sum(components) == expected))
+
+    # Each subquestion must reconcile internally as well as with the parent.
+    if _INLINE_SUBPART_HEAD_RE.match(rows[0]):
+        totals: list[Decimal] = []
+        steps: list[Decimal] = []
+        for row in rows:
+            head = _INLINE_SUBPART_HEAD_RE.match(row)
+            if head:
+                totals.append(Decimal(head[1]))
+                steps.append(Decimal(0))
+                row = row[head.end():]
+            steps[-1] += sum(Decimal(n) for n in _MARK.findall(row))
+        return len(totals) >= 2 and sum(totals) == expected and steps == totals
+
+    # Full credit and explicitly partial alternatives, never arbitrary descending scores.
+    awards = []
+    for row in rows:
+        values = _MARK.findall(row)
+        if len(values) != 1:
+            return False
+        awards.append(Decimal(values[0]))
+    return (awards[0] == expected and all(a < expected for a in awards[1:])
+            and bool(re.search(r"全对|全部正确|完全正确|正确且|均正确|全答对", rows[0]))
+            and all(re.search(r"部分|不全|但未|但有|漏答|只答|仅答|不完整|不正确|错误", r)
+                    for r in rows[1:]))
+
+
 def _check_scoring_text_consistency(
     *,
     expected: Decimal,
@@ -101,6 +161,8 @@ def _check_scoring_text_consistency(
     ans_text = "\n".join(str(a).strip() for a in answers if str(a).strip())
     expl_text = str(explanation or "").strip()
     rubric_items = [str(r).strip() for r in rubric if str(r).strip()]
+    if verified_rubric_scheme(rubric_items, expected):
+        rubric_items = []
     if not ans_text and not expl_text and not rubric_items:
         return None
 
