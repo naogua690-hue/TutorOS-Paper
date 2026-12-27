@@ -399,7 +399,7 @@ export function Start(p:Props){
           onOpenSettings={p.offline?undefined:openSettings}
           paste={()=>{setSubject(assistant.subject);setPaste(true)}} back={()=>{setReviewing(false);setError("")}}/>
         {aiProgressCard}
-        {model&&<><button disabled={review||!assistant.full.trim()} onClick={()=>generate(assistant.full===assistant.original?apiPrompt:assistant.full)}>AI 直接出题</button>
+        {model&&<><button disabled={review||!assistant.full.trim()} onClick={()=>generate(assistant.full===assistant.original&&assistant.original===bundle.externalPrompt?apiPrompt:assistant.full)}>AI 直接出题</button>
           <p className="fine">{disclosure}</p></>}
         {panel}
       </div>:<>

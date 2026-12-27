@@ -1,3 +1,4 @@
+import { answerPlan } from "../answerPlan.ts";
 import { fullPaperRules } from "./fullPaperRules.ts";
 import { getSectionTypeLabel, getSubjectLabel } from "../../constants.ts";
 import type { MethodCard, PaperSpec } from "../types.ts";
@@ -87,8 +88,13 @@ export function methodBlock(spec: PaperSpec, methods: MethodCard[]): string {
     for (const r of card.instructions ?? []) advice.add(`${tag} ${r}`);
   }
   if (spec.sections.some(s => ["cloze", "grammar", "task_reading", "word_bank", "fill"].includes(s.type) && s.groups.some(g => g.hasPassage)) ||
-      (!spec.sections.length && /语篇|完形|语法填空|选词填空|任务型阅读/.test(spec.requirement))) {
+      (!spec.sections.length && /语篇|完形|语法填空|选词填空|任务型阅读/.test(spec.requirement) && !/单句|独立句/.test(spec.requirement))) {
     checks.add("语篇空位按本次题号写成 (题号)____，提示词紧随空位；对应小题只写相同空号和必要提示，不抄整句。独立问答不占正文空。");
+  }
+  if (spec.subject === "english" && (spec.sections.length || !answerPlan(spec.requirement).length) &&
+      /每空|多空|句型转换|所给词|括号.{0,6}词|[一二两三四五六七八九十\d]+个?空/.test(spec.requirement) &&
+      (!spec.sections.length || spec.sections.some(s => ["fill","grammar","translation","word_bank"].includes(s.type)))) {
+    checks.add("按任务分别核对题数、每题空数、每空词数。不同限制分大题写说明，不互相沿用。单空填两个词只画一条线，答案内部用空格；两个独立空画两条线，两项答案用 | 分开。先逐空代回，再核对整句。");
   }
   const lines = ["【三、命题与复核】", ...fullPaperRules(spec)];
   if (checks.size) lines.push("交卷前核对，发现冲突先修题再输出：", ...checks);

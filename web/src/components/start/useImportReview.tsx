@@ -1,7 +1,8 @@
 import type { PaperJob } from "../../../../packages/paper-core/src/generation/planner";
 import { reviewPaper } from "../../../../packages/paper-core/src/generation/assembler";
 import { parseDraft } from "../PasteImport";
-import { reconcileDocument } from "../../../../packages/paper-core/src/authoring/index";
+import { promptRequirement } from "../../../../packages/paper-core/src/prompt";
+import { checkAnswerPlan, reconcileDocument } from "../../../../packages/paper-core/src/authoring/index";
 import { SAMPLE_ENGLISH, SAMPLE_MATH } from "../samples";
 import { remember, type Props } from "./requirements";
 import type { useRequirements } from "./useRequirements";
@@ -22,7 +23,7 @@ export function useImportReview(
   } = blueprint;
 
   function working(msg:string){lock.current=!!msg; setBusy(msg);p.working(!!msg)}
-  async function organize(value:string,subj=kind,truncated=false,warning="",minutes?:number,tokenNote="",job?:PaperJob){
+  async function organize(value:string,subj=kind,truncated=false,warning="",minutes?:number,tokenNote="",job?:PaperJob,sourceRequirement?:string){
     setRaw(value);remember("raw",value);setPaste(true);setError("");setPending(undefined);setReviewHighlightId(null);setIgnoredIssueIds([]);setCopiedIssueId("");setCopyFeedback("");setUsageNote(tokenNote)
     working("正在整理试题…")
     try{
@@ -48,6 +49,11 @@ export function useImportReview(
         blueprint.setReviewSpec(job.spec)
       }else blueprint.setReviewSpec(null)
       const activeSpecForOrganize=job?.spec??(!sample&&activeAuthoringSpec&&activeAuthoringSpec.sections.length>0?activeAuthoringSpec:null)
+      if (!sample && !job && !activeSpecForOrganize && subj==="english") {
+        const req=sourceRequirement ?? (assistant ? promptRequirement(assistant.full).value : "");
+        const note=checkAnswerPlan(result.draft,req)
+        if(note)warning=[warning,note].filter(Boolean).join(" ")
+      }
       const quickReconcile=reconcileDocument(result.draft,activeSpecForOrganize,{originalNumbers:result.summary.original_numbers})
       const needsReviewCard=Boolean(
         p.current

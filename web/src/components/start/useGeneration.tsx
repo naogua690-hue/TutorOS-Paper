@@ -1,6 +1,6 @@
 import { formatTokenUsage } from "../../../../packages/paper-core/src/paperDisplay";
 import { inferSubjectFromText, mergeFollowupRequirement, promptRequirement } from "../../../../packages/paper-core/src/prompt";
-import { applySectionExclusions, buildAuthoringBundle } from "../../../../packages/paper-core/src/authoring/index";
+import { apiFromEditedDraft, applySectionExclusions, buildAuthoringBundle } from "../../../../packages/paper-core/src/authoring/index";
 import { getSubjectLabel } from "../../constants";
 import { type Props } from "./requirements";
 import type { useRequirements } from "./useRequirements";
@@ -36,12 +36,14 @@ export function useGeneration(
     setAiGenerating(true)
     working("正在出题，请稍候…");setError("");setUsageNote("")
     try{
+      const original = assistant?.original ?? drafts.find(d=>d.full===content)?.original ?? prompt;
+      const outgoing = apiFromEditedDraft(content, original, {...bundle.spec, subject:subjectId, requirement:promptRequirement(content).value});
       const isSupplement = Boolean(p.paper && !p.variant);
       const response=await fetch("/api/ai/generate",{
         signal:AbortSignal.timeout(300_000),method:"POST",
         headers:{"Content-Type":"application/json","X-Paper-Action":"generate"},
         body:JSON.stringify({
-          prompt:content,
+          prompt:outgoing,
           subject_id:subjectId,
           authoring_v2:true,
           ...(isSupplement?{limits:{truncate_count:true},raw_requirement:text.trim()}:{}),
@@ -55,7 +57,7 @@ export function useGeneration(
       setQuestion("")
       setGenerated(true)
       const tokenNote=formatTokenUsage(data)
-      await organize(data.text,subjectId,data.truncated||data.needs_review,data.warning,data.minutes,tokenNote)
+      await organize(data.text,subjectId,data.truncated||data.needs_review,data.warning,data.minutes,tokenNote,undefined,isSupplement ? "" : promptRequirement(outgoing).value)
     }catch(e){
       setAiGenerating(false)
       working("")

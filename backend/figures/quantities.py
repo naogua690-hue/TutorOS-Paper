@@ -19,6 +19,13 @@ def _label(value, limit):
 
 def _recipe(spec):
     values = spec.get("values")
+    if spec.get("kind") == "segment" and spec.get("mode") == "multiple" and "factor" in spec:
+        if spec.get("unknown") == "ratio" or values is not None:
+            raise ValueError("倍数图不能同时指定两个数量和已知倍数。")
+        base, factor = _number(spec.get("base")), _number(spec["factor"])
+        if not factor.is_integer() or not 2 <= factor <= 7:
+            raise ValueError("倍数应为 2–7 的整数。")
+        values = [base, base * factor]
     if not isinstance(values, list) or not 2 <= len(values) <= 6:
         raise ValueError("数量示意图需要 2–6 个已知量。")
     values = [_number(v) for v in values]
@@ -37,8 +44,12 @@ def _recipe(spec):
             raise ValueError("线段比例或标值过密，请调整量纲。")
         if mode == "difference" and values[0] == values[1]:
             raise ValueError("等长线段无法标出差段。")
-        if mode == "multiple" and not (values[1] > values[0] and (values[1]/values[0]).is_integer()):
-            raise ValueError("等份图需要整数倍关系。")
+        if mode == "multiple":
+            if spec.get("unknown") == "ratio":
+                clean["unknown"] = "ratio"
+            lo, hi = min(values), max(values)
+            if hi <= lo or not (hi / lo).is_integer():
+                raise ValueError("等份图需要整数倍关系。")
         clean["mode"] = mode
     elif clean["kind"] == "objects":
         if any(not v.is_integer() or v > 40 for v in values) or sum(values) > 96:
@@ -92,14 +103,22 @@ def _segments(d, spec):
         return
     x = 354
     ends = [x + 1060*v/max(a,b) for v in (a,b)]
+    ask_ratio = spec.get("unknown") == "ratio"
+    hi_idx = 0 if a > b else 1
+    lo_idx = 1 - hi_idx
     for i, (value, end, label) in enumerate(zip((a, b), ends, (first, second))):
         y = 142 + i*296
         d.text(161, y, label)
-        d.span(x, end, y, "？" + unit if i and mode == "multiple" else f"{value:g}{unit}")
+        d.span(x, end, y, "？" + unit if mode == "multiple" and not ask_ratio and i == hi_idx else f"{value:g}{unit}")
     if mode == "multiple":
-        for i in range(1, int(b/a)):
-            pos = x + i*(ends[0]-x)
-            d.line((pos, 416), (pos, 460))
+        if ask_ratio:
+            d.text(750, 291, "？倍")
+            return
+        y_hi = 142 + hi_idx * 296
+        unit_span = ends[lo_idx] - x
+        for i in range(1, int(max(a, b) / min(a, b))):
+            pos = x + i * unit_span
+            d.line((pos, y_hi - 22), (pos, y_hi + 22))
     else:
         for end, y in zip(ends, (142, 438)):
             for j in range(1, 6):

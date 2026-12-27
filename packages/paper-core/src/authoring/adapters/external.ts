@@ -1,3 +1,4 @@
+import { describePlan } from "../answerPlan.ts";
 import { taskIntent } from "../taskIntent.ts";
 import type { MethodCard, PaperSpec, PaperSpecSummary } from "../types.ts";
 import { cleanTypeLabel, methodBlock, taskScope, type UnitContext } from "./shared.ts";
@@ -90,6 +91,7 @@ function buildExternalPlainProtocol(spec: PaperSpec, unit?: UnitContext): string
     "2. 首行写「标题：卷名」。每个大题另起一行写「大题：名称 | 中文题型名 | 每题分值」（同一大题内各小题分值不等时，填第一题或默认单题分值，严禁填整大题总分），下一行写「说明：作答要求」。",
     `3. ${scope}小题从 1. 连续编号（写作题也必须带题号）；同一大题内各小题分值不等时，须在题号后按蓝图分值写「（本题N分）」（如「题号. （本题N分）...」）或紧跟下一行写「分值：N」；每道题的题干、选项（如有，按字母逐行）、答案：、解析：各起一行；写作或主观大题另起一行写「评分：要点1；要点2」。`,
     `4. 共享材料或语篇填空用单独的「材料：」「材料结束」包住原文，该篇小题全部结束后另起一行写「组结束」。多空答案用 | 分隔${mathFormulaHint}。`,
+    ...(!spec.sections.length && spec.subject === "english" ? describePlan(spec.requirement, false) : []),
     `5. ${scope}最后一题写完后，单独另起一行输出：试卷结束`,
     "6. 在「试卷结束」之后，另起一行只附这一句操作提示：提示：请复制「标题：」到「试卷结束」之间的全部纯文本，粘贴回 TutorOS Paper 即可自动排版生成可打印 Word/PDF 学生卷与教师卷。",
     ...(diagHint ? [diagHint] : []),

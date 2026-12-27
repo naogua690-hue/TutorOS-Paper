@@ -1,5 +1,7 @@
 # TutorOS Paper 全学段审计与长线验收交接
 
+后续进展请先看[真实命题复验与交接](K12-LIVE-HANDOFF.md)。下文保留 8f762a2 基线与首次离线验收结果。
+
 基线 master 8f762a2。先写的[设计方案](k12-print-design.md)记录了原始证据和执行顺序。只在本地提交，未 push、未重启 8765、未改 PaperDocument 1.0、未调用付费出卷 API。原有 README 改动留在工作区。
 
 ## Codex 的判断和对 Gemini 方案的调整

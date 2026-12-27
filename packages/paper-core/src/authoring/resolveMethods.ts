@@ -51,7 +51,7 @@ function inferRequestedSectionTypes(spec: PaperSpec): Set<string> {
   if (/完形/.test(req)) types.add("cloze");
   if (/选词填空/.test(req)) types.add("word_bank");
   if (/单词拼写|首字母填空/.test(req)) types.add("fill");
-  if (/语法填空|语填/.test(req)) types.add("grammar");
+  if (/语法填空|语填|所给词.{0,8}形式|括号.{0,8}填空/.test(req)) types.add("grammar");
   if (/作文|写作|书面表达/.test(req)) types.add("writing");
   return types;
 }

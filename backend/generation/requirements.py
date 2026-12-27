@@ -61,6 +61,9 @@ _TOTAL_COUNT_RE = re.compile(
 
 def _extract_clause_question_count(clause):
     """Extract the question count represented by one clause of a compound prompt, or None."""
+    # Quantities within one task (e.g. 每题有两个独立空) do not add questions.
+    if re.match(r"^(?:每(?:道|小)?题|每(?:小?问|空))", clause):
+        return None
     inner = _PAREN_SUB_COUNT_RE.findall(clause)
     if len(inner) == 1:
         val = _parse_cn_or_digit(inner[0])
@@ -70,7 +73,7 @@ def _extract_clause_question_count(clause):
     item_matches = []
     for m in _ITEM_COUNT_WITH_UNIT_RE.finditer(clause):
         tail = m.group(2) or ""
-        if tail and _NON_QUESTION_NOUN_PREFIX_RE.match(tail):
+        if tail and _NON_QUESTION_NOUN_PREFIX_RE.match(tail) and not re.match(r"句型|词形|字词|词汇|句子改写", tail):
             continue
         # Skip bare "N个" unless followed by a question/exercise noun
         unit_char = clause[m.end(1) : m.end(1) + 2].strip()
@@ -150,6 +153,8 @@ def detect_requested_count(raw_requirement):
                 item_counts.append(cnt)
             elif re.search(r"[一二两三四五六七八九十\d]\s*篇", clause):
                 has_incomplete_passage = True
+        if len(item_counts) == 1 and not has_incomplete_passage and re.search(r"每(?:道|小)?题", cleaned):
+            return item_counts[0]
         if len(item_counts) >= 2:
             if has_incomplete_passage:
                 return None

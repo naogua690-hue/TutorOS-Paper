@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildAuthoringBundle,buildRepairPrompt,type PaperSpec} from "../src/authoring/index.ts";
+import {apiFromEditedDraft,answerPlan,checkAnswerPlan,buildAuthoringBundle,buildRepairPrompt,type PaperSpec} from "../src/authoring/index.ts";
 import {planPaper, unitPrompt} from "../src/generation/planner.ts";
 import {assemble,checkUnit} from "../src/generation/assembler.ts";
 import {requestUnit} from "../src/generation/executor.ts";
@@ -50,6 +50,8 @@ test("free requests filter by task, grade and teacher overrides without state le
   assert.doesNotMatch(prompts("biology","高一","实验数据分析"),/force_diagram|单灯串联|重力数值/);
   assert.match(prompts("chemistry","高一","配平方程式"),/化学方程式配平/);
   assert.doesNotMatch(prompts("physics","高二","受力实验"),/化学方程式配平/);
+  assert.match(buildAuthoringBundle({subjectId:"math",grade:"高一",requirement:"自由出5道计算题"}).apiPrompt,/可用题型代码：choice/);
+  assert.doesNotMatch(junior().apiPrompt,/可用题型代码：/);
   assert.match(junior().apiPrompt,/160–220/);
 });
 
@@ -107,4 +109,35 @@ test("offline projection guards mixed teacher keys and trims only a duplicate ta
   assert.doesNotMatch(snap.sections[1].groups[0].passage_body,/\(3\)/);
   doc.sections[1].title="参考答案与解析";
   assert.throws(()=>projectDocumentForAudience(doc,"student"),/分卷/);
+});
+
+
+test("switching an edited external prompt to API preserves teacher notes and replaces the format once",()=>{
+  const b=buildAuthoringBundle({subjectId:"english",grade:"八下",requirement:"出3道句型转换"});
+  const edited=b.externalPrompt.replace("出3道","出4道")+"\n保留我的主题";
+  const outgoing=apiFromEditedDraft(edited,b.externalPrompt,b.spec);
+  assert.match(outgoing,/出4道句型转换/);
+  assert.match(outgoing,/保留我的主题/);
+  assert.doesNotMatch(outgoing,/纯文本输出格式|试卷结束/);
+  assert.equal(outgoing.match(/JSON 输出契约/g)?.length,1);
+  assert.equal(apiFromEditedDraft(outgoing,b.externalPrompt,b.spec),outgoing);
+});
+
+test("single sentence instructions distinguish independent gaps from words in one gap",()=>{
+  const req="出1道句型转换，每题两个独立空，每空限填一个单词。再出1道用括号中所给词正确形式填空的单句，需要填两个词。";
+  const b=buildAuthoringBundle({subjectId:"english",grade:"八下",requirement:req});
+  for(const prompt of [b.apiPrompt,b.externalPrompt]){
+    assert.ok(prompt.includes("word | word"));
+    assert.ok(prompt.includes("______ (原形)"));
+    assert.ok(prompt.includes("word word"));
+  }
+  const raw="标题：随堂练习\n大题：练习 | fill | 2\n1. ___ he ___ it?\n答案：Does | see\n2. She ___ (be) here since May.\n答案：has been";
+  const review=(text:string)=>checkAnswerPlan(parsePasteTextOffline(text,{subject_id:"english"}).draft,req);
+  assert.equal(review(raw),"");
+  assert.match(review(raw.replace("has been","is")),/第2题应有1空，每空2词/);
+  assert.match(review(raw.replace("___ (be)","___ ___")),/第2题.*括号提示词/);
+  assert.match(review(raw.replace("Does | see","Does see")),/第1题应有2空/);
+  for(const ambiguous of ["出3道语篇题，每题2空","出1道填空，每题0空","2道选择，每题1空，再出1道写作","出1道填空，每题1空，每空不超过2词"]){
+    assert.deepEqual(answerPlan(ambiguous),[]);
+  }
 });

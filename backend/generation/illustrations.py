@@ -31,11 +31,17 @@ def route_quantity(spec, stem):
             spec["kind"] = "objects"
         else:
             raise ValueError("看图列式缺少明确的数量关系，请提供线段或实物分组。")
+    if spec["kind"] == "segment" and re.search("多少倍|几倍", stem):
+        spec.update(mode="multiple", unknown="ratio")
+    if spec["kind"] == "segment" and not spec.get("mode") and "factor" in spec:
+        spec["mode"] = "multiple"
     if spec["kind"] == "segment" and not spec.get("mode"):
         if re.search("一共|共长|全长|总长|合计|总数", context):
             spec["mode"] = "sum"
         elif re.search("相差|差多少|比.{1,15}[长短多少]", context):
             spec["mode"] = "difference"
+        elif re.search(r"(?:多少|几|[一二两三四五六七八九十\d])倍", context):
+            spec["mode"] = "multiple"
     return spec
 
 

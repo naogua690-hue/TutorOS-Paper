@@ -375,6 +375,10 @@ def needs_working_prefix(q: dict, kind: str, profile: dict, *, parts: list | Non
         return False
     if q.get("options") or re.search(r"看图列式|口算|竖式|脱式|配平|直接写(?:出)?得数", section_title):
         return False
+    if (not parts and part_text is None
+            and re.match(r"^(?:化简|因式分解|配平|竖式|脱式)[：:]", (q.get("stem") or "").strip())
+            and not re.search("证明|求证|解释|推导|讨论|说明理由", q["stem"])):
+        return False
     if profile.get("chemistry") or not re.search("解答|证明|应用|实际问题", section_title):
         # Integrated science / chemistry: only use '解：' when the prompt/part genuinely involves calculation/proof.
         if "计算" in section_title:

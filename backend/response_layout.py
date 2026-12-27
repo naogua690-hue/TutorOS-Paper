@@ -29,18 +29,26 @@ def grid_for(q: dict, kind: str, context: str) -> Grid | None:
             or q.get("qtype") in {"writing", "true_false", "choice"}
             or _COMPLEX.search(stem) or re.search(r"\\(?:begin|dfrac|overbrace)|\$\$", stem)):
         return None
-    plain = re.sub(r"[\s$]", "", stem)
-    width = sum(2 if "\u3400" <= ch <= "\u9fff" else 1 for ch in plain)
+    plain = stem.replace("$", "")
+    # Count rendered operators rather than command names when fitting simple expressions.
+    plain = re.sub(r"\\(times|div|cdot|sqrt|frac|pi)\b", lambda m: {
+        "times": "×", "div": "÷", "cdot": "·", "sqrt": "√", "frac": "F", "pi": "π"
+    }[m[1]], plain)
+    plain = re.sub(r"\s+", "", plain)
+    # Numerator and denominator share horizontal space. Leave nested constructs conservative.
+    fitted = re.sub(r"F\{([^{}]+)\}\{([^{}]+)\}", lambda m: "F" * (1 + max(len(m[1]), len(m[2]))), plain)
+    width = sum(2 if "\u3400" <= ch <= "\u9fff" else 1 for ch in fitted)
     score = q.get("points_value") or 0
     task = context + "\n" + stem
     if _PROCESS.search(task) and width <= 46 and score <= 5:
         return Grid(2, 46 if re.search("验算|化简求值", task) else 37)
     if width > 26 or score > 3 or _COMPLEX.search(context):
         return None
-    expression = bool(_EXPRESSION.fullmatch(plain) and re.search(r"[÷×+\-−*/^]", plain))
-    if _DIRECT.search(task) or (expression and re.search(r"[=＝][_＿]*$", plain)):
+    expression = bool(_EXPRESSION.fullmatch(plain) and re.search(r"[÷×·+\-−*/^²³√]|[A-Za-zπ].*[=＝]", plain))
+    numeric_only = bool(expression and not re.search(r"[a-zA-Zπ√²³^]", plain))
+    if _DIRECT.search(task) or (numeric_only and re.search(r"[=＝][_＿]*$", plain)):
         return Grid(4 if width <= 11 else 3, 11)
-    if expression and kind in {"solution", "calculation"} and "=" in plain:
+    if expression and kind in {"solution", "calculation"} and re.search(r"[=＝]", plain):
         return Grid(2, 37)
     return None
 

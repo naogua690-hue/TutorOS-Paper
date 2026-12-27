@@ -1,3 +1,5 @@
+import { describePlan } from "../answerPlan.ts";
+import { SECTION_TYPE_OPTIONS } from "../../constants.ts";
 import { taskIntent } from "../taskIntent.ts";
 import type { MethodCard, PaperSpec, PaperSpecSummary } from "../types.ts";
 import { cleanTypeLabel, methodBlock, taskScope, type UnitContext } from "./shared.ts";
@@ -6,7 +8,7 @@ function buildApiDiagramGuidance(spec: PaperSpec): string {
   const {subject} = spec;
   const {quantityOnly, diagramAllowed} = taskIntent(spec);
   if (!diagramAllowed) return "";
-  const quantity = '看图列式在题目上附 diagram，线段图 {"kind":"segment","mode":"sum","labels":["已完成","剩余"],"values":[45,60],"unit":"米"}（比差用 difference，整数倍用 multiple）或实物分组 {"kind":"objects","labels":["甲","乙"],"values":[6,12]}。只传已知数，不得用统计图替代。';
+  const quantity = '看图列式在题目上附 diagram，线段图 {"kind":"segment","mode":"sum","labels":["已完成","剩余"],"values":[45,60],"unit":"米"}（比差用 difference）。整数倍线段图 kind=segment、mode=multiple。求几倍用 unknown="ratio" 和 values=[两项实际数量]；已知倍数求大数只传 base=小数值、factor=倍数，labels 先小后大，省略 values。两种均须给 labels 和 unit。实物分组 {"kind":"objects","labels":["甲","乙"],"values":[6,12]}。只传已知数，不得用统计图替代。';
   if (quantityOnly) return quantity;
   const s = (subject || "").trim().toLowerCase();
   if (s === "math") {
@@ -53,10 +55,12 @@ function apiContract(spec: PaperSpec, unit?: UnitContext): string {
     "【四、JSON 输出契约】",
     "仅返回一个对象，含 target（count, points, minutes）、title（整卷标题）、sections 数组。",
     "每个 section 含 name（不含序号）、type（题型代码）、points（默认单小题分值，严禁填整大题总分）、instruction（学生作答要求）、questions 数组。",
+    !types.size && "可用题型代码：" + SECTION_TYPE_OPTIONS.map(t => t.value).join("、") + "。",
     passage && "共享材料写入 passage，每篇独立一个 section，同一大题沿用同名，篇名可加括号后缀。",
     needs("word_bank", /选词填空/) && "备选词在 word_bank 字符串数组中列一次，勿在 passage 复印。",
-    "每题含 stem（不加题首序号）、answer、explanation。可选数值字段 points（同一大题内各小题分值不等时必填）。选择附 options 字符串数组（不带字母前缀），主观题另附 rubric 字符串数组。",
+    "每题含 stem（不加题首序号）、answer（多空用 | 分隔）、explanation。可选数值字段 points（同一大题内各小题分值不等时必填）。选择附 options 字符串数组（不带字母前缀），主观题另附 rubric 字符串数组。",
     `target.count 等于${scope}小题数，target.points 等于${scope}逐题（question.points ?? section.points）之和。JSON 字符串内引语使用单引号或转义 \\\"。`,
+    ...(!types.size && spec.subject === "english" ? describePlan(spec.requirement, true) : []),
     (spec.subject !== "english" || needs("reading", /阅读|票据|图表/)) && buildApiDiagramGuidance(spec),
   ].filter(Boolean).join("\n");
 }
@@ -131,4 +135,21 @@ export function renderApiPrompt(
 
   parts.push(methodBlock(spec, methods), apiContract(spec, unit));
   return parts.filter(Boolean).join("\n\n");
+}
+
+/** Switch only the generated protocol. Preserve the teacher's edits, including trailing notes. */
+export function apiFromEditedDraft(full: string, original: string, spec: PaperSpec): string {
+  const marker = "\n\n【四、纯文本输出格式";
+  const start = original.lastIndexOf(marker);
+  if (start < 0 || full.includes("【四、JSON 输出契约】")) return full;
+  const protocol = original.slice(start);
+  const at = full.lastIndexOf(protocol);
+  const replacement = "\n\n" + apiContract({...spec, sections:[]});
+  if (at >= 0) return full.slice(0,at) + replacement + full.slice(at + protocol.length);
+  const changed = full.lastIndexOf(marker);
+  if (changed < 0) return full + replacement;
+  // Keep nonstandard lines if the teacher also edited the output section.
+  const generated = new Set(protocol.split("\n"));
+  const notes = full.slice(changed).split("\n").filter(line=>line && !generated.has(line));
+  return [full.slice(0,changed), ...notes].join("\n") + replacement;
 }

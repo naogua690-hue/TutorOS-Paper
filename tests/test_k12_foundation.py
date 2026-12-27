@@ -194,3 +194,63 @@ def test_mixed_key_cannot_be_exported_as_draft_and_source_scope_is_closed():
     wordbank = json.dumps({"sections":[dict(name="选词填空", type="word_bank", points=1,
         passage="A (1)____.", questions=[dict(stem="(1)____", answer="gift")])]})
     assert unpack(wordbank, {"fragment":True, "priorPassages":"gift"})["vocabulary_retry_eligible"] is False
+
+
+def test_segment_multiple_tolerance_and_algebra_grid_guard():
+    inferred = route_quantity(dict(kind="segment", labels=["红花", "黄花"], values=[12, 36]), "黄花是红花的多少倍？")
+    assert inferred["mode"] == "multiple"
+    reversed_raw = render_diagram(dict(kind="segment", mode="multiple", labels=["黄花", "红花"], values=[36, 12], unit="朵"))
+    assert reversed_raw.startswith(b"\x89PNG") and b"<svg" in native_svg(reversed_raw)
+    alg = grid_for(dict(stem="a^2-b^2=", points_value=3), "calculation", "计算题")
+    assert alg is not None and alg.columns == 2 and alg.height_mm == 37
+    num = grid_for(dict(stem="80÷20=", points_value=1), "calculation", "计算题")
+    assert num is not None and num.columns == 4 and num.height_mm == 11
+
+
+def test_ratio_and_product_only_print_the_known_quantities():
+    from xml.etree import ElementTree as ET
+
+    def printed(stem, **fields):
+        spec = route_quantity(dict(kind="segment", unit="朵", labels=["甲", "乙"], **fields), stem)
+        return set(ET.fromstring(native_svg(render_diagram(spec))).itertext())
+
+    for values in ([3, 12], [12, 3]):
+        text = printed("看线段图列式，求几倍。", values=values)
+        assert {"3朵", "12朵", "？倍"} <= text
+        assert "4倍" not in text and "？朵" not in text
+    for factor in (2, 7):
+        text = printed("看线段图列式，求乙。", base=4, factor=factor)
+        assert {"4朵", "？朵"} <= text and f"{4 * factor}朵" not in text
+    for fields in (dict(base=4, factor=8), dict(base=3, factor=4, values=[3, 4]),
+                   dict(base=4, factor=2.5), dict(base=3, factor=4, unknown="ratio")):
+        with pytest.raises(ValueError):
+            printed("求总量。", **fields)
+
+
+@pytest.mark.parametrize("stem", [r"\sqrt{49}=", "x²−4＝", r"2\times x=", r"\frac{x}{2}="])
+def test_symbolic_work_does_not_use_oral_spacing(stem):
+    grid = grid_for(dict(stem=stem, points_value=2), "calculation", "计算题")
+    assert grid and grid.columns == 2 and grid.height_mm == 37
+
+
+def test_teacher_question_count_does_not_sum_blank_or_word_counts():
+    from backend.generation.requirements import detect_requested_count
+
+    req = ("随堂小测，出3道句型转换，每题2分。每题有两个独立空，每空限填一个单词。"
+           "再出2道用括号中所给词正确形式填空的单句，每题2分，需要填两个词。")
+    assert detect_requested_count(req) == 5
+    assert detect_requested_count("3道词形转换，每题2空") == 3
+
+
+def test_stacked_fractions_share_width_and_long_drills_keep_their_role():
+    from backend.print_rules import needs_working_prefix
+
+    q = dict(stem=r"化简：$\frac{a}{a-1}\cdot\frac{a^2-1}{a^2}-\frac{1}{a}$（其中 $a\neq0,1$）。",
+             points_value=3, section_title="化简计算")
+    grid = grid_for(q, "calculation", q["section_title"])
+    assert grid and grid.columns == 2 and grid.height_mm == 37
+    q["stem"] += "另写出取值限制。" * 4
+    assert grid_for(q, "calculation", q["section_title"]) is None
+    assert not needs_working_prefix(q, "calculation", {"working": True})
+    q["stem"] += "请说明理由。"
+    assert needs_working_prefix(q, "calculation", {"working": True})
