@@ -3,10 +3,14 @@ export function subjectChecks(subject: string, task: string, locked = false): st
   const checks: string[] = [];
   if (["science", "zj_science", "chemistry", "physics", "biology"].includes(subject) &&
       /探究|对照|控制变量|实验组|实验数据|变量|组别|experiment/.test(task)) {
-    checks.push("把表中各组两两比较，保留仅目标变量不同的全部有效对照，含适用的零值组。核对其余条件及测量口径相同，结论只覆盖数据支持的范围。" +
+    checks.push("先区分控制条件、目标变量和测量结果。逐对筛出仅目标变量不同的组，区分有无与不同用量，说明零值组是否适用。对照需成对给分，不能按孤立组号给分。" +
       (locked ? "若有多组成立，注明任答的范围与判分依据。" : "多组成立时明确问任举一组或列全，并在教师卷列全可接受组合。"));
+    checks.push("把实测点、趋势推断与普遍结论分开。评价观点按引用数据、推理与结论边界给分，写出有条件认同和明确反对各自成立的条件，不给孤立的立场词打分。");
   }
   if (subject === "math") {
+    if (/方程|函数|分类讨论|解答|solution/.test(task)) {
+      checks.push("独立求完整解集，逐个代回原条件。检查正负分支、分母为零、端点与几何退化，舍根要说明依据。");
+    }
     if (/选择|单选|多选|choice/.test(task)) {
       checks.push("给干扰项归因前，按该错法实际算一遍，再比对选项数值和字母。对不上的只说明哪里不成立，不编造学生错因。");
     }
@@ -24,7 +28,7 @@ export function subjectChecks(subject: string, task: string, locked = false): st
     }
   }
   if (["history", "zj_social", "social"].includes(subject) && /历史|史料|时间轴|材料分析|分期|阶段/.test(task)) {
-    checks.push("把设问起止年代与答案各阶段逐段对齐，检查首段遗漏、因果倒置和跨题泄答。材料提供证据，结论须经比较或推断。分问分别列出史实依据、推理和分值。");
+    checks.push("先将设问起止年代与各阶段逐段对齐，首尾都要有史实支撑。区分背景节点与作答起点，核对原因早于结果。每问按材料证据、所学知识和推论分配采分点，给出等效史实的判分条件。材料与前题不得直接给出待推结论。");
   }
   return checks;
 }

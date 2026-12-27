@@ -13,6 +13,7 @@ from backend.quality.duplicates import (
     _section_has_shared_passage,
     stem_similarity,
 )
+from backend.quality.evidence import review_evidence
 from backend.quality.vocabulary import vocabulary_leaks
 from backend.quality.language import (
     _is_passage_blank_placeholder_stem,
@@ -203,6 +204,9 @@ def check_paper(
                 options = q.get("options") or []
                 answers = q.get("answers") or []
                 subparts = q.get("subparts") or []
+
+                for code, field, message in review_evidence(subject_id, grp, q, direction):
+                    add_issue("warning", code, qid, field, f"第 {q_no} 题{message}", q_no, grp_id)
 
                 entry = slots.entries.get(local_idx)
                 if not options and exceeds_limit(sec_type, sec_title, direction, stem, answers, entry):
