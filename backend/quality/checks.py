@@ -29,7 +29,7 @@ from backend.quality.patterns import (
     _LEAK_IN_STEM_RE,
     _PINYIN_SAME_STEM_RE,
 )
-from backend.quality.scoring import _check_scoring_text_consistency, _is_scoring_check_eligible, verified_rubric_scheme
+from backend.quality.scoring import _check_scoring_text_consistency, _is_scoring_check_eligible, extra_scored_dimension, verified_rubric_scheme
 from backend.quality.structure import _cjk_len, _norm_leak_text, normalize_section_title
 from backend.text_parser import KNOWN_SECTION_TYPES
 from decimal import Decimal
@@ -420,6 +420,14 @@ def check_paper(
                                 q_no,
                                 grp_id,
                             )
+                    if subject_id == "chinese" and not subparts:
+                        for field, text in (("rubric", "\n".join(rubric_lines)), ("explanation", q.get("explanation")),
+                                            ("answers", "\n".join(answers))):
+                            extra = extra_scored_dimension(stem, text, pts)
+                            if extra:
+                                add_issue("warning", "rubric_scope_mismatch", qid, field,
+                                          f"第 {q_no} 题只要求两个方面，评分另列了“{extra}”。请核对设问和分值分配。", q_no, grp_id)
+                                break
                     rubric_warn = _check_scoring_text_consistency(
                         expected=pts,
                         stem=stem,

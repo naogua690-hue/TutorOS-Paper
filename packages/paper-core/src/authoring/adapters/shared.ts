@@ -1,4 +1,5 @@
 import { answerPlan } from "../answerPlan.ts";
+import { subjectChecks } from "../subjectChecks.ts";
 import { fullPaperRules } from "./fullPaperRules.ts";
 import { getSectionTypeLabel, getSubjectLabel } from "../../constants.ts";
 import type { MethodCard, PaperSpec } from "../types.ts";
@@ -80,7 +81,10 @@ export function taskScope(spec: PaperSpec, unit?: UnitContext): string {
 }
 
 export function methodBlock(spec: PaperSpec, methods: MethodCard[]): string {
-  const checks = new Set<string>();
+  const task = spec.sections.length
+    ? spec.sections.map(s => [s.type, s.title].join(" ")).join("\n")
+    : spec.requirement;
+  const checks = new Set(subjectChecks(spec.subject, task));
   const advice = new Set<string>();
   for (const card of methods) {
     const tag = cardScopeTag(card);

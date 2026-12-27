@@ -43,7 +43,7 @@ def _split_math_steps(text: str) -> list[str]:
     if len(lines) > 1:
         return lines
     if re.search(r"（[1-9]\d*）|\([1-9]\d*\)|①|②|解[:：]", text):
-        parts = [p.strip() for p in re.split(r"(?=(?:（[1-9]\d*）|[①②③④⑤]))", text) if p.strip()]
+        parts = [p.strip() for p in re.split(r"(?<!第)(?=(?:第?（[1-9]\d*）|[①②③④⑤]))", text) if p.strip()]
         if len(parts) > 1:
             return parts
     return lines
@@ -71,6 +71,10 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
     payload = q.get("payload") or {}
     parts = payload.get("subparts") or []
     is_writing = q.get("qtype") == "writing"
+    # Multiline imports may represent the heading, title and body as
+    # separate answer entries. They are one model essay, not alternatives.
+    if is_writing and len(answers) > 1 and re.fullmatch(r"(?:参考)?范文[：:]?", answers[0]):
+        answers = ["\n".join(answers[1:])]
     subpart_mismatch = len(parts) > 0 and len(answers) != len(parts)
     multi = len(answers) > 1 and (len(parts) == len(answers) or q["qtype"] == "solution")
     p = doc.add_paragraph(style="TOSAnswer")
@@ -93,8 +97,10 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
         if len(essay_lines) > 1:
             p.add_run("参考范文").bold = True
             p.paragraph_format.keep_with_next = True
-            for eline in essay_lines:
-                ep = doc.add_paragraph(style="TOSCriterion")
+            for index, eline in enumerate(essay_lines):
+                title = not index and len(eline) <= 22 and eline in q.get("stem", "")
+                ep = doc.add_paragraph(style="TOSArticle" if title else "TOSCriterion")
+                ep.paragraph_format.keep_with_next = bool(title)
                 rich_text(ep, _native(eline, profile))
         else:
             rich_text(p, _native(essay_lines[0] if essay_lines else "", profile), bold=False)
@@ -175,7 +181,9 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
                 if not hide_auto_points and (explicit is None or explicit == Decimal(str(step["points"]))):
                     sub.add_run(f"{step['points']:g} 分　").bold = True
                     suffix = re.search(r"[，,]\s*得\s*(\d+(?:\.\d+)?)\s*分[。.]?$", criterion_raw)
-                    if suffix and Decimal(suffix[1]) == Decimal(str(step["points"])):
+                    if not suffix and not is_writing:
+                        suffix = re.search(r"[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)][。.]?$", criterion_raw)
+                    if suffix and suffix.start() and Decimal(suffix[1]) == Decimal(str(step["points"])):
                         criterion_raw = criterion_raw[:suffix.start()]
                 else:
                     sub.add_run("•　").bold = True

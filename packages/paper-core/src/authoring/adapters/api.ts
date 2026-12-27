@@ -38,7 +38,7 @@ function buildApiDiagramGuidance(spec: PaperSpec): string {
   }
   if (s === "social" || s === "zj_social" || s === "geography" || s === "history") {
     return [
-      "【按题意配图】史料年代或统计材料按需提供 diagram JSON：历史时间轴用 timeline（events 数组含 year 和 label），统计趋势或占比用 bar、line、pie。不支持政区地图、洋流、气压带图：严禁写出“如图所示/读图”等悬空引图语，须改写为文字情境或 Markdown 表格。",
+      "【按题意配图】史料年代或统计材料按需提供 diagram JSON：历史时间轴用 timeline（events 按时间递增列 2–6 项，每项含 year 和 label，年代可写“19世纪60年代”），统计趋势或占比用 bar、line、pie。不支持政区地图、洋流、气压带图：严禁写出“如图所示/读图”等悬空引图语，须改写为文字情境或 Markdown 表格。",
       '   - 统计示例：{"kind":"bar","labels":["2020","2022","2024"],"values":[120,165,210],"y_label":"亿元"}',
       '   - 时间轴示例：{"kind":"timeline","events":[{"year":"1919","label":"五四运动"},{"year":"1921","label":"中共一大"},{"year":"1949","label":"新中国成立"}]}',
     ].join("\n");
@@ -60,6 +60,8 @@ function apiContract(spec: PaperSpec, unit?: UnitContext): string {
     needs("word_bank", /选词填空/) && "备选词在 word_bank 字符串数组中列一次，勿在 passage 复印。",
     "每题含 stem（不加题首序号）、answer（多空用 | 分隔）、explanation。可选数值字段 points（同一大题内各小题分值不等时必填）。选择附 options 字符串数组（不带字母前缀），主观题另附 rubric 字符串数组。",
     `target.count 等于${scope}小题数，target.points 等于${scope}逐题（question.points ?? section.points）之和。JSON 字符串内引语使用单引号或转义 \\\"。`,
+    (needs("reading", /材料分析|多问|小问/) || needs("solution", /综合解答|分步推导/) || types.has("experiment")) &&
+      spec.subject !== "english" && "一题含多个计分小问时，stem 只写共用题干，subparts 按序写 {stem,points}，各问合计等于整题分值。answer 依次用 | 分隔，rubric 按小问编号列出。",
     ...(!types.size && spec.subject === "english" ? describePlan(spec.requirement, true) : []),
     (spec.subject !== "english" || needs("reading", /阅读|票据|图表/)) && buildApiDiagramGuidance(spec),
   ].filter(Boolean).join("\n");

@@ -47,6 +47,30 @@ def _mask_spans(text: str, pattern: re.Pattern[str]) -> tuple[str, list[Decimal]
     return pattern.sub(_repl, text), vals
 
 
+_DIMENSION = r"内容|结构|语言|情感|主题|手法|表达效果|阅读效果"
+_TWO_DIMENSIONS = re.compile(rf"从({_DIMENSION})(?:和|与|及|、)({_DIMENSION})(?:两|二|2)(?:个)?(?:方面|角度|层面)")
+_DIMENSION_MARK = re.compile(
+    rf"(?:^|[，,。；;：:\n+＋])({_DIMENSION})(?:或(?:{_DIMENSION}))?(?:方面|上)?"
+    rf"[（(:：]?(\d+(?:\.\d+)?)分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+)
+
+
+def extra_scored_dimension(stem: str, text: str | None, points: Decimal) -> str | None:
+    """Warn only for an explicit, complete allocation against a closed two-part task."""
+    scope = _TWO_DIMENSIONS.search(re.sub(r"\s+", "", stem))
+    if not scope or re.search(r"任选|任意|至少|还[要需]|另[外加]|加分", stem):
+        return None
+    asked = set(scope.groups())
+    if not text or re.search(r"例如|示例|任选|任意|加分|不计分|不另|扣分", text):
+        return None
+    marks = _DIMENSION_MARK.findall(re.sub(r"[ \t　]", "", text))
+    dimensions = {name for name, _ in marks}
+    if (asked < dimensions and len(marks) == len(dimensions)
+            and all(Decimal(v) > 0 for _, v in marks) and sum(Decimal(v) for _, v in marks) == points):
+        return next(name for name, _ in marks if name not in asked)
+    return None
+
+
 def _is_scoring_check_eligible(q: dict[str, Any], sec_type: str) -> bool:
     if q.get("options"):
         return False

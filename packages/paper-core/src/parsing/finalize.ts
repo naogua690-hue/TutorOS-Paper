@@ -11,6 +11,28 @@ import {
 } from "./questions.ts";
 import { defaultQtype } from "./sections.ts";
 
+function nestedAnswers(answers: string[], count: number): string[] {
+  if (count < 2 || answers.length <= count) return answers;
+  const groups: string[][] = [];
+  let cases = 0;
+  for (const line of answers) {
+    const marker = /^[（(](\d{1,2})[）)]/.exec(line);
+    const group = groups[groups.length - 1];
+    if (marker) {
+      if (Number(marker[1]) !== groups.length + 1 || cases === 1) return answers;
+      groups.push([line]);
+      cases = 0;
+    } else if (group && cases < 20 && line.startsWith(String.fromCharCode(0x2460 + cases)) &&
+        (cases === 0 ? /[：:]$/.test(group[0]) : group.length === cases + 1)) {
+      group.push(line);
+      cases++;
+    } else if (group && cases >= 2 && /^(?:所以|综上|因此|故|由此|∴)/.test(line)) {
+      group.push(line);
+    } else return answers;
+  }
+  return groups.length === count && cases !== 1 ? groups.map(g=>g.join("\n")) : answers;
+}
+
 export function finishQuestion(
   currentQuestion: Question | null, currentSection: PaperSection | null,
   partSeq: number, sourceId: string, parseWarnings: ParseWarning[], unparsedBlocks: UnparsedBlock[],
@@ -114,6 +136,7 @@ export function finishQuestion(
         }
       }
     }
+    currentQuestion.answers = nestedAnswers(currentQuestion.answers, currentQuestion.subparts.length);
     if (secType === "true_false" || isBinaryTfOptions(opts)) {
       if (isBinaryTfOptions(opts)) {
         currentQuestion.answers = currentQuestion.answers.map((a) =>

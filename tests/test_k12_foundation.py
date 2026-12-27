@@ -343,3 +343,59 @@ def test_illustrated_arithmetic_preserves_real_writing_space(tmp_path):
     steps = [dict(criterion=c) for c in ["第（1）问4分：甲2分", "乙2分", "第（2）问2分：丙2分"]]
     assert _grouped_criteria(steps, 2)[0][1] == ["甲2分", "乙2分"]
     assert not _grouped_criteria(steps[::-1], 2)
+
+
+def test_closed_scoring_scope_warns_even_if_total_is_right_and_allows_export():
+    from backend.quality.checks import check_paper
+
+    doc = paper("大题：现代文阅读 | 阅读理解 | 5\n1. 请从内容和结构两方面分析标题的作用。\n"
+                "答案：点明时间，形成线索。\n解析：内容2分+结构2分+语言或阅读效果1分=5分。", "chinese")
+    def issues():
+        return [i for i in check_paper(doc)["issues"] if i["code"] == "rubric_scope_mismatch"]
+
+    assert len(issues()) == 1 and "语言" in issues()[0]["message"]
+    assert not plan_export(doc)["unready_items"]
+    q = doc["sections"][0]["groups"][0]["questions"][0]
+    for explanation in ("内容2分+结构3分。","内容2分+结构3分+语言0分。", "可从语言谈结构，内容2分，结构3分。"):
+        q["explanation"] = explanation
+        assert not issues()
+    q["rubric"] = ["内容（2分）", "结构（2分）", "语言（1分）"]
+    assert issues()[0]["field"] == "rubric"
+    q["stem"] = "从内容、结构和语言三方面赏析。"
+    assert not issues()
+
+
+def test_api_subparts_keep_parent_points_and_order():
+    raw = dict(title="材料分析", sections=[dict(
+        name="材料分析", type="reading", points=8, passage="材料一 两次记载各有侧重。",
+        questions=[dict(stem="阅读材料后作答。", subparts=[dict(stem="概括。", points=3), dict(stem="比较。", points=5)],
+                        answer="甲|乙", explanation="分别概括与比较。", rubric=["概括（3分）", "比较（5分）"])])])
+    doc = paper(unpack(json.dumps(raw, ensure_ascii=False))["text"], "history")
+    q = doc["sections"][0]["groups"][0]["questions"][0]
+    assert [p["points_value"] for p in q["subparts"]] == [3, 5]
+    assert q["answers"] == ["甲", "乙"]
+    assert plan_export(doc)["original_total_score"] == 8 and not plan_export(doc)["unready_items"]
+
+
+@pytest.mark.parametrize("extra, expected", [("所以共有两解。", 2), ("（3）第三问", 5), ("另一个答案", 5)])
+def test_nested_cases_do_not_mask_a_real_answer_mismatch(extra, expected):
+    doc = paper("大题：综合 | 解答题 | 8\n1. 已知条件。（1）求值。（3分）（2）分类。（5分）\n"
+                "答案：（1）甲\n  （2）分情况：\n  ①正数\n  ②负数\n  " + extra + "\n解析：分类讨论。")
+    q = doc["sections"][0]["groups"][0]["questions"][0]
+    assert len(q["answers"]) == expected
+    assert "②负数" in "\n".join(q["answers"]) and q["answers"][-1].endswith(extra)
+
+
+def test_teacher_keeps_step_numbers_and_essay_paragraphs():
+    from backend.exporters.word.teacher import _split_math_steps
+    from backend.render_word import render_word_bytes
+
+    assert _split_math_steps("第（1）问先求值。第（2）问代入。") == ["第（1）问先求值。", "第（2）问代入。"]
+    doc = paper("大题：微写作 | 书面表达 | 10\n1. 以“风”为题写一篇短文。\n答案：略\n解析：注意细节。", "chinese")
+    q = doc["sections"][0]["groups"][0]["questions"][0]
+    q["answers"] = ["参考范文：", "风", "窗帘动了。", "纸飞机起飞了。"]
+    word = Document(io.BytesIO(render_word_bytes(to_material(doc, audience="teacher"), "teacher")))
+    paragraphs = [p.text for p in word.paragraphs]
+    idx = next(i for i, text in enumerate(paragraphs) if "参考范文" in text)
+    assert paragraphs[idx + 1:idx + 4] == ["风", "窗帘动了。", "纸飞机起飞了。"]
+    assert q["answers"][0] == "参考范文："

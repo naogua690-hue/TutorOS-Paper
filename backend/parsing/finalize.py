@@ -1,6 +1,8 @@
 """Finalize for text parser."""
 from __future__ import annotations
 
+import re
+
 from backend.parsing.questions import (
     _NON_SUBPART_SECTION_TYPES,
     _extract_inline_score,
@@ -11,6 +13,31 @@ from backend.parsing.questions import (
 )
 from backend.parsing.sections import _default_qtype
 from typing import Any
+
+
+def _nested_answers(answers: list[str], count: int) -> list[str]:
+    """Only collapse clearly nested cases when all parent answers are numbered."""
+    if count < 2 or len(answers) <= count:
+        return answers
+    groups = []
+    cases = 0
+    for line in answers:
+        marker = re.match(r"^[（(](\d{1,2})[）)]", line)
+        if marker:
+            if int(marker[1]) != len(groups) + 1 or cases == 1:
+                return answers
+            groups.append([line])
+            cases = 0
+        elif groups and line.startswith(chr(0x2460 + cases)) and cases < 20 and (
+            (not cases and groups[-1][0].endswith(("：", ":"))) or (cases and len(groups[-1]) == cases + 1)
+        ):
+            groups[-1].append(line)
+            cases += 1
+        elif cases >= 2 and re.match(r"^(?:所以|综上|因此|故|由此|∴)", line):
+            groups[-1].append(line)
+        else:
+            return answers
+    return ["\n".join(g) for g in groups] if len(groups) == count and cases != 1 else answers
 
 
 def finish_question(
@@ -118,6 +145,7 @@ def finish_question(
                         p_obj["points_value"] = p_pts
                     current_question["subparts"].append(p_obj)
 
+        current_question["answers"] = _nested_answers(current_question["answers"], len(current_question["subparts"]))
         if sec_type == "true_false" or is_binary_tf_options(opts):
             if is_binary_tf_options(opts):
                 current_question["answers"] = [

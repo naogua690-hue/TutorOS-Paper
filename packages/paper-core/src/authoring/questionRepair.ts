@@ -5,6 +5,7 @@ import { extractInlineScore } from "../parsing/questions.ts";
 import { splitOutsideMath } from "../parsing/delimiters.ts";
 import { parsePasteTextOffline } from "../parsing/parser.ts";
 import { ANSWER_RE, EXPLANATION_RE, RUBRIC_RE, QUESTION_RE, OPTION_RE } from "../parsing/grammar.ts";
+import { subjectChecks } from "./subjectChecks.ts";
 import { mergeRepairedQuestion } from "./repair.ts";
 import { collectSingleQuestionGateIssues } from "./reconcile.ts";
 
@@ -68,17 +69,22 @@ export function repairRequests() {
 export function repairPrompt(task: Repair, note: string, api: boolean) {
   const {mode, no, q, section, group, fields, points} = task;
   const teacher = mode === "teacher";
+  const partPrompts = q.subparts.map((s,i)=>"（"+(i+1)+"）"+s.stem+
+      (s.points_value == null ? "" : "（"+s.points_value+"分）"));
   const lines = [
     [task.subject,task.grade,section.title,section.section_type,"第"+no+"题",points === null?"分值未设":points+"分"].filter(Boolean).join(" · "),
     teacher ? "仅补改指定教师字段，不改题面、材料、选项和分值。" :
       "只换这一道独立题。保持题型、分值、难度与考点，使用新情境。独立解答新题，不沿用旧答案。",
     "只返回："+fields.map(k=>fieldLabels[k]).join("、")+"。",
     "先独立核算，确保题面可答。若有多组合理对照、立场或等价解，请在答案中给出可接受条件，不把示例当唯一答案。评分只覆盖设问，分项合计须与题分一致，互斥档次不累加。",
-    q.qtype==="writing" && "检查范文是否满足原题字数、体裁和描写要求，字数按正文实际核算。给出明确分项，不重复计算等级说明。",
+    ...subjectChecks(task.subject, [section.title, section.section_type, q.qtype, q.stem, section.student_direction,
+      group.passage_body, ...partPrompts, note].join("\n"), teacher),
+    q.subparts.length > 0 && "按小问顺序核对答案及分值，不合并小问。",
+    teacher && "只在指定字段内落实复核结果。若现有条件不足，说明缺少的条件，禁止补造数据。",
     section.student_direction, group.passage_body,
     ...(group.word_bank ?? []), ...(group.task_options ?? []),
     ...[...group.media,...q.media].map(m=>m.type==="table"?m.rows.map(r=>r.join(" | ")).join("\n"):"图片未发送，请勿推测图中数据。"),
-    "原题："+q.stem, ...q.options.map(o=>o.key+". "+o.text), ...q.subparts.map(s=>s.stem),
+    "原题："+q.stem, ...q.options.map(o=>o.key+". "+o.text), ...partPrompts,
     ...(teacher ? ["原教师内容："+JSON.stringify({answers:q.answers, explanation:q.explanation, rubric:q.rubric})] : []),
     note.trim() && "教师要求："+note.trim(),
   ];
