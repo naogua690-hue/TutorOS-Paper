@@ -403,6 +403,19 @@ export function parsePasteTextOffline(
 
     m = QUESTION_RE.exec(stripped);
     if (m) {
+      if (activeTarget === "rubric" && currentQuestion !== null && currentQuestion.qtype === "writing") {
+        const itemNo = Number.parseInt(m[1], 10);
+        const lastQno = seenQNumbers.length ? seenQNumbers[seenQNumbers.length - 1] : 0;
+        if (
+          itemNo < lastQno ||
+          /[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]/.test(stripped)
+        ) {
+          currentQuestion.rubric.push(stripped);
+          if (currentQuestion.span) currentQuestion.span.end = end;
+          i += 1;
+          continue;
+        }
+      }
       const maybeOpt = currentQuestion !== null ? OPTION_RE.exec(m[2].trim()) : null;
       if (maybeOpt && currentQuestion !== null) {
         const optKey = maybeOpt[1] as OptionKey;
@@ -660,6 +673,29 @@ export function parsePasteTextOffline(
         addUnparsed(start, end, "无归属的答案字段");
         activeTarget = null;
       } else if (
+        /^(?:参考范文|范文)\s*[:：]/.test(stripped) &&
+        (!currentQFields.has("answer") ||
+          (currentQuestion.qtype === "writing" &&
+            (currentQuestion.answers.length === 0 ||
+              /^(?:评分(?:要点|标准|细则)|采分点)/.test(currentQuestion.answers[0].trim()))))
+      ) {
+        const essayHead = m[1].trim();
+        currentQuestion.answers = essayHead ? [essayHead] : [];
+        currentQFields.add("answer");
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "answer";
+      } else if (
+        currentQuestion.qtype === "writing" &&
+        !currentQFields.has("answer") &&
+        /^(?:评分(?:要点|标准|细则)|采分点)/.test(m[1].trim())
+      ) {
+        const val = m[1].trim();
+        if (!/^(?:评分(?:要点|标准|细则)|采分点)(?:\s*[（(][^）)]*[）)])?\s*$/.test(val)) {
+          currentQuestion.rubric.push(stripRubricPrefix(val));
+        }
+        if (currentQuestion.span) currentQuestion.span.end = end;
+        activeTarget = "rubric";
+      } else if (
         currentQuestion.subparts.length > 0 &&
         !currentQFields.has("answer") &&
         currentQuestion.subparts[currentQuestion.subparts.length - 1].answers.length === 0 &&
@@ -779,6 +815,24 @@ export function parsePasteTextOffline(
         i += 1;
         continue;
       }
+    }
+
+    if (
+      currentQuestion !== null &&
+      activeTarget === "answer" &&
+      currentQuestion.qtype === "writing" &&
+      !currentQFields.has("explanation") &&
+      !NON_CONTINUATION_LINE_RE.test(stripped)
+    ) {
+      if (currentQuestion.answers.length > 0) {
+        const lastIdx = currentQuestion.answers.length - 1;
+        currentQuestion.answers[lastIdx] = `${currentQuestion.answers[lastIdx]}\n${stripped}`;
+      } else {
+        currentQuestion.answers.push(stripped);
+      }
+      if (currentQuestion.span) currentQuestion.span.end = end;
+      i += 1;
+      continue;
     }
 
     if (

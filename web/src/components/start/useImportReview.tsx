@@ -42,8 +42,10 @@ export function useImportReview(
       }
       if(job){
         result.draft.meta.grade=job.spec.grade
-        const minutes=job.spec.requirement.match(/(\d{1,3})\s*分钟/)
-        if(minutes&&+minutes[1]>0&&+minutes[1]<=600)result.draft.meta.minutes=+minutes[1]
+        const reqMinutes=job.spec.requirement.match(/(\d{1,3})\s*分钟/)
+        const specMinutes=typeof job.spec.minutes==="number"&&job.spec.minutes>0&&job.spec.minutes<=600?job.spec.minutes:null
+        if(specMinutes!==null)result.draft.meta.minutes=specMinutes
+        else if(reqMinutes&&+reqMinutes[1]>0&&+reqMinutes[1]<=600)result.draft.meta.minutes=+reqMinutes[1]
         else delete result.draft.meta.minutes
         warning=reviewPaper(result.draft,job)
         blueprint.setReviewSpec(job.spec)

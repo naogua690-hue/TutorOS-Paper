@@ -54,17 +54,21 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
     payload = q.get("payload") or {}
     parts = payload.get("subparts") or []
     is_writing = q.get("qtype") == "writing"
+    subpart_mismatch = len(parts) > 0 and len(answers) != len(parts)
     multi = len(answers) > 1 and (len(parts) == len(answers) or q["qtype"] == "solution")
     p = doc.add_paragraph(style="TOSAnswer")
     p.add_run(f"{no}.（{score:g} 分）").bold = True
     p.paragraph_format.keep_together = sum(map(len, answers)) <= 360
     if multi:
-        p.add_run("参考答案").bold = True
+        if subpart_mismatch:
+            p.add_run(f"参考答案（共 {len(parts)} 小问，答案按序 {len(answers)} 项，请核对对应关系）").bold = True
+        else:
+            p.add_run("参考答案").bold = True
         p.paragraph_format.keep_with_next = True
         for j, answer in enumerate(answers, 1):
             sub = doc.add_paragraph(style="TOSCriterion")
             if not re.match(r"^\s*[（(]\d+[)）]", answer):
-                sub.add_run(f"（{j}）").bold = True
+                sub.add_run("• " if subpart_mismatch else f"（{j}）").bold = True
             rich_text(sub, _native(answer, profile))
             sub.paragraph_format.keep_together = True
     elif is_writing and len(answers) == 1 and (_is_english_writing(answers[0]) or "\n" in answers[0]):

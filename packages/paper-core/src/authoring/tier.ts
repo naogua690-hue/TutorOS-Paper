@@ -15,7 +15,7 @@ const NO_TABLE_NEGATION_RE =
   /(?:无[须需](?:额外)?(?:配表|附表|列表|表格)|不需要(?:额外)?(?:配表|附表|表格)|不(?:用|必)?配表|不依赖(?:表格|附表))/;
 
 const MD_TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$/m;
-const MD_TABLE_ROW_RE = /^\s*\|[^|\n]+\|[^|\n]*$/gm;
+const MD_TABLE_ROW_RE = /^\s*\|[^|\n]+\|[^|\n]+(?:\|[^|\n]*)*$/gm;
 
 export function stemRequiresDiagram(text: string): boolean {
   const s = String(text || "");

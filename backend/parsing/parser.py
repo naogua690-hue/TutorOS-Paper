@@ -403,6 +403,17 @@ def parse_paste_text(
         # 6. Question start: 1. / 1． / 1、
         m = _QUESTION_RE.match(stripped)
         if m:
+            if active_target == "rubric" and current_question is not None and current_question["qtype"] == "writing":
+                item_no = int(m.group(1))
+                last_qno = seen_q_numbers[-1] if seen_q_numbers else 0
+                if (
+                    item_no < last_qno
+                    or bool(re.search(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", stripped))
+                ):
+                    current_question["rubric"].append(stripped)
+                    current_question["span"]["end"] = end
+                    i += 1
+                    continue
             maybe_opt = _OPTION_RE.match(m.group(2).strip()) if current_question is not None else None
             if maybe_opt and current_question is not None:
                 opt_key = maybe_opt.group(1)
@@ -660,6 +671,34 @@ def parse_paste_text(
                 add_unparsed(start, end, "无归属的答案字段")
                 active_target = None
             elif (
+                re.match(r"^(?:参考范文|范文)\s*[:：]", stripped)
+                and (
+                    "answer" not in current_q_fields
+                    or (
+                        current_question["qtype"] == "writing"
+                        and (
+                            not current_question["answers"]
+                            or bool(re.match(r"^(?:评分(?:要点|标准|细则)|采分点)", str(current_question["answers"][0]).strip()))
+                        )
+                    )
+                )
+            ):
+                essay_head = m.group(1).strip()
+                current_question["answers"] = [essay_head] if essay_head else []
+                current_q_fields.add("answer")
+                current_question["span"]["end"] = end
+                active_target = "answer"
+            elif (
+                current_question["qtype"] == "writing"
+                and "answer" not in current_q_fields
+                and bool(re.match(r"^(?:评分(?:要点|标准|细则)|采分点)", m.group(1).strip()))
+            ):
+                val = m.group(1).strip()
+                if not re.match(r"^(?:评分(?:要点|标准|细则)|采分点)(?:\s*[（(][^）)]*[）)])?\s*$", val):
+                    current_question["rubric"].append(strip_rubric_prefix(val))
+                current_question["span"]["end"] = end
+                active_target = "rubric"
+            elif (
                 current_question["subparts"]
                 and "answer" not in current_q_fields
                 and not current_question["subparts"][-1]["answers"]
@@ -775,7 +814,23 @@ def parse_paste_text(
                 i += 1
                 continue
 
-        # 10e. Unindented multiline stem / subpart continuation (e.g. experiment steps, data rows, "请回答：")
+        # 10e. Unindented multiline writing model essay continuation
+        if (
+            current_question is not None
+            and active_target == "answer"
+            and current_question["qtype"] == "writing"
+            and "explanation" not in current_q_fields
+            and not _NON_CONTINUATION_LINE_RE.match(stripped)
+        ):
+            if current_question["answers"]:
+                current_question["answers"][-1] = f"{current_question['answers'][-1]}\n{stripped}"
+            else:
+                current_question["answers"].append(stripped)
+            current_question["span"]["end"] = end
+            i += 1
+            continue
+
+        # 10f. Unindented multiline stem / subpart continuation (e.g. experiment steps, data rows, "请回答：")
         if (
             current_question is not None
             and active_target in ("stem", "subpart")

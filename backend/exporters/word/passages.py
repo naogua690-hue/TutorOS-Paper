@@ -112,10 +112,15 @@ def _passage(doc, body: str, title: str, kind: str, index: int, first: int, prof
             and min(matched_nums) >= first
             and (q_count <= 0 or max(matched_nums) < first + q_count)
         )
+        single_q_multi_blank = bool(
+            q_count == 1
+            and len(matched_nums) > 1
+            and min(matched_nums) == 1
+        )
 
         def replace(m):
             raw_n = int(m[1] or m[2] or m[3])
-            n = raw_n if already_global else first + raw_n - 1
+            n = raw_n if (already_global or single_q_multi_blank) else first + raw_n - 1
             return f"___{n}___" if kind == "cloze" else f"({n}) __________"
 
         body = blank_pat.sub(replace, body)

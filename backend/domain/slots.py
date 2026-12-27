@@ -49,6 +49,15 @@ def resolve(body: str, questions: list, first: int, kind: str) -> Slots:
     nums = [number(m) for m in matches]
     if not nums or not n:
         return Slots(body, {}, ())
+    # Single-question multi-blank passage (e.g. grammar fill stored as 1 question with N answers and (1)..(N) blanks)
+    if (
+        n == 1
+        and len(matches) > 1
+        and kind in {"cloze", "grammar", "word_bank", "fill"}
+        and len(questions[0].get("answers") or []) > 1
+        and nums == list(range(1, len(matches) + 1))
+    ):
+        return Slots(body, {}, ())
     base = first if first in nums and all(first <= x < first+n for x in nums) else 1
     entries = {}
     errors = []

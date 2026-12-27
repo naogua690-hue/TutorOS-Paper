@@ -314,8 +314,39 @@ def check_paper(
                     add_issue("warning", "score_check", qid, "points_value", f"第 {q_no} 题：{pts_warn}", q_no, grp_id)
 
                 # Subjective / material question scoring-point consistency check (non-blocking warning)
+                if subparts and len(answers) > 1 and len(answers) != len(subparts) and not all(p.get("answers") for p in subparts):
+                    add_issue(
+                        "warning",
+                        "subpart_answer_count_mismatch",
+                        qid,
+                        "answers",
+                        f"第 {q_no} 题：含 {len(subparts)} 个小问，但扁平答案有 {len(answers)} 项，编号无法一一对齐，请核对。",
+                        q_no,
+                        grp_id,
+                    )
                 if pts is not None and _is_scoring_check_eligible(q, sec_type):
                     rubric_lines = q.get("rubric") or []
+                    if (q.get("qtype") == "writing" or sec_type == "writing") and pts >= 5:
+                        if not rubric_lines:
+                            add_issue(
+                                "warning",
+                                "rubric_missing",
+                                qid,
+                                "rubric",
+                                f"第 {q_no} 题：高分写作题（{pts:g} 分）缺少评分要点，请补充或核对局修合回。",
+                                q_no,
+                                grp_id,
+                            )
+                        if not answers or not any(str(a).strip() for a in answers):
+                            add_issue(
+                                "warning",
+                                "writing_answer_missing",
+                                qid,
+                                "answers",
+                                f"第 {q_no} 题：高分写作题（{pts:g} 分）缺少参考范文，请补充或核对局修合回。",
+                                q_no,
+                                grp_id,
+                            )
                     rubric_warn = _check_scoring_text_consistency(
                         expected=pts,
                         stem=stem,

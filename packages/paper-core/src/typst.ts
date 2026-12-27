@@ -84,6 +84,8 @@ function latexToTypstMath(latex: string): string {
     .replace(/\\bigcirc\b/g, "circle.big")
     .replace(/\\square\b/g, "□")
     .replace(/\\Box\b/g, "□")
+    .replace(/\\emptyset\b/g, "∅")
+    .replace(/\\varnothing\b/g, "∅")
     .replace(/\\mid\b/g, "divides")
     .replace(/\^\\circ/g, "degree")
     .replace(/\b([A-Z]{2,})\b/g, '"$1"');

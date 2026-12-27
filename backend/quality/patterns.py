@@ -21,7 +21,7 @@ _KNOWN_TEX_COMMANDS = {
     "uparrow", "downarrow", "to", "implies", "iff", "Longrightarrow", "Longleftarrow", "Longleftrightarrow",
     "xrightarrow", "xleftarrow",
     "rightleftharpoons", "longrightarrow", "in", "notin", "subset", "subseteq", "cup", "cap",
-    "emptyset", "forall", "exists", "because", "therefore", "dots", "cdots", "ldots",
+    "emptyset", "varnothing", "forall", "exists", "because", "therefore", "dots", "cdots", "ldots",
     "quad", "qquad", ",", ";", ":", "!", " ", "{", "}", "%", "$", "&", "#", "_", "\\",
 }
 _FORBIDDEN_TEX_MACROS = {"def", "gdef", "edef", "xdef", "newcommand", "renewcommand", "input", "include", "write18", "catcode"}

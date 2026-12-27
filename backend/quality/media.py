@@ -54,7 +54,7 @@ _NO_TABLE_NEGATION_RE = re.compile(
     r"|不依赖(?:表格|附表))"
 )
 _MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$", re.MULTILINE)
-_MD_TABLE_ROW_RE = re.compile(r"^\s*\|[^|\n]+\|[^|\n]*$", re.MULTILINE)
+_MD_TABLE_ROW_RE = re.compile(r"^\s*\|[^|\n]+\|[^|\n]+(?:\|[^|\n]*)*$", re.MULTILINE)
 _HUMANITIES_GATE_SUBJECTS = frozenset(
     {"chinese", "english", "social", "zj_social", "history", "politics", "morality"}
 )
