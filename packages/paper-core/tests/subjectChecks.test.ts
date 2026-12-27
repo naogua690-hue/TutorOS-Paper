@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildAuthoringBundle } from "../src/authoring/index.ts";
-import { beginRepair, repairPrompt } from "../src/authoring/questionRepair.ts";
+import { answerLines, applyRepair, beginRepair, canEditAnswers, parseRepairText, repairPrompt } from "../src/authoring/questionRepair.ts";
 import { parsePasteTextOffline } from "../src/parsing/parser.ts";
 
 for (const [subjectId, requirement, expected, excluded] of [
@@ -45,4 +45,39 @@ test("numbered answer cases stay nested, an extra parent still needs review",()=
     assert.equal(q.answers.length,last.startsWith("所以") ? 2 : 5);
     assert.ok(q.answers.join("\n").includes("②负数") && q.answers.at(-1)?.endsWith(last));
   }
+});
+
+test("only aligned multipart answers can be repaired, with evidence for this question only",()=>{
+  const doc=parsePasteTextOffline("大题：材料 | 简答题 | 6\n1. 根据材料。（1）概括阶段。（2分）（2）解释。（4分）\n答案：甲|乙\n解析：注明依据。",{subject_id:"history"}).draft;
+  const q=doc.sections[0].groups[0].questions[0];
+  const original=structuredClone(doc);
+  const task=beginRepair(doc,q.id,"teacher",["answers"],[
+    {level:"warning",entity_id:q.id,field:"answers",code:"period_coverage",message:"核对起始时间"},
+    {level:"warning",entity_id:"other",field:"answers",code:"period_coverage",message:"无关题目"},
+  ]);
+  for (const api of [true,false]) {
+    const text=repairPrompt(task,"",api);
+    assert.match(text,/核对起始时间/);
+    assert.doesNotMatch(text,/无关题目/);
+  }
+  for (const answers of [["（1）甲"],["甲","乙"],["（2）乙","（1）甲"],["（1）甲","（2）"],
+      ["（1）甲","（1）乙"],["（1）甲\n（2）丙","（2）乙"]]) {
+    assert.throws(()=>applyRepair(doc,task,{answers}));
+  }
+  const patch=parseRepairText(task,"答案：（1）修订甲|（2）修订乙");
+  const candidate=applyRepair(doc,task,patch).candidate;
+  assert.deepEqual(candidate.answers,["（1）修订甲","（2）修订乙"]);
+  assert.deepEqual(candidate.subparts,q.subparts);
+  assert.deepEqual(doc,original);
+  q.subparts[0].answers=["已有"];
+  assert.ok(!canEditAnswers(q));
+  assert.throws(()=>beginRepair(doc,q.id,"teacher",["answers"]));
+  q.answers=[];
+  const nested=beginRepair(doc,q.id,"teacher",["answers"]);
+  const revised=applyRepair(doc,nested,patch).candidate;
+  assert.deepEqual(revised.answers,[]);
+  assert.deepEqual(revised.subparts.map(p=>p.answers),[["修订甲"],["修订乙"]]);
+  assert.deepEqual(answerLines(revised),candidate.answers);
+  q.subparts[1].points_value=3;
+  assert.throws(()=>applyRepair(doc,nested,patch),/变化/);
 });

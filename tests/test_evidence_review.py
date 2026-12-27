@@ -108,3 +108,38 @@ def test_equation_rechecked_after_import_only_when_scope_is_clear():
     q["answers"] = ["7"]
     q["stem"] = "求方程 $x^2=49$ 的正根。"
     assert not issues(doc, "equation_solution_set")
+
+
+def teacher(doc, audience="teacher"):
+    import io
+    from docx import Document
+    from backend.render_word import render_word_bytes
+    from backend.to_material import to_material
+    mat = to_material(doc, audience=audience)
+    word = Document(io.BytesIO(render_word_bytes(mat, audience)))
+    return "\n".join(p.text for p in word.paragraphs)
+
+
+def test_explicit_matching_marks_follow_each_answer_and_quick_edition_stays_short():
+    doc = draft("history", "分问作答。（1）概括。（1分）（2）简述。（2分）",
+                "（1）甲答|（2）乙答", rubric="第（1）问1分：依据甲1分；第（2）问2分：依据乙2分")
+    printed = teacher(doc)
+    assert printed.index("甲答") < printed.index("依据甲") < printed.index("乙答") < printed.index("依据乙")
+    assert printed.count("依据甲") == 1 and "依据甲" not in teacher(doc, "teacher_quick")
+    assert "依据甲" not in teacher(doc, "student")
+    parts = doc["sections"][0]["groups"][0]["questions"][0]["subparts"]
+    parts[0]["points_value"], parts[1]["points_value"] = 2, 1
+    printed = teacher(doc)
+    assert printed.index("乙答") < printed.index("依据甲")
+    parts[1]["points_value"] = 2  # Existing export guard hides conflicting step scores.
+    assert "依据甲" not in teacher(doc)
+
+
+def test_plain_criteria_do_not_invent_point_values_and_bands_keep_their_descriptors():
+    plain = draft("chinese", "概括人物特点。", "真诚。", rubric="概括特点；结合原文")
+    printed = teacher(plain)
+    assert "概括特点" in printed and "结合原文" in printed
+    assert "2 分" not in printed and "1 分" not in printed
+    ranked = draft("chinese", "写一段文字。", "略。", rubric="一档（2—3分）：主题明确；叙述流畅；二档（0—1分）：偏题；表意不清")
+    text = teacher(ranked)
+    assert "主题明确；叙述流畅" in text and "偏题；表意不清" in text

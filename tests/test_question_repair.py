@@ -57,7 +57,10 @@ def test_shared_replay(f):
     if case in {"5A", "5B"}:
         teacher = Document(io.BytesIO(render_word_bytes(to_material(doc, "teacher"), "teacher")))
         lines = [p.text for p in teacher.paragraphs if p.style.name == "TOSCriterion"]
-        assert len(lines) == f["rubric"] and all(line.startswith("•") for line in lines)
+        if case == "5A":
+            assert len(lines) == f["rubric"] and all(line.startswith("•") for line in lines)
+        else:
+            assert lines == ["一类（18—20分）　细节生动；语言流畅", "二类（12—17分）　内容具体", "三类（12分以下）　内容空泛"]
 
 
 @pytest.fixture

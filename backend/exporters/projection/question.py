@@ -10,7 +10,6 @@ from backend.exporters.projection.formatting import (
 from backend.exporters.projection.passages import _build_group_passage
 from backend.exporters.projection.rubric import (
     _parse_explicit_rubric_points,
-    extract_explicit_line_score,
 )
 from backend.print_rules import is_binary_tf_options, is_true_false_question, map_tf_answer_from_options
 from backend.text_parser import strip_rubric_prefix
@@ -137,13 +136,9 @@ def _project_question(
                 if explicit_pts is not None:
                     step_pts_list = explicit_pts
                 else:
-                    # Never print fake auto-even numbers when any line carries conflicting explicit points.
-                    has_explicit_marks = any(
-                        extract_explicit_line_score(line) is not None or bool(re.search(r"\d+(?:\.\d+)?\s*分", line))
-                        for line in rubric_lines
-                    )
-                    if has_explicit_marks:
-                        hide_auto_points = True
+                    # Projection keeps numeric placeholders for existing consumers.
+                    # Only the author's explicit allocations are printable.
+                    hide_auto_points = True
                     if score_dec == int(score_dec) and int(score_dec) >= n:
                         unit = Decimal("1")
                     elif score_dec * 2 == int(score_dec * 2) and int(score_dec * 2) >= n:
@@ -154,6 +149,7 @@ def _project_question(
                     base_units, rem = divmod(total_units, n)
                     step_pts_list = [_num((base_units + (1 if i < rem else 0)) * unit) for i in range(n)]
             else:
+                hide_auto_points = True
                 step_pts_list = [1 for _ in rubric_lines]
             payload["rubric"] = {
                 "max_points": score_val if score_val > 0 else n,

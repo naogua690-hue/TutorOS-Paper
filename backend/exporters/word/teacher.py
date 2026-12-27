@@ -7,6 +7,7 @@ from backend.exporters.word.common import ImageResolver
 from backend.exporters.word.images import _picture
 from backend.exporters.word.rich import _native
 from backend.word_rich import rich_text
+from backend.quality.scoring import _BAND
 from decimal import Decimal
 
 
@@ -66,10 +67,41 @@ def _grouped_criteria(steps, part_count):
     return groups if len(groups) == part_count else []
 
 
+def _aligned_rubric(parts, answers, methods):
+    if len(parts) < 2 or len(parts) != len(answers) or len(methods) != 1:
+        return []
+    groups = _grouped_criteria(methods[0].get("steps") or [], len(parts))
+    for index, ((label, _), part, answer) in enumerate(zip(groups, parts, answers), 1):
+        mark = re.search(r"问\s*(\d+(?:\.\d+)?)", label)
+        number = re.match(r"^\s*[（(](\d+)[）)]", answer)
+        if (not mark or part.get("points") is None or Decimal(mark[1]) != Decimal(str(part["points"]))
+                or (number and int(number[1]) != index)):
+            return []
+    return groups
+
+
+def _rating_bands(steps):
+    """Keep descriptors with their band instead of listing each as an extra mark."""
+    bands = []
+    for step in steps:
+        text = _teacher_text(step["criterion"])
+        match = _BAND.match(text)
+        if match:
+            bands.append((match[0], [text[match.end():].lstrip("：: ")]))
+        elif bands and not re.search(r"\d\s*分", text):
+            bands[-1][1].append(text)
+        else:
+            return []
+    return bands if len(bands) >= 2 else []
+
+
 def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | None = None):
     answers = [_teacher_text(a) for a in q.get("answers") or []]
     payload = q.get("payload") or {}
     parts = payload.get("subparts") or []
+    rubric_meta = payload.get("rubric") or {}
+    methods = rubric_meta.get("methods", [])
+    aligned = [] if quick else _aligned_rubric(parts, answers, methods)
     is_writing = q.get("qtype") == "writing"
     # Multiline imports may represent the heading, title and body as
     # separate answer entries. They are one model essay, not alternatives.
@@ -92,6 +124,13 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
                 sub.add_run("• " if subpart_mismatch else f"（{j}）").bold = True
             rich_text(sub, _native(answer, profile))
             sub.paragraph_format.keep_together = True
+            if aligned:
+                label, criteria = aligned[j - 1]
+                sub.paragraph_format.keep_with_next = True
+                marking = doc.add_paragraph(style="TOSCriterion")
+                marking.add_run(label).bold = True
+                rich_text(marking, _native("；".join(criteria), profile))
+                marking.paragraph_format.keep_together = True
     elif is_writing and len(answers) == 1 and (_is_english_writing(answers[0]) or "\n" in answers[0]):
         essay_lines = _split_teacher_essay_lines(answers[0])
         if len(essay_lines) > 1:
@@ -148,18 +187,25 @@ def _teacher(doc, no, q, score, profile, quick, image_resolver: ImageResolver | 
                 rich_text(a, _native(line, profile))
         else:
             a = doc.add_paragraph(style="TOSAnalysis")
+            if not q.get("options") and methods and not re.match(r"^(?:解[析答]|评[分析]|思路|说明)", explanation):
+                a.add_run("解析　").bold = True
             rich_text(a, _native(explanation, profile))
-    if quick or q.get("options"):
+    if quick or q.get("options") or aligned:
         return
-    rubric_meta = payload.get("rubric") or {}
     hide_auto_points = bool(rubric_meta.get("hide_auto_points"))
-    methods = rubric_meta.get("methods", [])
     for i, method in enumerate(methods, 1):
         if len(methods) > 1:
             label = doc.add_paragraph(method.get("name") or f"解法 {i}", "TOSCriterion")
             label.paragraph_format.keep_with_next = True
         steps = method.get("steps") or []
-        if hide_auto_points and len(parts) >= 2:
+        if hide_auto_points and (bands := _rating_bands(steps)):
+            for label, items in bands:
+                band = doc.add_paragraph(style="TOSCriterion")
+                band.add_run(label + "　").bold = True
+                rich_text(band, _native("；".join(filter(None, items)), profile))
+                band.paragraph_format.keep_together = True
+            continue
+        if len(parts) >= 2:
             groups = _grouped_criteria(steps, len(parts))
             if groups:
                 for label, items in groups:

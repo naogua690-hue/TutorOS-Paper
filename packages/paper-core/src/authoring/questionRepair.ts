@@ -1,4 +1,4 @@
-import type { PaperDocument, Question } from "../types.ts";
+import type { CheckIssue, PaperDocument, Question } from "../types.ts";
 import { computeNumbering, knownQuestionScore } from "../numbering.ts";
 import { coupled, locateQuestion } from "../generation/patches.ts";
 import { extractInlineScore } from "../parsing/questions.ts";
@@ -26,7 +26,47 @@ function dependencies(doc: PaperDocument, id: string) {
   return JSON.stringify([doc.meta.id, doc.meta.subject_id, doc.meta.grade, heading, material, q]);
 }
 
-export function beginRepair(doc: PaperDocument, id: string, mode: RepairMode, requested: TeacherField[]) {
+const evidenceCodes = new Set(["control_pair_scope", "control_pair_conflict", "claim_evidence_scope",
+  "period_coverage", "choice_reason_mismatch", "equation_solution_set", "rubric_scope_mismatch"]);
+
+export function repairHints(issues: CheckIssue[], id: string): string[] {
+  return issues.filter(i=>i.entity_id===id && evidenceCodes.has(i.code)).map(i=>i.message);
+}
+
+const partLabel = /^[（(]\s*(\d{1,2})\s*[）)]\s*/;
+
+// Never merge answers from two different storage locations or guess multi-blank alignment.
+export function canEditAnswers(q: Question) {
+  if (!q.subparts.length) return true;
+  if (q.subparts.some(p=>p.answers.length)) return !q.answers.length && q.subparts.every(p=>p.answers.length<=1);
+  return !q.answers.length || (q.answers.length===q.subparts.length && q.answers.every((a,i)=>{
+    const label = partLabel.exec(a);
+    return !label || Number(label[1])===i+1;
+  }));
+}
+
+export function answerLines(q: Question): string[] {
+  if (!q.subparts.length || !canEditAnswers(q)) return q.answers;
+  return q.subparts.map((p,i)=>"（"+(i+1)+"）"+(q.answers[i]?.replace(partLabel,"") ?? p.answers[0] ?? ""));
+}
+
+function applyAnswers(q: Question, lines: string[]) {
+  if (!q.subparts.length) { q.answers=lines; return; }
+  if (!canEditAnswers(q) || lines.length!==q.subparts.length)
+    throw Error("答案项数必须与小问一一对应，原题已保留。");
+  const values = lines.map((line,i)=>{
+    const label=partLabel.exec(line);
+    const value=line.replace(partLabel,"").trim();
+    if (!label || Number(label[1])!==i+1 || !value || /(?:^|\n)\s*[（(]\d+[）)]/.test(value))
+      throw Error("请按顺序给每项答案加上（1）（2）等小问编号，不要漏问、合并或调换顺序。");
+    return value;
+  });
+  if (q.subparts.some(p=>p.answers.length)) {
+    q.subparts.forEach((part,i)=>{ part.answers=[values[i]]; });
+  } else q.answers=lines;
+}
+
+export function beginRepair(doc: PaperDocument, id: string, mode: RepairMode, requested: TeacherField[], issues: CheckIssue[] = []) {
   const target = locateQuestion(doc, id);
   const {q, section, group} = target;
   const points = knownQuestionScore(q, section);
@@ -40,9 +80,9 @@ export function beginRepair(doc: PaperDocument, id: string, mode: RepairMode, re
     if (q.options.length) fields.push("options");
     if (q.rubric.length || q.qtype === "writing" || section.section_type === "writing") fields.push("rubric");
   }
-  if (q.subparts.length && fields.includes("answers"))
+  if (!canEditAnswers(q) && fields.includes("answers"))
     throw Error("分问答案请在各小问中手动修改。");
-  return {id, mode, points, fields, q, section, group, no:computeNumbering(doc).questionNoById[id],
+  return {id, mode, points, fields, q, section, group, hints: mode==="teacher" ? repairHints(issues,id) : [], no:computeNumbering(doc).questionNoById[id],
     subject:doc.meta.subject_id, grade:doc.meta.grade, baseline:dependencies(doc, id)};
 }
 export type Repair = ReturnType<typeof beginRepair>;
@@ -79,13 +119,17 @@ export function repairPrompt(task: Repair, note: string, api: boolean) {
     "先独立核算，确保题面可答。若有多组合理对照、立场或等价解，请在答案中给出可接受条件，不把示例当唯一答案。评分只覆盖设问，分项合计须与题分一致，互斥档次不累加。",
     ...subjectChecks(task.subject, [section.title, section.section_type, q.qtype, q.stem, section.student_direction,
       group.passage_body, ...partPrompts, note].join("\n"), teacher),
+    !!task.hints.length && "上次检查提示，仅作核对线索。请依据当前题面重新验证，不照抄提示。\n"+task.hints.join("\n"),
     q.subparts.length > 0 && "按小问顺序核对答案及分值，不合并小问。",
+    q.subparts.length > 0 && fields.includes("answers") &&
+      "共"+q.subparts.length+"问，每项以（1）（2）等对应编号开头，每问内部的不同情况用①②等标示。"+
+      (api ? "answers 数组每问一个字符串。" : "答案只写一行，各问用 | 分隔。"),
     teacher && "只在指定字段内落实复核结果。若现有条件不足，说明缺少的条件，禁止补造数据。",
     section.student_direction, group.passage_body,
     ...(group.word_bank ?? []), ...(group.task_options ?? []),
     ...[...group.media,...q.media].map(m=>m.type==="table"?m.rows.map(r=>r.join(" | ")).join("\n"):"图片未发送，请勿推测图中数据。"),
     "原题："+q.stem, ...q.options.map(o=>o.key+". "+o.text), ...partPrompts,
-    ...(teacher ? ["原教师内容："+JSON.stringify({answers:q.answers, explanation:q.explanation, rubric:q.rubric})] : []),
+    ...(teacher ? ["原教师内容："+JSON.stringify({answers:answerLines(q), explanation:q.explanation, rubric:q.rubric})] : []),
     note.trim() && "教师要求："+note.trim(),
   ];
   if (!api) lines.push(
@@ -166,7 +210,8 @@ export function applyRepair(doc: PaperDocument, task: Repair, patch: unknown) {
         if (lines.length !== task.q.options.length || new Set(lines).size!==lines.length)
           throw Error("请核对选项数量和重复选项。");
         candidate.options = task.q.options.map((o,i)=>({...o,text:lines[i]}));
-      } else candidate[key] = lines;
+      } else if (key==="answers") applyAnswers(candidate,lines);
+      else candidate[key] = lines;
     }
   }
   if (task.mode==="replace") {

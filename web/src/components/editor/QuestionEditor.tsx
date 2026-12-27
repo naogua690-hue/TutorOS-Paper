@@ -93,8 +93,8 @@ export function QuestionEditor({ editor, sec, sIdx, grp, gIdx, q, qIdx, showExtr
         </div>
         <span className="muted">{resolveQuestionScore(q, sec)} 分</span>
         {showKeys&&<div className="teacherKey">
-          <strong>答案　</strong><MathText text={q.answers.join("；")||"待补充"}/>
-          {q.subparts.map((part,i)=><div key={part.id}>（{i+1}）<MathText text={part.answers.join("；")}/></div>)}
+          <strong>答案　</strong><MathText text={q.answers.join("；")||(q.subparts.some(p=>p.answers.length) ? "" : "待补充")}/>
+          {q.subparts.map((part,i)=>part.answers.length>0 && <div key={part.id}>（{i+1}）<MathText text={part.answers.join("；")}/></div>)}
           {q.explanation&&<div><MathText text={q.explanation}/></div>}
             {q.rubric.map((line,i)=><div key={i}>{i===0&&<strong>评分　</strong>}<MathText text={line}/></div>)}
         </div>}

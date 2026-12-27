@@ -7,7 +7,7 @@ import type {EditorState} from "./useEditor";
 import type {PaperDocument, Question, CheckIssue} from "../../../../contracts/types";
 import {checkRepairDraft, requestRepair} from "../../api";
 import {
-  applyRepair, assertCurrent, beginRepair, fieldLabels, independent, parseRepairText,
+  answerLines, applyRepair, assertCurrent, beginRepair, canEditAnswers, repairHints, fieldLabels, independent, parseRepairText,
   repairPrompt, repairRequests, type Repair, type RepairMode, type TeacherField,
 } from "../../../../packages/paper-core/src/authoring/questionRepair";
 import {knownQuestionScore} from "../../../../packages/paper-core/src/numbering";
@@ -60,12 +60,12 @@ function GroupReplacement({editor,id}:{editor:EditorState;id:string}) {
   </div>;
 }
 
-type Preview = {patch: unknown; candidate: Question};
+type Preview = {patch: unknown; candidate: Question; hints: string[]};
 const teacherFields: TeacherField[] = ["answers","explanation","rubric"];
 
 function showField(q: Question, key: Repair["fields"][number]) {
   if (key === "options") return q.options.map(o=>o.key+". "+o.text).join("\n");
-  const value = q[key];
+  const value = key==="answers" ? answerLines(q) : q[key];
   return (typeof value === "string" ? value : value.join("\n")) || "（空）";
 }
 
@@ -102,9 +102,9 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
   }
   function begin(mode: RepairMode) {
     clear();
-    const fields: TeacherField[] = target.q.subparts.length ? ["explanation"] : ["answers","explanation"];
+    const fields: TeacherField[] = !canEditAnswers(target.q) ? ["explanation"] : ["answers","explanation"];
     if (target.q.qtype==="writing" || target.section.section_type==="writing" || target.q.rubric.length) fields.push("rubric");
-    setTask(beginRepair(doc,id,mode,fields));
+    setTask(beginRepair(doc,id,mode,fields,editor.issues));
   }
   function toggle(key:TeacherField) {
     if (!task) return;
@@ -122,8 +122,11 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
       const patch = api ? (await requestRepair(repairPrompt(task,note,true),task.fields,signal)).patch
         : parseRepairText(task,raw);
       if (!requests.current(signal)) return;
-      const {candidate} = applyRepair(latest.current.doc,task,patch);
-      setPreview({patch,candidate});
+      const {candidate,doc:proposed} = applyRepair(latest.current.doc,task,patch);
+      const hints = offlineMode ? [] : repairHints((await checkRepairDraft(proposed,signal)).issues,id);
+      if (!requests.current(signal)) return;
+      assertCurrent(latest.current.doc,task);
+      setPreview({patch,candidate,hints});
       setMessage("请核对修改内容与答案依据，确认后才会写入试卷。");
     } catch(e) {
       if (requests.current(signal)) setMessage((e as Error).message);
@@ -172,10 +175,11 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
     <strong>第 {task.no} 题 · {task.mode==="teacher"?"仅更新勾选的教师内容":"换一道同类题"}
       {task.points!==null && " · 保留 "+task.points+" 分"}</strong>
     {task.mode==="teacher" && <div className="field-row" style={{flexWrap:"wrap"}}>
-      {teacherFields.filter(k=>k!=="rubric" || !task.q.options.length || task.q.rubric.length).map(k=><label key={k}><input type="checkbox" disabled={busy || (k==="answers" && !!task.q.subparts.length)}
+      {teacherFields.filter(k=>k!=="rubric" || !task.q.options.length || task.q.rubric.length).map(k=><label key={k}><input type="checkbox" disabled={busy || (k==="answers" && !canEditAnswers(task.q))}
         checked={task.fields.includes(k)} onChange={()=>toggle(k)}/>{fieldLabels[k]}</label>)}
-      {!!task.q.subparts.length && <small>各分问答案请在小问中编辑。</small>}
+      {!!task.q.subparts.length && <small>{canEditAnswers(task.q) ? "每问答案以（1）（2）等编号开头，按原顺序用 | 分隔。" : "原答案与小问不能一一对应，请在小问中手动编辑。"}</small>}
     </div>}
+    {task.hints.map((hint,i)=><p key={i}>原卷待核对　{hint}</p>)}
     <input className="input" aria-label="修改要求" placeholder="可选，例如补充其他合理答案与给分条件" disabled={busy}
       value={note} onChange={e=>{setNote(e.target.value);setPreview(undefined);setMessage("")}}/>
     <details><summary>查看发送内容与回填格式</summary><div style={{whiteSpace:"pre-wrap"}}>{prompt}</div></details>
@@ -190,6 +194,7 @@ export function Replacement({editor,id}:{editor:EditorState;id:string}) {
     <textarea className="textarea" rows={4} aria-label="局修回复" value={raw} disabled={busy}
       placeholder="粘贴外部 AI 的纯文本回复" onChange={e=>{setRaw(e.target.value);setPreview(undefined);setMessage("")}}/>
     <div role="status">{message}</div>
+    {preview?.hints.map((hint,i)=><p key={i} role="alert">候选仍需核对　{hint}</p>)}
     {preview && task.fields.map(k=><div key={k} style={{whiteSpace:"pre-wrap"}}>
       <strong>{fieldLabels[k]}</strong>
       <div className="muted">原文　{showField(task.q,k)}</div>
