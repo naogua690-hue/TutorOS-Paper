@@ -21,26 +21,17 @@ function roundScore(value: number): number {
   return Math.round((value + Number.EPSILON) * 1000) / 1000;
 }
 
+export function knownQuestionScore(question: Question, section: PaperSection): number | null {
+  for (const value of [question.points_value, section.score_each]) {
+    if (typeof value === "number" && Number.isFinite(value)) return roundScore(value);
+  }
+  const parts = question.subparts ?? [];
+  if (!parts.length || !parts.every(p => Number.isFinite(p.points_value))) return null;
+  return roundScore(parts.reduce((sum, p) => sum + p.points_value!, 0));
+}
+
 export function resolveQuestionScore(question: Question, section: PaperSection): number {
-  if (typeof question.points_value === "number" && Number.isFinite(question.points_value)) {
-    return roundScore(question.points_value);
-  }
-  if (question.subparts && question.subparts.length > 0) {
-    const hasSubScores = question.subparts.some(
-      (p) => typeof p.points_value === "number" && Number.isFinite(p.points_value)
-    );
-    if (hasSubScores) {
-      const sum = question.subparts.reduce(
-        (acc, p) => acc + (typeof p.points_value === "number" ? p.points_value : 0),
-        0
-      );
-      return roundScore(sum);
-    }
-  }
-  if (typeof section.score_each === "number" && Number.isFinite(section.score_each)) {
-    return roundScore(section.score_each);
-  }
-  return 0;
+  return knownQuestionScore(question, section) ?? 0;
 }
 
 export function computeNumbering(doc: PaperDocument): NumberingSummary {
@@ -109,8 +100,7 @@ export function computeNumbering(doc: PaperDocument): NumberingSummary {
   };
 }
 
-const PASSAGE_BLANK_RE = /(?:[（(](\d+)[)）]\s*_{2,}|_{2,}(\d+)_{2,}|\[\[(\d+)\]\])/g;
-
+export const PASSAGE_BLANK_RE = /(?:[（(]\s*(\d+)\s*[)）]\s*[_＿]{2,}|[_＿]{2,}(\d+)[_＿]{2,}|\[\[\s*(\d+)\s*\]\])/g;
 /**
  * Resolve passage blanks for cloze / grammar / word_bank / translation.
  * Preserves already-global numbering (e.g. (5)____, (6)____ when first=5)
@@ -122,7 +112,7 @@ export function resolvePassageBlanks(
   firstQuestionNo: number,
   questionCount: number
 ): string {
-  if (!body || !["cloze", "grammar", "word_bank", "translation"].includes(sectionType)) {
+  if (!body || !["cloze", "grammar", "word_bank", "translation", "task_reading", "fill"].includes(sectionType)) {
     return body;
   }
 

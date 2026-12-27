@@ -1,4 +1,5 @@
 import { getSectionTypeLabel } from "../constants.ts";
+import { extractDurationMinutes } from "../paperDisplay.ts";
 import { resolveJuniorHighScope } from "./data/scopes/juniorHigh.ts";
 import {
   resolveEducationStage,
@@ -38,7 +39,9 @@ export function resolveDefaultScope(
   grade?: string,
   requirement?: string,
 ): DefaultScopeInfo | null {
-  const gradeScope = resolveJuniorHighScope(subjectId, grade, requirement);
+  const stage = resolveEducationStage(grade, requirement);
+  const gradeScope = stage === "primary" || stage === "senior"
+    ? null : resolveJuniorHighScope(subjectId, grade, requirement);
   if (gradeScope) {
     return {
       stage: "junior",
@@ -297,6 +300,19 @@ export function compilePaperSpec(input: AuthoringInput): {
   spec: PaperSpec;
   summary: PaperSpecSummary;
 } {
+  const req = input.requirement || "";
+  // Only infer an unqualified paper score, never "每题5分" or "作文20分".
+  const score = req.match(/(?:总分|满分|合计|全卷|共)\s*(?:为|是|[:：])?\s*(\d+)\s*分(?!钟)/)
+    ?? req.match(/(?:^|[\s，,。；、]|试卷|卷|数学|英语|语文|科学|物理|社会)(\d{2,3})\s*分(?!钟)/);
+  const targetTotal = input.targetTotal ?? Number(score?.[1] ?? 0);
+  const explicitMinutes =
+    typeof input.minutes === "number" &&
+    Number.isInteger(input.minutes) &&
+    input.minutes >= 1 &&
+    input.minutes <= 600
+      ? input.minutes
+      : undefined;
+  const minutes = explicitMinutes ?? extractDurationMinutes(req);
   const resolved = resolveBlueprint(input);
   const scope = buildScope(input);
 
@@ -315,16 +331,29 @@ export function compilePaperSpec(input: AuthoringInput): {
       : {}),
     ...(scope ? { scope } : {}),
     ...(input.difficulty ? { difficulty: input.difficulty } : {}),
-    ...(typeof input.targetTotal === "number" && input.targetTotal > 0
-      ? { targetTotal: input.targetTotal }
+    ...(targetTotal > 0
+      ? { targetTotal }
       : {}),
+    ...(minutes !== undefined ? { minutes } : {}),
     ...(resolved.blueprintSource ? { blueprintSource: resolved.blueprintSource } : {}),
     ...(resolved.unresolvedNotes.length ? { unresolvedNotes: resolved.unresolvedNotes } : {}),
     sections: resolved.sections,
   };
 
+  const summary = summarizePaperSpec(spec);
+  if (spec.blueprintSource?.status === "verified" && !input.selectedBlueprintId) {
+    const count = req.match(/(?:共|合计|总计|题量|全卷|^|[，,。；、])\s*(\d+)\s*(?:道|小题|题)/);
+    const remaining = count ? req.replace(count[0], "") : req;
+    const ambiguous = /(?:\d+|[一二两三四五六七八九十]+)\s*(?:篇|道|题|空)/.test(remaining);
+    if (ambiguous || (count && Number(count[1]) !== summary.totalQuestions)) {
+      spec.unresolvedNotes = ["教师指定题量与模板不一致或无法自动映射，已解除模板，请核对题量。"];
+      delete spec.blueprintSource;
+      spec.sections = [];
+      return { spec, summary: summarizePaperSpec(spec) };
+    }
+  }
   return {
     spec,
-    summary: summarizePaperSpec(spec),
+    summary,
   };
 }

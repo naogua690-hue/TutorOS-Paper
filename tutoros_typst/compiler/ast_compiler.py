@@ -128,6 +128,8 @@ class _Writer:
         return "".join(parts)
 
     def _text_run(self, n, text):
+        if self.printed:
+            text = re.sub(r"(\(\d{1,4}\)) (?=_{2,}|$)", r"\1" + "\u00a0", text)
         if n.emphasis_dot:
             value = "".join(
                 f"#text({string(ch)})" if ch.isspace() else
@@ -255,6 +257,16 @@ class _Writer:
                 continue
             if isinstance(node, s.ParagraphBlock) and node.page_break_before:
                 parts.append("#colbreak(weak: true)" if self.profile.columns > 1 else "#pagebreak(weak: true)")
+            if isinstance(node, s.TableBlock) and node.keep_next:
+                # Native tables have a blank spacer. Carry their last-row keep
+                # into PDF without counting that spacer as the next question.
+                end = index + 1
+                if (end < len(nodes) and isinstance(nodes[end], s.ParagraphBlock)
+                        and not nodes[end].print_role and not nodes[end].inlines):
+                    end += 1
+                parts.append("#block(width: 100%, breakable: false, sticky: true)[" + self.block(node) + "]")
+                skip = end
+                continue
             if (
                 not self.teacher
                 and isinstance(node, s.ParagraphBlock)
@@ -309,6 +321,11 @@ class _Writer:
                        and nodes[stop].keep_next and isinstance(nodes[stop+1], s.ParagraphBlock)
                        and nodes[stop+1].print_role in ("Stem", "Option")):
                     stop += 1
+                if stop + 1 < len(nodes) and isinstance(nodes[stop + 1], s.TableBlock) and nodes[stop + 1].figure_work_lines:
+                    value = "\n".join(self.block(p) for p in nodes[index:stop+2])
+                    parts.append("#block(width: 100%, breakable: false)[" + value + "]")
+                    skip = stop + 2
+                    continue
                 has_img_in_group = any(
                     any(isinstance(x, s.InlineImage) for x in nodes[k].inlines)
                     for k in range(index, stop + 1)
@@ -412,7 +429,8 @@ class _Writer:
                 if plain_cap and len(plain_cap) <= 80 and (nxt_is_image_para or isinstance(nxt, s.MediaBlock)):
                     cap_block = self.block(node)
                     img_block = self.block(nxt)
-                    parts.append("#block(width: 100%, breakable: false)[" + cap_block + "\n" + img_block + "]")
+                    sticky = nxt_is_image_para and nxt.keep_next
+                    parts.append(f"#block(width: 100%, breakable: false, sticky: {str(sticky).lower()})[" + cap_block + "\n" + img_block + "]")
                     skip = index + 2
                     continue
                 if plain_cap and len(plain_cap) <= 80 and isinstance(nxt, s.TableBlock) and re.match(r"^(?:图|表)\s*[0-9一二三四五六七八九十]+", plain_cap):
@@ -429,6 +447,22 @@ class _Writer:
         if n.essay_rows:
             return (f'#answer-area("grid", {n.essay_rows}, columns: {n.essay_columns}, '
                     f'height-mm: {n.essay_rows * n.essay_cell_mm:g}mm, start-cells: {n.essay_start_cells})')
+        if n.figure_work_lines and len(n.rows) == 1 and len(n.rows[0]) == 2:
+            figure = self.inlines(n.rows[0][0].inlines)
+            ruled = self.print_paragraph(s.ParagraphBlock(print_role="Line", inlines=[]))
+            lines = "\n".join([ruled] * n.figure_work_lines)
+            return ("#block(width: 100%, breakable: false, above: 3pt, below: 3pt)["
+                    "#grid(columns: (80mm, 1fr), gutter: 3mm, align: center + horizon, "
+                    f"[{figure}], [{lines}])]")
+        if n.practice_mm:
+            rows = []
+            for row in n.rows:
+                cells = ", ".join("[" + self.inlines(c.inlines) + "]" for c in row)
+                # Invisible strut sets a minimum. Longer rows can still wrap.
+                rows.append(f"#block(width: 100%, spacing: 0pt, breakable: false)["
+                            f"#grid(columns: (0pt,) + (1fr,) * {len(row)}, align: left + top, "
+                            f"[#box(width: 0pt, height: {n.practice_mm:g}mm)], {cells})]")
+            return "\n".join(rows)
         if n.choice_grid:
             cells = ", ".join("[" + self.inlines(c.inlines) + "]" for row in n.rows for c in row)
             above = "1.5pt" if self.profile.compact else "3pt"

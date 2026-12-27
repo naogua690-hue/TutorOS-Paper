@@ -246,7 +246,13 @@ def test_p1_04_rubric_prefix_stripping_and_writing_calibration(tmp_path: Path):
         xml = zf.read("word/document.xml").decode("utf-8")
     assert "评分：内容要点齐全" not in xml
     assert "评分：评分：" not in xml
-    assert "内容要点齐全（4分）" in xml
+    assert steps[0]["criterion"] == "内容要点齐全（4分）"
+    # Word moves an unambiguous trailing mark to the score column exactly once.
+    from docx import Document
+    word = Document(io.BytesIO(word_out.content))
+    assert [p.text for p in word.paragraphs if p.style.name == "TOSCriterion"] == [
+        "4 分　内容要点齐全", "4 分　语言表达准确",
+    ]
 
 
 # ---------------------------------------------------------------------------

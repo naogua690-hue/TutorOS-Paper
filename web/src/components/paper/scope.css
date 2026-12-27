@@ -1,0 +1,72 @@
+/* V1.1 M4: Default-collapsed scope fine-tuning strip */
+.blueprintStrip.is-scope-only {padding:7px 11px;gap:4px}
+.scopeTuneBar {display:grid;gap:8px}
+.scopeTuneBar.has-divider {padding-top:6px;border-top:1px dashed #dfd0a8}
+.scopeTuneHead {display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.scopeSummaryText {display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#5a4e36;line-height:1.4;min-width:0;flex:1 1 auto}
+.scopeSummaryText.is-custom {color:#174f40;font-weight:600}
+.scopeStatusTag {flex:0 0 auto;display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid #d8d0bc;background:#f3f0e7;color:#5f5847;white-space:nowrap}
+.scopeStatusTag.is-custom {border-color:#9fc0b5;background:#e5efeb;color:#14493c}
+.scopeSummaryDetail {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.desk .scopeTuneToggle:not(.btn) {flex:0 0 auto;padding:2px 8px;border-radius:5px;border:1px solid #d3c297;background:#fffdf6;color:#2c4d45;font-size:12px;font-weight:600;white-space:nowrap}
+.desk .scopeTuneToggle:not(.btn):hover {background:#e8f1ee;border-color:#9fc0b5;color:#14493c}
+.scopeTunePanel {display:grid;gap:9px;padding-top:6px;border-top:1px solid #eadec0}
+.scopeField {display:grid;gap:5px}
+.scopeFieldLabel {font-size:12px;font-weight:600;color:#4a3f2d;display:grid;gap:4px}
+.scopeFieldLabel input {width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #d5c59c;border-radius:5px;background:#fff;font-size:12.5px;font-weight:400;color:#2e281d}
+.scopeUnitChips {display:flex;flex-wrap:wrap;gap:5px}
+.desk .scopeUnitChip:not(.btn) {display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;border:1px solid #d5c6a1;background:#fffdf6;color:#5c5240;font-size:11.5px;line-height:1.4;max-width:100%;text-align:left;white-space:normal}
+.desk .scopeUnitChip:not(.btn).is-selected {border-color:#8fb1a7;background:#e5efeb;color:#14493c;font-weight:600}
+.scopeTagList {display:flex;flex-wrap:wrap;gap:5px}
+.scopeForbiddenTag {display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;border:1px solid #e3b2a5;background:#fef3f2;color:#8a2c1d;font-size:11.5px;line-height:1.4;max-width:100%}
+.desk .scopeForbiddenTag button:not(.btn) {border:0;background:none;padding:0 2px;color:#8a2c1d;font-size:13px;line-height:1;cursor:pointer}
+.scopeTagInputRow {display:flex;gap:6px;align-items:center}
+.scopeTagInputRow input {flex:1 1 auto;min-width:0;padding:5px 8px;border:1px solid #d5c59c;border-radius:5px;background:#fff;font-size:12.5px;color:#2e281d}
+.desk .scopeAddBtn:not(.btn) {flex:0 0 auto;padding:5px 10px;border-radius:5px;border:1px solid #9fc0b5;background:#e5efeb;color:#14493c;font-size:12px;font-weight:600;white-space:nowrap}
+.desk .scopeAddBtn:not(.btn):disabled {opacity:0.45;cursor:not-allowed}
+.scopeTuneFoot {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px dashed #e6d8b3}
+.scopeTuneFoot small {font-size:11.5px;color:#74674f}
+.desk .scopeResetBtn:not(.btn) {padding:2px 8px;border-radius:5px;border:1px solid #d5c59c;background:#fffdf6;color:#5a4d36;font-size:12px}
+.desk .scopeResetBtn:not(.btn):disabled {opacity:0.45;cursor:not-allowed}
+
+.reconcileBar {margin:0 0 14px;padding:10px 12px;border-radius:7px;border:1px solid #dfd3b0;background:#fbf8ef;text-align:left;display:grid;gap:8px}
+.reconcileBar.is-complete {border-color:#abefc6;background:#ecfdf3}
+.reconcileBar.is-incomplete_draft {border-color:#fedf89;background:#fffbeb}
+.reconcileBar.is-needs_review {border-color:#c7d2fe;background:#f5f7ff}
+.reconcileHead {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.reconcileBadge {display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.reconcileBadge.is-complete {background:#d1fadf;color:#067647}
+.reconcileBadge.is-incomplete_draft {background:#fef0c7;color:#93370d}
+.reconcileBadge.is-needs_review {background:#e0e7ff;color:#2744a3}
+.reconcileBadge.is-free_edit {background:#eceae2;color:#4f493d}
+.reconcileCount {font-size:12px;color:#5c5442;overflow-wrap:anywhere}
+.reconcileFeedback {margin:0;font-size:12px;color:#174f40;font-weight:600}
+.reconcileGlobalBar {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0 4px;border-top:1px solid #e7dcba;border-bottom:1px solid #e7dcba}
+.desk .reconcileGlobalBar button.stamp.reconcileBtnPrimary:not(.btn) {padding:7px 14px;font-size:13px;font-weight:600;border-radius:6px;white-space:normal}
+.desk .reconcileGlobalBar button.reconcileBtnPrimary:not(.stamp):not(.btn) {font-size:12.5px;padding:7px 12px;border:1px solid #9fc0b5;background:#e5efeb;color:#14493c;font-weight:600;border-radius:6px;white-space:normal}
+.desk .reconcileGlobalBar button.reconcileExitBtn:not(.btn),.desk .reviewActions button.reconcileExitBtn:not(.btn) {padding:7px 12px;font-size:12.5px;font-weight:500;border:1px solid #d5c59c;background:transparent;color:#5c5240;border-radius:6px;white-space:normal}
+.desk .reconcileGlobalBar button.reconcileExitBtn:not(.btn):hover,.desk .reviewActions button.reconcileExitBtn:not(.btn):hover {background:#f5efe0;border-color:#bfa97a;color:#3d3121}
+.desk .reconcileGlobalBar button.reconcileSecondaryBtn:not(.btn) {font-size:12.5px;padding:7px 12px;border:1px solid #d5c59c;background:#fffdf6;color:#433826;border-radius:6px;white-space:normal}
+.desk .entryPaths button.entrySecondaryBtn:not(.btn) {border:1px solid #c9be9d;background:#fffef8;color:#214e55;font-weight:600;padding:10px 16px;box-shadow:0 1px 2px #5c442318}
+.desk .entryPaths button.entrySecondaryBtn:not(.btn):not(:disabled):hover {background:#e5efed;border-color:#8fb1a7;color:#103c41}
+.desk .entryPaths button:not(.btn):disabled,.desk .entryPaths button.stamp:disabled,.desk .entryPaths button.entrySecondaryBtn:not(.btn):disabled {opacity:.46;cursor:not-allowed;filter:grayscale(40%);box-shadow:none}
+.desk .entryPaths button.entrySecondaryBtn:not(.btn):disabled,.desk .entryPaths button.entrySecondaryBtn:not(.btn):disabled:hover {background:#f1eee4;border-color:#d6cfc0;color:#7a7669}
+.desk .entryPaths button.stamp:disabled,.desk .entryPaths button.stamp:disabled:hover {background:#5b726b;color:#eef2f0}
+.reconcileIssues {display:grid;gap:8px}
+.reconcileIssue {border-top:1px dashed #d8caa2;padding-top:8px;display:flex;flex-direction:column;gap:6px}
+.reconcileIssueText p {margin:0;font-size:13px;color:#3d3121;line-height:1.5;overflow-wrap:anywhere}
+.reconcileScopeWarn {display:block;margin-top:3px;font-size:12px;color:#7a4f16;line-height:1.45}
+.reconcileIssueActions {display:flex;flex-wrap:wrap;gap:6px}
+.desk .reconcileIssueActions button:not(.btn) {font-size:12px;padding:5px 10px;border:1px solid #d5c59c;background:#fffdf6;color:#433826;white-space:normal;border-radius:6px}
+.desk .reconcileIssueActions button.reconcileBtnPrimary:not(.stamp):not(.btn) {background:#e5efeb;border-color:#9fc0b5;color:#14493c;font-weight:600}
+.desk .reconcileIssueActions button.stamp.reconcileBtnPrimary:not(.btn) {font-size:12.5px;padding:6px 12px;font-weight:600;border-radius:6px;white-space:normal}
+
+@media screen and (max-width:540px){
+  .blueprintStrip {padding:8px}
+  .desk .blueprintChip:not(.btn) {font-size:11.5px;padding:2px 7px}
+  .scopeSummaryText {flex-wrap:wrap;font-size:11.5px;row-gap:3px}
+  .scopeSummaryDetail {white-space:normal}
+  .scopeTagInputRow {flex-wrap:wrap}
+  .reconcileBar {padding:9px}
+  .desk .reconcileIssueActions button:not(.btn) {flex:1 1 auto;text-align:center}
+}

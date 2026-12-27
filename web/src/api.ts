@@ -16,6 +16,7 @@ import type {
 } from "../../contracts/types";
 
 export interface UnreadyP0Item {
+  scope?: "paper" | "question";
   question_id: string;
   question_no?: number | null;
   code: "missing_diagram" | "missing_table" | "option_conflict" | string;
@@ -127,6 +128,20 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export function requestRepair(prompt: string, fields: string[], signal: AbortSignal) {
+  return requestJson<{patch: unknown}>("/api/ai/repair", {
+    method: "POST", headers: {"X-Paper-Action":"repair"},
+    body: JSON.stringify({prompt, fields}),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(180000)]),
+  });
+}
+
+export function checkRepairDraft(doc: PaperDocument, signal: AbortSignal) {
+  return requestJson<{issues: CheckIssue[]; unready_items: UnreadyP0Item[]}>("/api/repair/check", {
+    method: "POST", body: JSON.stringify(doc), signal,
+  });
+}
+
 export async function parseText(params: {
   raw_source: string;
   subject_id: string;
@@ -224,8 +239,8 @@ export async function preflightPaper(
   paperId: string,
   revision: number,
   versionDigest: string
-): Promise<PreflightResult> {
-  return requestJson<PreflightResult>(`/api/papers/${encodeURIComponent(paperId)}/preflight`, {
+): Promise<PreflightResult & {unready_items: UnreadyP0Item[]}> {
+  return requestJson<PreflightResult & {unready_items: UnreadyP0Item[]}>(`/api/papers/${encodeURIComponent(paperId)}/preflight`, {
     method: "POST",
     body: JSON.stringify({ revision, version_digest: versionDigest }),
   });
@@ -264,6 +279,7 @@ export async function exportPaper(
     format: ExportFormat;
     skip_invalid?: boolean;
     allow_unready?: boolean;
+    acknowledged_unready?: UnreadyP0Item[];
     compact?: boolean;
   },
   signal?: AbortSignal

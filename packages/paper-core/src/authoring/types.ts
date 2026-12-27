@@ -97,6 +97,7 @@ export interface PaperSpecBlueprintRef {
 }
 
 export interface PaperSpec {
+  fullSectionCount?: number;
   version: 1;
   id: string;
   revision: number;
@@ -110,6 +111,7 @@ export interface PaperSpec {
   scope?: PaperSpecScope;
   difficulty?: AuthoringDifficulty;
   targetTotal?: number;
+  minutes?: number;
   blueprintSource?: PaperSpecBlueprintRef;
   unresolvedNotes?: string[];
   sections: PaperSpecSection[];
@@ -212,6 +214,8 @@ export interface AuthoringInput {
   /** Optional configurable History/Geography/Morality score ratios and scope for Social Studies. */
   socialMix?: SocialSubjectMix;
   targetTotal?: number;
+  /** Optional explicit exam duration in minutes (1..600); takes precedence over text extraction. */
+  minutes?: number;
   /** Teacher-confirmed explicit sections (highest precedence). */
   explicitSections?: PaperSpecSection[];
   /** Custom or user-saved RegionSpecV2 cards (second precedence). */

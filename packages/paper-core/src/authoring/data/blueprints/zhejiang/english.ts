@@ -15,7 +15,7 @@ export const ZHEJIANG_ENGLISH_BLUEPRINTS: RegionSpecV2[] = [
     id: "zhejiang.english.zhongkao_written",
     name: "浙江中考英语笔试结构（100分）",
     region: "浙江",
-    stage: "初中",
+    stage: "junior",
     subjectId: "english",
     examType: "中考",
     applicableYear: "2026",
@@ -99,6 +99,7 @@ export const ZHEJIANG_ENGLISH_BLUEPRINTS: RegionSpecV2[] = [
         id: "s_grammar",
         type: "grammar",
         title: "语法填空",
+        requirements: ["无提示空通常一词，括号提示按语法需要可填多词，教师另有要求时按要求命题"],
         groups: [
           {
             id: "g_grammar",

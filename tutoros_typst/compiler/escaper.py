@@ -35,7 +35,7 @@ _SYMBOLS.update(approx="approx", le="lt.eq", ge="gt.eq", ne="eq.not", cdot="dot"
                 Longrightarrow="arrow.r.double.long", Longleftarrow="arrow.l.double.long",
                 Longleftrightarrow="arrow.l.r.double.long",
                 uparrow="arrow.t", downarrow="arrow.b", circ="circle.small", rightleftharpoons="harpoons.rtlb",
-                odot="⊙", bigcirc="circle.big", square="□", Box="□", mid="divides")
+                triangle="triangle.t", odot="⊙", bigcirc="circle.big", square="□", Box="□", mid="divides")
 _TOKEN = re.compile(r"\\ |\\[A-Za-z]+|[0-9]+|[A-Za-z]|[\[\]{}^_=+\-*/(),.]|\\%|[\u4e00-\u9fff\u3001\uff0c℃°]+|\s+")
 
 
@@ -108,10 +108,10 @@ def _fallback(expr: str) -> str:
         if token in {r"\ce", r"\mathrm", r"\text"}:
             upright = group_or_single().replace("/", r"\/")
             return f"upright({upright})"
-        if token in {r"\xrightarrow", r"\xleftarrow"}:
+        if token in {r"\xrightarrow", r"\xleftarrow", r"\xlongequal"}:
             below = bracket_group() if index < len(tokens) and tokens[index] == "[" else ""
             above = group(allow_empty=True)
-            arrow = "arrow.r" if token == r"\xrightarrow" else "arrow.l"
+            arrow = "arrow.r" if token == r"\xrightarrow" else ("arrow.l" if token == r"\xleftarrow" else '"="')
             args = [arg for arg in (f"t: {above}" if above else "", f"b: {below}" if below else "") if arg]
             return f"attach(stretch({arrow}), {', '.join(args)})" if args else arrow
         if token == r"\%":
@@ -170,10 +170,10 @@ def compile_math(expr: str, dialect: str, *, warnings: list[str] | None = None) 
                 "sqrt frac sin cos tan log ln exp lim min max det gcd mod abs norm begin end cases matrix aligned "
                 "sec csc cot sinh cosh tanh arcsin arccos arctan arg dim ker "
                 "sum prod int sup inf mat vec hat tilde bar ce text mathrm mathbb mathbf mathit mathcal "
-                "textbf textit rightarrow rightleftharpoons xrightarrow xleftarrow".split()
+                "textbf textit rightarrow rightleftharpoons xrightarrow xleftarrow xlongequal".split()
             )
             if (result and not re.search(r"[#$]", result)
-                    and not re.search(r"\b(?:ce|mathrm|rightleftharpoons|rightarrow|xrightarrow|xleftarrow)\b", result)
+                    and not re.search(r"\b(?:ce|mathrm|rightleftharpoons|rightarrow|xrightarrow|xleftarrow|xlongequal)\b", result)
                     and not (macros - known) & set(re.findall(r"[A-Za-z]+", result))):
                 return result
     except Exception:

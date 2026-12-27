@@ -1,0 +1,294 @@
+/* Preview toolbar & sheet */
+.preview-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.seg-group {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-muted);
+  transition: background 0.12s, color 0.12s;
+}
+
+.seg-btn:hover:not(.active) {
+  color: var(--text);
+}
+
+.seg-btn.active {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.paper-sheet {
+  max-width: 780px;
+  margin: 0 auto;
+  background: #ffffff;
+  border: 1px solid #dcdfe6;
+  border-radius: 3px;
+  padding: 32px 38px;
+  box-shadow: var(--shadow-paper);
+  position: relative;
+  min-height: 620px;
+}
+
+.paper-sheet.b4-two-col {
+  max-width: 980px;
+  padding: 28px 34px;
+}
+
+.paper-sheet.binding-line {
+  padding-left: 58px;
+}
+
+.binding-strip {
+  position: absolute;
+  top: 24px;
+  bottom: 24px;
+  left: 14px;
+  width: 26px;
+  border-right: 1.5px dashed #98a2b3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: #8a94a6;
+  user-select: none;
+}
+
+.paper-header {
+  text-align: center;
+  border-bottom: 1.5px solid #262b36;
+  padding-bottom: 12px;
+  margin-bottom: 18px;
+}
+
+.paper-title {
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0 0 6px 0;
+  letter-spacing: 0.02em;
+}
+
+.paper-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.edition-tag {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 4px;
+}
+
+.edition-tag.student {
+  background: #eef2ff;
+  color: var(--primary);
+}
+
+.edition-tag.teacher {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.paper-body.two-columns {
+  column-count: 2;
+  column-gap: 28px;
+  column-rule: 1px solid var(--border);
+}
+
+.preview-section {
+  margin-bottom: 18px;
+}
+
+.preview-section-title {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 15px;
+  margin-bottom: 5px;
+  break-after: avoid;
+}
+
+.preview-direction {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.preview-group {
+  margin-bottom: 12px;
+}
+
+.preview-passage {
+  background: #f9f9fb;
+  border-left: 3px solid #9aa4b8;
+  padding: 9px 13px;
+  margin-bottom: 9px;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.preview-word-bank {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.word-chip {
+  padding: 1px 7px;
+  background: var(--surface-muted);
+  border-radius: 4px;
+}
+
+.preview-task-options {
+  padding: 8px 10px;
+  background: var(--surface-muted);
+  border-radius: 5px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.preview-question {
+  margin-bottom: 12px;
+  break-inside: avoid;
+}
+
+.preview-stem {
+  line-height: 1.65;
+}
+
+.preview-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  margin-top: 5px;
+  padding-left: 16px;
+}
+
+@media (max-width: 480px) {
+  .preview-options {
+    grid-template-columns: 1fr;
+  }
+}
+
+.preview-subparts {
+  padding-left: 18px;
+  margin-top: 6px;
+}
+
+.preview-subpart-answer {
+  color: var(--success);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.preview-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+
+.preview-table td {
+  border: 1px solid #9aa4b8;
+  padding: 4px 8px;
+}
+
+.answer-line {
+  border-bottom: 1px solid #cbd0da;
+  height: 22px;
+}
+
+.teacher-box {
+  margin-top: 6px;
+  padding: 7px 10px;
+  background: var(--success-bg);
+  border-left: 3px solid var(--success);
+  border-radius: 4px;
+  font-size: 12.5px;
+}
+
+.math-error {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px dashed #f97066;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.empty-paper-hint {
+  text-align: center;
+  padding: 64px 20px;
+}
+
+.empty-paper-title {
+  font-weight: 700;
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+
+.stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid #fedf89;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.pdf-frame {
+  width: 100%;
+  height: 100%;
+  min-height: 540px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+}

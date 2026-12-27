@@ -177,7 +177,7 @@ export function isPassageInlineBlankOnly(q: {
   options?: unknown[];
   subparts?: unknown[];
   media?: unknown[];
-}): boolean {
+}, passage = ""): boolean {
   const stem = (q.stem || "").trim();
   if (
     (q.options && q.options.length > 0) ||
@@ -185,6 +185,11 @@ export function isPassageInlineBlankOnly(q: {
     (q.media && q.media.length > 0)
   ) {
     return false;
+  }
+  const clue = /^[（(](\d+)[)）]\s*[_＿]{2,}\s*[（(]([^()（）]+)[)）]$/.exec(stem);
+  if (clue) {
+    return [...passage.matchAll(/[（(](\d+)[)）]\s*[_＿]{2,}\s*[（(]([^()（）]+)[)）]/g)]
+      .some(m => m[1] === clue[1] && m[2].trim().replace(/[\s,，]+/g, " ") === clue[2].trim().replace(/[\s,，]+/g, " "));
   }
   return !stem || INLINE_BLANK_ONLY_STEM_RE.test(stem);
 }
@@ -209,6 +214,22 @@ export const DIAGRAM_PRESETS: DiagramPreset[] = [
       2
     ),
   },
+  {
+    id: "timeline", label: "时间轴", spec: JSON.stringify({kind:"timeline",events:[{year:1911,label:"辛亥革命"},{year:1919,label:"五四运动"}]},null,2),
+  },
+  ...([
+    ["function","函数",{expression:"2*x-1",x_range:[-3,4],y_range:[-4,5]}],
+    ["conic","椭圆",{a:5,b:3,show_foci:false}],
+    ["solid_geometry","立体几何",{shape:"cube",side:4}],
+    ["quadrilateral","四边形",{points:[[0,0],[6,0],[5,3],[1,3]],labels:["A","B","C","D"]}],
+    ["circle","圆",{center:[0,0],radius:3}],
+    ["bar","柱状图",{labels:["甲","乙","丙"],values:[6,10,8]}],
+    ["line","折线图",{labels:["1月","2月","3月"],values:[6,10,8]}],
+    ["pie","扇形图",{labels:["甲","乙","丙"],values:[30,50,20]}],
+  ] as const).map(([id,label,options])=>({id,label,spec:JSON.stringify({kind:id,...options},null,2)})),
+  {id:"meter",label:"仪表读数",spec:JSON.stringify({kind:"meter",min:0,max:4,value:2.6,unit:"A"},null,2)},
+  {id:"circuit",label:"串联电路",spec:JSON.stringify({kind:"circuit",closed:false},null,2)},
+  {id:"ticket",label:"英文票据",spec:JSON.stringify({kind:"ticket",event:"SCIENCE FAIR",date:"May 12",time:"10:00 AM",seat:"B12",price:"$8"},null,2)},
   {
     id: "triangle",
     label: "直角三角形",
@@ -238,8 +259,7 @@ export const DIAGRAM_PRESETS: DiagramPreset[] = [
         title: "斜面木块受力示意图",
         forces: [
           { label: "G", angle: -90, length: 180 },
-          { label: "N", angle: 60, length: 156 },
-          { label: "f", angle: 150, length: 90 },
+          { label: "N", angle: 120, length: 156 },
         ],
       },
       null,

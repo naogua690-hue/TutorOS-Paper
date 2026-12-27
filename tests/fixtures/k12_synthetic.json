@@ -1,0 +1,83 @@
+[
+  {
+    "case": "1B",
+    "subject": "english",
+    "text": "标题：合成练习\n大题：语法填空 | grammar | 7\n材料：\nA (1)____ B (2)____ C (3)____ D (4)____ E (5)____ F (6)____ G (7)____.\n材料结束\n1. 完成七个空。\n答案：a|b|c|d|e|f|g",
+    "points": 7,
+    "answers": 7,
+    "rubric": 0,
+    "minutes": null
+  },
+  {
+    "case": "2B",
+    "subject": "english",
+    "text": "标题：合成练习\n大题：书面表达 | writing | 20\n61. Write about a trip.\n答案：评分要点（合计20分）\n1. 内容（5分）\n2. 表达（5分）\n3. 结构（4分）\n4. 细节（3分）\n5. 字数（2分）\n6. 书写（1分）\n参考范文：\nA trip\nWe visited a lake.\n解析：用过去时。",
+    "points": 20,
+    "answers": 1,
+    "rubric": 6,
+    "minutes": null
+  },
+  {
+    "case": "3B",
+    "subject": "physics",
+    "text": "标题：合成练习\n大题：计算题 | solution | 12\n1. 求下列量。\n(1) 速度\n(2) 位移\n(3) 时间\n(4) 质量\n(5) 加速度\n答案：1|2|3|4|5|6\n解析：依次代入。",
+    "points": 12,
+    "answers": 6,
+    "rubric": 0,
+    "minutes": null
+  },
+  {
+    "case": "4A",
+    "subject": "math",
+    "text": "标题：合成练习\n时长：20 分钟\n大题：计算题 | calculation | 3\n1. 12+13=\n答案：25\n解析：直接相加。",
+    "points": 3,
+    "answers": 1,
+    "rubric": 0,
+    "minutes": 20
+  },
+  {
+    "case": "4B",
+    "subject": "math",
+    "text": "标题：合成练习\n时长：45 分钟\n大题：解答题 | solution | 5\n1. 写出一次函数的一个例子。\n答案：y=2x+1\n解析：一次项系数不为零。",
+    "points": 5,
+    "answers": 1,
+    "rubric": 0,
+    "minutes": 45
+  },
+  {
+    "case": "5A",
+    "subject": "chemistry",
+    "text": "标题：合成练习\n时长：30 分钟\n大题：简答题 | short_answer | 2\n11. 写出反应条件。\n答案：加热。\n解析：检查条件。\n评分要点：名称正确且条件完整得2分。；名称正确但未写条件得1分。",
+    "points": 2,
+    "answers": 1,
+    "rubric": 2,
+    "minutes": 30
+  },
+  {
+    "case": "5B",
+    "subject": "chinese",
+    "text": "标题：合成练习\n大题：作文 | writing | 20\n10. 记一次活动。每行20格，共15行，合计300格。\n答案：一次活动\n解析：描写场景。\n评分要点：一类（18—20分）：细节生动；语言流畅；二类（12—17分）：内容具体；三类（12分以下）：内容空泛",
+    "points": 20,
+    "answers": 1,
+    "rubric": 4,
+    "minutes": null
+  },
+  {
+    "case": "6A",
+    "subject": "history",
+    "text": "标题：历史练习 满分50分\n大题：材料题 | short_answer | 4\n7. 时间轴如下，请分析。（1）概括（4分）（2）比较（6分）（3）评价（4分）\n答案：分期。\n解析：按时间排序。",
+    "points": 4,
+    "answers": 1,
+    "rubric": 0,
+    "minutes": null
+  },
+  {
+    "case": "6B",
+    "subject": "chinese",
+    "text": "标题：合成练习\n大题：微写作 | writing | 20\n10. 写一段校园见闻。\n评分要点：\n1. 场景（5分）\n2. 动作（5分）\n3. 语言（5分）\n4. 结构（5分）\n答案：\n参考范文：\n清晨，操场上响起哨声。\n同学们整齐列队。\n解析：按时间顺序。",
+    "points": 20,
+    "answers": 1,
+    "rubric": 4,
+    "minutes": null
+  }
+]

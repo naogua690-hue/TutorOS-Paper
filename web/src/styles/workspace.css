@@ -1,0 +1,145 @@
+/* Popover menus */
+.popover-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: 0 10px 28px rgba(16, 24, 40, 0.14);
+  min-width: 240px;
+  max-width: min(320px, 90vw);
+  max-height: 290px;
+  overflow-y: auto;
+  z-index: 60;
+  padding: 5px;
+}
+
+.popover-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+}
+
+.popover-item:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.popover-item.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.popover-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Mobile pane switcher */
+.mobile-tabs {
+  display: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 6px 12px;
+  gap: 8px;
+}
+
+/* Main workspace split */
+.workspace-main {
+  flex: 1;
+  display: grid;
+  --rail: clamp(182px, 16vw, 250px);
+  --drawer: clamp(365px, 35vw, 690px);
+  grid-template-columns: var(--rail) minmax(0, 1fr) var(--drawer);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pane-left {
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.pane-right {
+  background: var(--surface-canvas);
+}
+
+.pane-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+
+.preview-canvas {
+  padding: 20px 22px;
+}
+
+/* Document tools */
+.card {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.card-header-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.card-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.muted {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.raw-source-pre {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  padding: 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  max-height: 170px;
+  overflow: auto;
+  white-space: pre-wrap;
+  margin: 0 0 8px 0;
+}

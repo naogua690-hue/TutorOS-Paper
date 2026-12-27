@@ -11,14 +11,17 @@ function mimeForExt(ext: string): string {
   return "image/png";
 }
 
+import type {RenderLayer} from "../../../packages/paper-core/src/overlay";
+import {composeImage} from "../compose";
 interface AssetImageProps {
+  overlay?:RenderLayer;
   assetId: string;
   alt: string;
   className?: string;
   style?: CSSProperties;
 }
 
-export function AssetImage({ assetId, alt, className, style }: AssetImageProps) {
+export function AssetImage({ assetId, alt, className, style, overlay }: AssetImageProps) {
   const runtimeMode = useContext(RuntimeModeContext);
   const [src, setSrc] = useState<string | null>(() =>
     runtimeMode === "offline" ? null : `/api/assets/${encodeURIComponent(assetId)}`
@@ -93,6 +96,22 @@ export function AssetImage({ assetId, alt, className, style }: AssetImageProps) 
     };
   }, [fallbackTried, assetId]);
 
+  const [rendered,setRendered]=useState<{key:string;url:string}>();
+  const key=JSON.stringify([src,assetId,overlay]);
+  useEffect(()=>{
+    if(!overlay||!src) return;
+    let active=true,url="";
+    fetch(src).then(r=>{if(!r.ok)throw Error();return r.blob()})
+      .then(b=>composeImage(b,overlay)).then(blob=>{
+        if(active){url=URL.createObjectURL(blob);setRendered({key,url})}
+      }).catch(()=>{
+        if(!active)return;
+        if(runtimeMode==="desktop"&&!fallbackTried)setFallbackTried(true);
+        else setMissing(true);
+      });
+    return ()=>{active=false;if(url) URL.revokeObjectURL(url)};
+  },[key]);
+
   if (missing || (!src && runtimeMode === "offline" && fallbackTried)) {
     return (
       <div className={`asset-missing ${className ?? ""}`} style={style} role="img" aria-label={alt}>
@@ -101,13 +120,13 @@ export function AssetImage({ assetId, alt, className, style }: AssetImageProps) 
     );
   }
 
-  if (!src) {
+  if (!src || (overlay&&rendered?.key!==key)) {
     return null;
   }
 
   return (
     <img
-      src={src}
+      src={overlay?rendered?.url:src}
       alt={alt}
       className={className}
       style={style}

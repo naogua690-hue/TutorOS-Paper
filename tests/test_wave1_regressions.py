@@ -797,12 +797,15 @@ def test_to_material_uses_explicit_rubric_points_and_falls_back():
             page.close()
         pdf_text = "\n".join(chunks)
     for expected in (
-        "4 分 论题明确，得 4 分",
-        "12 分 史实准确、史论结合，得 12 分",
-        "4 分 逻辑清晰、结构完整，得 4 分",
-        "2 分 结论升华，得 2 分",
+        "4 分 论题明确",
+        "12 分 史实准确、史论结合",
+        "4 分 逻辑清晰、结构完整",
+        "2 分 结论升华",
     ):
         assert expected in pdf_text
+        assert expected.split(" 分 ")[1] in all_word_text
+    assert "，得" not in pdf_text and "，得" not in all_word_text
+    assert [s["criterion"] for s in steps] == q10_rubric
     # Ensure no contradictory 6 分 / 5 分 step labels appear in PDF
     assert "6 分" not in pdf_text
     assert "5 分" not in pdf_text

@@ -56,7 +56,9 @@ class FormulaAndMediaExtractor:
                 and not rel.is_external
                 and rel.target_part.content_type.startswith("image/")
             ):
-                asset_id = self.assets.put(rel.target_part.blob)
+                from backend.figures.quantities import native_svg
+                raw = rel.target_part.blob
+                asset_id = self.assets.put(native_svg(raw) or raw)
                 if node.tag == qn("w:object"):
                     return MathNode(fallback_asset_id=asset_id, needs_formula_ocr=True)
                 size = next(node.iter(qn("wp:extent")), None)

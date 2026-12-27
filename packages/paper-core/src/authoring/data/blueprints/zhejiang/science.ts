@@ -5,6 +5,7 @@ export const ZHEJIANG_SCIENCE_BLUEPRINTS: RegionSpecV2[] = [
     id: "zhejiang.science.zhongkao_standard",
     name: "浙江初中科学综合模拟卷（160分标准结构）",
     region: "浙江",
+    stage: "junior",
     subjectId: "science",
     examType: "期末/中考模拟",
     applicableYear: "2025-2026",

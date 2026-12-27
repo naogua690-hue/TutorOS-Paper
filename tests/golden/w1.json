@@ -1,0 +1,11 @@
+{
+  "paste": [
+    {"title":"数学 $|x|$","eol":"\r\n","stem":"求 $|x|$ 的值𠮷","answer":"$|x-2|$|3","answers":["$|x-2|$","3"],"rubric":"算 $|x|$；结论","items":["算 $|x|$","结论"]},
+    {"title":"🌲𝑥","eol":"\n","stem":"𠮷🙂","answer":"a\\|b|c","answers":["a|b","c"],"rubric":"$$a;b$$|写出结果","items":["$$a;b$$","写出结果"]},
+    {"title":"常规题","eol":"\n","stem":"甲乙","answer":"0","answers":["0"],"rubric":"步骤;结果","items":["步骤","结果"]}
+  ],
+  "scores": [
+    [10,5,[1,2],10],[null,10,[3,4],10],[null,10,[3,null],10],
+    [null,null,[3,4],7],[null,null,[3,null],null],[0,5,[],0]
+  ]
+}

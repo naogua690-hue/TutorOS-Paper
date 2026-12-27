@@ -199,7 +199,8 @@ def read_edition(raw,assets,title=""):
         role = ""
         if element.tag == qn("w:tbl") and printed and getattr(Table(element, doc).style, "style_id", "") == "TOSEssay":
             grid = Table(element, doc)
-            writing_rows = [tr for tr in grid._tbl.tr_lst if len(tr.tc_lst) == ESSAY_COLUMNS_DEFAULT]
+            col_count = len(grid.columns) if len(grid.columns) > 0 else ESSAY_COLUMNS_DEFAULT
+            writing_rows = [tr for tr in grid._tbl.tr_lst if len(tr.tc_lst) == col_count]
             row_count = len(writing_rows) if writing_rows else len(grid.rows)
             row_h_mm = 7.0
             try:
@@ -213,11 +214,11 @@ def read_edition(raw,assets,title=""):
                 row_h_mm = 7.0
             child = schema.TableBlock(
                 essay_rows=row_count,
-                essay_columns=ESSAY_COLUMNS_DEFAULT,
+                essay_columns=col_count,
                 essay_cell_mm=max(1.0, min(15.0, row_h_mm)),
                 essay_start_cells=essay_cells_cursor,
             )
-            essay_cells_cursor += row_count * ESSAY_COLUMNS_DEFAULT
+            essay_cells_cursor += row_count * col_count
             children.append(child)
             bindings[id(child)] = (element, child.model_dump())
             continue
@@ -254,13 +255,18 @@ def read_edition(raw,assets,title=""):
             children.append(child)
             bindings[id(child)] = (element, child.model_dump())
             continue
-        if element.tag==qn("w:tbl") and printed and getattr(Table(element,doc).style,"style_id","") in ("TOSCloze", "TOSChoices"):
+        if element.tag==qn("w:tbl") and printed and getattr(Table(element,doc).style,"style_id","") in ("TOSCloze", "TOSChoices", "TOSPractice", "TOSFigureWork"):
             # Keep the native four columns as a table; legacy table sniffing would flatten them.
             rows = [[schema.TableCell(inlines=adapter._inlines(
                 [node.model_dump(mode="json") for node in reader.read(cell.paragraphs[0])]))
                      for cell in row.cells] for row in Table(element,doc).rows]
-            choice = Table(element,doc).style.style_id == "TOSChoices"
-            child = schema.TableBlock(rows=rows, cloze_grid=not choice, choice_grid=choice, repeat_header=False)
+            table = Table(element, doc)
+            style = table.style.style_id
+            height = table.rows[0].height if style == "TOSPractice" and rows else None
+            work_lines = len(table.cell(0, 1).paragraphs) if style == "TOSFigureWork" else 0
+            child = schema.TableBlock(rows=rows, figure_work_lines=work_lines, cloze_grid=style == "TOSCloze",
+                choice_grid=style == "TOSChoices", practice_mm=round(height.mm, 1) if height else 0,
+                repeat_header=False)
             children.append(child)
             bindings[id(child)] = (element, child.model_dump())
             continue
@@ -289,6 +295,15 @@ def read_edition(raw,assets,title=""):
         converted=[node for block in blocks for node in adapter._blocks(block.model_dump(mode="json"))]
         # A blank line, native section break or other Word object still occupies a position.
         for child in converted or [schema.ParagraphBlock(inlines=[])]:
+            if printed and isinstance(child, schema.TableBlock) and element.tag == qn("w:tbl"):
+                rows = Table(element, doc).rows
+                child.keep_next = bool(rows and len(rows) <= 7 and all(
+                    c.paragraphs[-1].paragraph_format.keep_with_next for c in rows[-1].cells
+                ))
+                if child.keep_next:
+                    for row in child.headers + child.rows:
+                        for cell in row:
+                            cell.align = "center"
             if role and isinstance(child, schema.ParagraphBlock):
                 # Preserve run boundaries. The legacy reader joins the first form label to the title.
                 if role in ("Header", "Section") and len(para.runs) == 2:

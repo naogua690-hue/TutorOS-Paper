@@ -54,9 +54,9 @@ def _reject_non_finite(token: str) -> Any:
 
 def parse_strict_json(raw: str | bytes) -> Any:
     """Parse JSON while strictly rejecting duplicate keys and NaN/Infinity."""
-    if isinstance(raw, bytes):
-        raw = raw.decode("utf-8")
     try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
         return json.loads(
             raw,
             object_pairs_hook=_reject_duplicate_keys,
@@ -64,7 +64,7 @@ def parse_strict_json(raw: str | bytes) -> Any:
         )
     except SchemaValidationError:
         raise
-    except (ValueError, UnicodeDecodeError) as exc:
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise SchemaValidationError(f"JSON 解析失败：{exc}") from exc
 
 

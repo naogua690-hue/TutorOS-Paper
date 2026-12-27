@@ -119,12 +119,15 @@ class TableBlock(Model):
     headers: list[list[TableCell]] = Field(default_factory=list)
     rows: list[list[TableCell]] = Field(default_factory=list)
     repeat_header: bool = True
+    keep_next: bool = False
     essay_rows: int = Field(default=0, ge=0, le=60)
     essay_columns: int = Field(default=20, ge=1, le=40)
     essay_cell_mm: float = Field(default=7, ge=1, le=15)
     essay_start_cells: int = Field(default=0, ge=0, le=10000)
     cloze_grid: bool = False
     choice_grid: bool = False
+    figure_work_lines: int = Field(default=0, ge=0, le=60)
+    practice_mm: float = Field(default=0, ge=0, le=120)
 
 
 class MediaBlock(Model):

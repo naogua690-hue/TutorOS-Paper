@@ -1,3 +1,5 @@
+import { taskIntent } from "./taskIntent.ts";
+import { resolveEducationStage } from "./data/scopes/stages.ts";
 import { CHINESE_METHOD_CARDS } from "./data/methods/chinese.ts";
 import { ENGLISH_METHOD_CARDS } from "./data/methods/english/index.ts";
 import { GENERAL_METHOD_CARDS } from "./data/methods/general.ts";
@@ -30,19 +32,26 @@ export function inferTeachingGoal(spec: PaperSpec): TeachingGoal {
 function inferRequestedSectionTypes(spec: PaperSpec): Set<string> {
   const types = new Set<string>();
   for (const sec of spec.sections) {
-    types.add(sec.type);
+    if (sec.type === "fill" && spec.subject === "english") {
+      if (/拼写|首字母|单词填空/.test(sec.title ?? "")) types.add("fill");
+      else if (/语法填空/.test(sec.title ?? "")) types.add("grammar");
+    } else types.add(sec.type);
   }
-  if (types.size > 0) return types;
+  if ((!spec.fullSectionCount && /实验|材料题|材料分析|探究/.test(spec.requirement)) ||
+      spec.sections.some(s => /实验|材料|探究/.test(s.title ?? "") || ["experiment", "material"].includes(s.type))) {
+    types.add("evidence");
+  }
+  if (spec.sections.length > 0) return types;
 
   // When spec has no locked sections (free-form request), load only section types
   // explicitly mentioned in teacher requirement to prevent irrelevant rule bloat.
-  const req = spec.requirement || "";
-  if (/阅读理解|阅读/.test(req)) types.add("reading");
+  const req = (spec.requirement || "").replace(/(?:不要|不用|去掉|不含|取消)\s*(?:任务型阅读|作文|写作|书面表达|完形填空|完形|单词拼写|语法填空|选词填空|阅读理解)/g, "");
+  if (/阅读/.test(req.replace(/任务型阅读/g, ""))) types.add("reading");
   if (/任务型阅读/.test(req)) types.add("task_reading");
   if (/完形/.test(req)) types.add("cloze");
   if (/选词填空/.test(req)) types.add("word_bank");
-  if (/单词拼写|词汇运用/.test(req)) types.add("fill");
-  if (/语法填空|语填/.test(req)) types.add("grammar");
+  if (/单词拼写|首字母填空/.test(req)) types.add("fill");
+  if (/语法填空|语填|所给词.{0,8}形式|括号.{0,8}填空/.test(req)) types.add("grammar");
   if (/作文|写作|书面表达/.test(req)) types.add("writing");
   return types;
 }
@@ -58,7 +67,9 @@ export function resolveMethods(spec: PaperSpec): MethodCard[] {
   const req = spec.requirement || "";
 
   const matched = ALL_METHOD_CARDS.filter((card) => {
-    const subjectOk = card.subject === "general" || card.subject === subject;
+    const subjectOk = card.subject === "general" || card.subject === subject ||
+      (card.subject === "science" && ["physics", "chemistry", "biology"].includes(subject)) ||
+      (card.subject === "social" && ["history", "geography", "politics", "morality"].includes(subject));
     if (!subjectOk) return false;
     const typeOk = card.sectionType === "*" || activeTypes.has(card.sectionType);
     if (!typeOk) return false;
@@ -68,5 +79,28 @@ export function resolveMethods(spec: PaperSpec): MethodCard[] {
     return card.goals.includes(goal) || card.sectionType !== "*";
   });
 
-  return matched.sort((a, b) => a.priority - b.priority);
+  // Never mutate registry entries. Constraints are scoped to this call, including retries.
+  const stage = resolveEducationStage(spec.grade, req);
+  const {drillOnly, quantityOnly} = taskIntent(spec);
+  return matched.sort((a, b) => a.priority - b.priority).map(card => {
+    const instructions = [...(card.instructions ?? [])];
+    const hardRules = [...(card.hardRules ?? [])];
+    if (card.id === "english.reading.comprehension" && stage === "junior" &&
+        !/(?:\d+|[一二三四五六七八九十百]+)\s*(?:个?单词|词|words?)/i.test(req)) {
+      if (/七|初一|7/.test(spec.grade || "")) instructions.push("一般短文每篇约 160–220 词，票据等短文本按信息量调整。");
+      else if (/八|九|初[二三]|[89]/.test(spec.grade || "")) instructions.push("一般短文每篇约 220–320 词，短应用文按需调整。");
+    }
+    if (card.id === "math.core.v1" && (drillOnly || quantityOnly)) {
+      return {...card,
+        hardRules: ["逐题独立计算并反验，核对运算范围、单位和结果。"],
+        instructions: [quantityOnly ? "让学生从图中读取必要条件，核对图、算式与问题的对应关系。" :
+          "每道算式独立成题，保留教师指定的运算方法，解析说明关键一步。"]};
+    }
+    if (card.id === "science.core.v1") {
+      if (subject === "physics" || subject === "science") hardRules.push("涉及重力数值计算时说明 g 取值，受力方向有依据。未交代纸板 F 或法线 ON 等图中标识时不得直接设问。");
+      if (subject === "chemistry" || subject === "science") hardRules.push("化学方程式配平并核对反应条件，按需标注气体或沉淀。");
+      if (subject === "biology") instructions.push("区分观察事实与机制推断，明确样本与比较条件。");
+    }
+    return {...card, instructions, hardRules};
+  });
 }

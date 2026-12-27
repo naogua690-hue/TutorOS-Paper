@@ -5,6 +5,7 @@ export const ZHEJIANG_SOCIAL_BLUEPRINTS: RegionSpecV2[] = [
     id: "zhejiang.social.zhongkao_standard",
     name: "浙江初中社会·道德与法治综合模拟卷（100分标准结构）",
     region: "浙江",
+    stage: "junior",
     subjectId: "social",
     examType: "期末/中考模拟",
     applicableYear: "2025-2026",

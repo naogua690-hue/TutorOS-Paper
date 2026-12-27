@@ -1,0 +1,15 @@
+@media screen {
+  .leaves.spread {display:flex;gap:3px;align-items:flex-start;justify-content:center}
+  .spread .leaf {margin:0;max-width:calc(50% - 2px);flex-shrink:1}
+  .spread .leaf:first-child:after {background:linear-gradient(270deg,#4732091f,transparent 5%)}
+  .spread .leaf:nth-child(2):after {background:linear-gradient(90deg,#47320929,transparent 5%)}
+  .leaf .fold {touch-action:none;cursor:grab;background:linear-gradient(135deg,transparent 44%,#71561f40 49%,#fff8d9 51%,#f3d183 66%,#c09345 74%,#b3a486 75%,#ede9df 80%)}
+  .leaf .fold:active {width:var(--curl,48px);height:var(--curl,48px);cursor:grabbing;transition:none}
+  .reader .pdf-frame {min-height:0;flex:1}
+  .desk .proofs textarea {color:#283e33}
+  .desk .prompt-dialog {text-align:left}
+}
+@media screen and (max-width:620px) {
+  .reader-nav {gap:1px;font-size:12px}
+  .reader-nav button {padding:5px 3px;font-size:12px}
+}

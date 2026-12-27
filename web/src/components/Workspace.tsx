@@ -1,56 +1,27 @@
 import { audienceNames, formatDraftTime } from "../../../packages/paper-core/src/paperDisplay";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  Audience,
-  CheckIssue,
-  ExportFormat,
-  PaperDocument,
-  PaperListItem,
-  PreflightResult,
-  PrintProfile,
-  RevisionInfo,
-} from "../../../contracts/types";
-import {
-  ApiError,
-  createPaper,
-  exportPaper,
-  exportPaperBundle,
-  getPaper,
-  importPaperBundle,
-  listPapers,
-  listRevisions,
-  previewPaperPdf,
-  restoreRevision,
-  updatePaper,
-  type UnreadyP0Item,
-} from "../api";
-import { collectSingleQuestionGateIssues } from "../../../packages/paper-core/src/authoring/reconcile";
+import { Suspense, lazy } from "react";
+import { getPaper } from "../api";
 import { SUBJECT_OPTIONS, getSubjectLabel } from "../constants";
-import { canRedo, canUndo, createHistory, pushHistory, redoHistory, undoHistory } from "../../../packages/paper-core/src/history";
-import { computeNumbering } from "../../../packages/paper-core/src/numbering";
-import { addSection, createEmptyDraft, generateEntityId, updateMeta } from "../../../packages/paper-core/src/document";
+import { canRedo, canUndo, createHistory, redoHistory, undoHistory } from "../../../packages/paper-core/src/history";
+import { createEmptyDraft, updateMeta } from "../../../packages/paper-core/src/document";
 import { projectDocumentForAudience } from "../../../packages/paper-core/src/filter";
-import { detectRuntimeMode, type RuntimeMode } from "../platform";
-import {
-  deleteLocalPaper,
-  getLocalAsset,
-  getLocalPaper,
-  getLocalSyncConfig,
-  listLocalPapers,
-  saveLocalAsset,
-  saveLocalPaper,
-  type LocalSyncConfig,
-} from "../localStore";
-import { saveOrShareFile } from "../nativeExport";
-import type { SyncRunResult } from "../syncClient";
 import { RuntimeModeContext } from "./AssetImage";
 import { Editor } from "./Editor";
 import { ExportBar } from "./ExportBar";
 import { Start } from "./Start";
 import { appendPaper } from "../../../packages/paper-core/src/importHints";
 import { RegionSpecDialog } from "./RegionSpecDialog";
-import "./paper.css"
 import { Preview } from "./Preview";
+import { previewIdentity } from "./workspace/printIdentity";
+import "./paper.css";
+import { usePaperHistory } from "./workspace/usePaperHistory";
+import { useSession } from "./workspace/useSession";
+import { usePreview } from "./workspace/usePreview";
+import { useSave } from "./workspace/useSave";
+import { useLibrary } from "./workspace/useLibrary";
+import { useBackup } from "./workspace/useBackup";
+import { usePrint } from "./workspace/usePrint";
+import { useWorkspaceSync } from "./workspace/useWorkspaceSync";
 
 const SyncDialog = lazy(() =>
   import("./SyncDialog").then((m) => ({ default: m.SyncDialog }))
@@ -69,1117 +40,67 @@ const P0_REASON_LABELS: Record<string, string> = {
   missing_table: "缺少表格",
   dangling_table_ref: "缺少表格",
   option_conflict: "选项冲突",
+  rubric_score_mismatch: "评分合计不符",
+  rubric_render_conflict: "评分标注冲突",
+  declared_total_score_mismatch: "卷面总分不符",
+  subpart_score_sum_mismatch: "小问分值不符",
 };
 
-interface P0BlockItem {
-  questionId: string;
-  questionNo: number | null;
-  code: string;
-  message: string;
-}
-
 export function Workspace() {
-  const [history, setHistory] = useState(() =>
-    createHistory({ doc: createEmptyDraft("math"), issues: [] as CheckIssue[] })
-  );
-  const [clean, setClean] = useState(history.present.doc);
-  const [isPersisted, setIsPersisted] = useState(false);
-  const { doc: snapshot, issues } = history.present;
-  const isDirty = clean !== snapshot;
-  // Undo restores content only. Writes must always target the last server revision.
-  const identity = (meta: PaperDocument["meta"]) => ({
-    id: meta.id, revision: meta.revision, version_digest: meta.version_digest, updated_at: meta.updated_at,
-  });
-  const doc = isDirty ? updateMeta(snapshot, identity(clean.meta)) : snapshot;
-  const numbering = computeNumbering(doc);
-  const [documentEpoch, setDocumentEpoch] = useState(0);
-  const [outlineOpen, setOutlineOpen] = useState(true);
-  const [screen,setScreen]=useState<"home"|"add"|"paste"|"edit">("home")
-  const [recovery,setRecovery]=useState<PaperDocument|null>(()=>{
-    try{return JSON.parse(sessionStorage.getItem("paper.recovery")||"null")}catch{return null}
-  })
-  // A reload never writes into the original saved paper. Recovery opens a fresh draft.
-  useEffect(()=>{
-    function stash(){
-      if(!isDirty)return
-      try{sessionStorage.setItem("paper.recovery",JSON.stringify(snapshot))}catch{/* leave the normal unsaved warning active */}
-    }
-    window.addEventListener("pagehide",stash)
-    return ()=>window.removeEventListener("pagehide",stash)
-  },[snapshot,isDirty])
-  const [variant,setVariant]=useState("")
-  const [working,setWorking]=useState(false)
-  const [showKeys,setShowKeys]=useState(false)
-  const [files,setFiles]=useState(false)
-  const [mobilePane, setMobilePane] = useState<"outline" | "edit" | "preview">("edit");
-  const previewOpen=mobilePane==="preview"
-  const isHome=screen==="home"
-  const editing=screen==="edit"
+  const paperHistory = usePaperHistory();
+  const session = useSession(paperHistory);
+  const preview = usePreview(paperHistory, session);
+  const save = useSave(session, paperHistory, preview);
+  const library = useLibrary(session, paperHistory, preview);
+  const backup = useBackup(paperHistory, session, library);
+  const print = usePrint(paperHistory, session, save);
+  const workspaceSync = useWorkspaceSync(library, session, paperHistory);
+  const {
+    appendSection, audience, autoSaved, clearAutoSaveTimer, compactLayout, conflictCurrent,
+    documentEpoch, editing, exporting, failedAutoSaveSnapshotRef, files, handleDocChange,
+    handleProfileChange, highlightedId, isHome, jump, loadDocument, menuContainerRef, mobilePane,
+    outlineOpen, p0BlockModal, paperList, pdfError, pdfLoading, pdfUrl, pendingAction, pendingPrint,
+    preflightModal, previewKey, previewMode, previewOpen, printing, revisions, runWithDirtyGuard,
+    runtimeMode, saving, screen, setAudience, setAutoSaved, setCompactLayout, setConflictCurrent,
+    setDocumentEpoch, setFiles, setMobilePane, setOutlineOpen, setP0BlockModal, setPdfUrl,
+    setPendingAction, setPendingPrint, setPreflightModal, setPreviewMode, setScreen,
+    setShowConflictDiff, setShowDraftMenu, setShowKeys, setShowRegionDialog, setShowRevisionMenu,
+    setShowSyncDialog, setStatusError, setSyncConfig, setToastMsg, setVariant, setWorking,
+    showConflictDiff, showDraftMenu, showKeys, showRegionDialog, showRevisionMenu, showSyncDialog,
+    showToast, silentSaving, statusError, syncConfig, toastMsg, variant, working,
+  } = session;
+  const {
+    deleted, doc, history, identity, isDirty, isPersisted, issues, numbering, recovery, setClean,
+    setDeleted, setHistory, setIsPersisted, setRecovery, snapshot,
+  } = paperHistory;
+  const {
+    revokePdfUrl,
+  } = preview;
+  const {
+    confirmDeleteId, draftSearch, draftSubjectFilter, filteredPaperList, handleConfirmDeletePaper,
+    handleDuplicatePaper, handleOpenPaper, handleRestoreRevision, handleToggleDraftMenu,
+    handleToggleRevisionMenu, refreshPaperList, setConfirmDeleteId, setDraftSearch,
+    setDraftSubjectFilter,
+  } = library;
+  const {
+    handleSave, handleSaveAsCopy,
+  } = save;
+  const {
+    bundleInputRef, handleExportBundle, handleImportBundle,
+  } = backup;
+  const {
+    beforePrint, handleExport, handleOfflineMobileDocx, handleOfflinePrintPdf,
+  } = print;
+  const {
+    handleSyncResult,
+  } = workspaceSync;
   function startBlank(id:string){
     loadDocument(createEmptyDraft(id))
     setIsPersisted(false)
     setPdfUrl(prev=>{revokePdfUrl(prev);return null})
   }
-  const [pendingPrint,setPendingPrint]=useState<{run:()=>void} | null>(null)
-  const [p0BlockModal, setP0BlockModal] = useState<{
-    items: P0BlockItem[];
-    actionLabel: string;
-    confirmStep: boolean;
-    run: (allowUnready: boolean) => void;
-  } | null>(null);
-
-  const p0UnreadyItems = useMemo<P0BlockItem[]>(() => {
-    const gate = collectSingleQuestionGateIssues(doc as any);
-    const out: P0BlockItem[] = [];
-    const seen = new Set<string>();
-    for (const iss of gate.issues) {
-      if (
-        iss.severity !== "P0" &&
-        iss.kind !== "missing_diagram" &&
-        iss.kind !== "missing_table" &&
-        iss.kind !== "option_conflict"
-      ) {
-        continue;
-      }
-      const qid = iss.questionId || "";
-      const key = `${qid}:${iss.kind}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({
-        questionId: qid,
-        questionNo: typeof iss.questionNo === "number" ? iss.questionNo : null,
-        code: iss.kind,
-        message: iss.message,
-      });
-    }
-    for (const ci of issues) {
-      const mapped =
-        ci.code === "dangling_figure_ref"
-          ? "missing_diagram"
-          : ci.code === "dangling_table_ref"
-            ? "missing_table"
-            : ci.code === "option_conflict"
-              ? "option_conflict"
-              : null;
-      if (!mapped) continue;
-      const qid = ci.entity_id || "";
-      const key = `${qid}:${mapped}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({
-        questionId: qid,
-        questionNo: typeof ci.question_no === "number" ? ci.question_no : null,
-        code: mapped,
-        message: ci.message,
-      });
-    }
-    out.sort((a, b) => (a.questionNo ?? 1e9) - (b.questionNo ?? 1e9));
-    return out;
-  }, [doc, issues]);
-
-  function beforePrint(run: (allowUnready?: boolean) => void, actionLabel = "导出/打印"){
-    if (p0UnreadyItems.length > 0) {
-      setP0BlockModal({
-        items: p0UnreadyItems,
-        actionLabel,
-        confirmStep: false,
-        run: (allowUnready) => {
-          if (doc.unparsed_blocks.length) {
-            const hasOnlyConflictUnparsed = doc.unparsed_blocks.every((ub) =>
-              Boolean(ub.reason && /冲突选项|选项冲突/.test(ub.reason))
-            );
-            if (!allowUnready || !hasOnlyConflictUnparsed) {
-              setPendingPrint({ run: () => run(allowUnready) });
-              return;
-            }
-          }
-          run(allowUnready);
-        },
-      });
-      return;
-    }
-    if(doc.unparsed_blocks.length)setPendingPrint({run: () => run(false)})
-    else run(false)
-  }
-  const [compactLayout, setCompactLayout] = useState(false);
-  // Keep the previous Book on its own layout until the replacement PDF is ready.
-  const [pdfCompact, setPdfCompact] = useState(false);
-  const [pdfAudience, setPdfAudience] = useState<Audience>("student");
-  const [pdfProfileKey, setPdfProfileKey] = useState("");
-  const [printing, setPrinting] = useState(false);
-  const autoSaveTimerRef = useRef<number | null>(null);
-  const failedAutoSaveSnapshotRef = useRef<PaperDocument | null>(null);
-  const printCleanupRef = useRef<(() => void) | null>(null);
-  const clearAutoSaveTimer = useCallback(() => {
-    if (autoSaveTimerRef.current !== null) {
-      window.clearTimeout(autoSaveTimerRef.current);
-      autoSaveTimerRef.current = null;
-    }
-  }, []);
-  useEffect(() => () => {
-    clearAutoSaveTimer();
-    printCleanupRef.current?.();
-    printCleanupRef.current = null;
-  }, [clearAutoSaveTimer]);
-  function loadDocument(next: PaperDocument, checks: CheckIssue[] = []) {
-    clearAutoSaveTimer();
-    failedAutoSaveSnapshotRef.current = null;
-    setAutoSaved(false);
-    setScreen("edit")
-    setShowKeys(false)
-    setAudience("student")
-    setFiles(false)
-    setShowDraftMenu(false)
-    setShowRevisionMenu(false)
-    setPreviewMode("content")
-    setDocumentEpoch(value => value + 1);
-    setHistory(createHistory({ doc: next, issues: checks }));
-    setClean(next);
-    setHighlightedId(null);
-    setPendingAction(null);
-    setPendingPrint(null);
-    setP0BlockModal(null);
-    setMobilePane("edit");
-    setStatusError(null);
-    previewAbortRef.current?.abort();
-    setPdfError(null);
-    setPdfProfileKey("");
-    document.querySelector(".document-scroll")?.scrollTo(0, 0);
-  }
-  const [highlightedId, setHighlightedId] = useState<string | null>(null);
-
-  const [paperList, setPaperList] = useState<PaperListItem[]>([]);
-  const [showDraftMenu, setShowDraftMenu] = useState(false);
-  const [revisions, setRevisions] = useState<RevisionInfo[]>([]);
-  const [showRevisionMenu, setShowRevisionMenu] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [silentSaving, setSilentSaving] = useState(false);
-  const [autoSaved, setAutoSaved] = useState(false);
-  const [statusError, setStatusError] = useState<string | null>(null);
-  const [deleted, setDeleted] = useState<{doc: PaperDocument; number: number}>();
-  useEffect(() => {
-    if (!deleted) return;
-    if (deleted.doc !== snapshot) { setDeleted(undefined); return; }
-    const timer = window.setTimeout(() => setDeleted(undefined), 6500);
-    return () => clearTimeout(timer);
-  }, [deleted, snapshot]);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const menuContainerRef = useRef<HTMLDivElement | null>(null);
-
-  // Preview state
-  const [audience, setAudience] = useState<Audience>("student");
-  const [previewMode, setPreviewMode] = useState<"content" | "print">("content");
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const [pdfLoading, setPdfLoading] = useState(false);
-  const [pdfError, setPdfError] = useState<string | null>(null);
-  const previewSeqRef = useRef(0);
-  const previewAbortRef = useRef<AbortController | null>(null);
-
-  // Export state
-  const [exporting, setExporting] = useState<ExportFormat | null>(null);
-  const [preflightModal, setPreflightModal] = useState<{
-    format: ExportFormat;
-    preflight: PreflightResult;
-    message: string;
-    allowUnready?: boolean;
-  } | null>(null);
-
-  // Dirty guard modal
-  const [pendingAction, setPendingAction] = useState<((saved?: PaperDocument) => void) | null>(null);
-
-  // 409 Conflict modal
-  const [conflictCurrent, setConflictCurrent] = useState<PaperDocument | null>(null);
-  const [showConflictDiff, setShowConflictDiff] = useState(false);
-
-  // Mobile pane switcher
-
-  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("desktop");
-  const [runtimeChecked, setRuntimeChecked] = useState(false);
-
-  // Optional multi-device sync UI (strictly idle when unconfigured)
-  const [showSyncDialog, setShowSyncDialog] = useState(false);
-  const [syncConfig, setSyncConfig] = useState<LocalSyncConfig | null>(null);
-  const [showRegionDialog, setShowRegionDialog] = useState(false);
-
-  useEffect(() => {
-    void detectRuntimeMode().then((mode) => {
-      setRuntimeMode(mode);
-      setRuntimeChecked(true);
-    });
-  }, []);
-
-  useEffect(() => {
-    void getLocalSyncConfig().then(setSyncConfig).catch(() => setSyncConfig(null));
-  }, []);
-
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-  }, []);
-
-  useEffect(() => {
-    if (!toastMsg) return;
-    const timer = window.setTimeout(() => setToastMsg(null), 2600);
-    return () => window.clearTimeout(timer);
-  }, [toastMsg]);
-
-  // Close popovers on outside click or Escape
-  useEffect(() => {
-    function handleOutside(e: MouseEvent) {
-      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
-        setFiles(false);setShowDraftMenu(false);
-        setShowRevisionMenu(false);
-      }
-    }
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        setFiles(false);setShowDraftMenu(false);
-        setShowRevisionMenu(false);
-      }
-    }
-    document.addEventListener("mousedown", handleOutside);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleOutside);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, []);
-
-  // Warn before leaving page with unsaved changes
-  useEffect(() => {
-    function handleBeforeUnload(e: BeforeUnloadEvent) {
-      if (isDirty) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    }
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isDirty]);
-
-  const revokePdfUrl = useCallback((url: string | null) => {
-    if (url) URL.revokeObjectURL(url);
-  }, []);
-
-  const refreshPdfPreview = useCallback(
-    async (targetDoc: PaperDocument, targetAudience: Audience, targetCompact: boolean) => {
-      if (!isPersisted) return;
-      previewAbortRef.current?.abort();
-      const controller = new AbortController();
-      previewAbortRef.current = controller;
-      const seq = ++previewSeqRef.current;
-
-      setPdfLoading(true);
-      setPdfError(null);
-      try {
-        const blob = await previewPaperPdf(
-          targetDoc.meta.id,
-          {
-            revision: targetDoc.meta.revision,
-            version_digest: targetDoc.meta.version_digest,
-            audience: targetAudience,
-            print_profile: targetDoc.meta.print_profile,
-            compact: targetCompact,
-          },
-          controller.signal
-        );
-        if (seq !== previewSeqRef.current) return;
-        const nextUrl = URL.createObjectURL(blob);
-        setPdfCompact(targetCompact);
-        setPdfAudience(targetAudience);
-        setPdfProfileKey(`${targetDoc.meta.print_profile.preset}:${targetDoc.meta.print_profile.show_binding_line}`);
-        setPdfUrl((prev) => {
-          revokePdfUrl(prev);
-          return nextUrl;
-        });
-      } catch (err) {
-        if (controller.signal.aborted || seq !== previewSeqRef.current) return;
-        setPdfError(err instanceof Error ? err.message : "打印预览生成失败");
-      } finally {
-        if (seq === previewSeqRef.current) {
-          setPdfLoading(false);
-        }
-      }
-    },
-    [isPersisted, revokePdfUrl]
-  );
-
-  useEffect(() => {
-    if (editing && previewOpen && previewMode === "print" && isPersisted && !isDirty) {
-      refreshPdfPreview(doc, audience, compactLayout);
-    }
-  }, [
-    editing, previewOpen, previewMode,
-    audience,
-    compactLayout,
-    isPersisted,
-    isDirty,
-    doc.meta.revision,
-    doc.meta.version_digest,
-    refreshPdfPreview,
-  ]);
-
-  function handleDocChange(next: PaperDocument, checks = issues) {
-    failedAutoSaveSnapshotRef.current = null;
-    setAutoSaved(false);
-    setHistory(prev => pushHistory(prev, { doc: next, issues: checks }));
-    setStatusError(null);
-    setToastMsg(prev => (prev && prev.startsWith("已整理 ") ? null : prev));
-  }
-
-  function jump(id: string) {
-    setMobilePane("edit");
-    setHighlightedId(id);
-    requestAnimationFrame(() => document.getElementById(`entity-${id}`)?.scrollIntoView({ block: "start" }));
-  }
-
-  function appendSection() {
-    const next = addSection(doc, { title: "选择题" });
-    handleDocChange(next);
-    jump(next.sections[next.sections.length - 1].id);
-  }
-
-  function handleProfileChange(profile: PrintProfile) {
-    handleDocChange(updateMeta(doc, { print_profile: profile }));
-  }
-
-  const handleSave = useCallback(async (opts?: { silent?: boolean }): Promise<PaperDocument | null> => {
-    clearAutoSaveTimer();
-    if (saving) return null;
-    const silent = Boolean(opts?.silent);
-    setSaving(true);
-    setSilentSaving(silent);
-    setStatusError(null);
-    try {
-      if (runtimeMode === "offline") {
-        const savedRecord = await saveLocalPaper(doc as any, doc.meta.revision);
-        const savedDoc = savedRecord.document as unknown as PaperDocument;
-        failedAutoSaveSnapshotRef.current = null;
-        setHistory(prev => {
-          const saved = { doc: savedDoc, issues: [] as CheckIssue[] };
-          return prev.present.doc === snapshot
-            ? { ...prev, present: saved }
-            : { ...prev, past: prev.past.map(item => item.doc === snapshot ? saved : item) };
-        });
-        setClean(savedDoc);
-        setIsPersisted(true);
-        setAutoSaved(silent);
-        if (!silent) setToastMsg("已保存到本地离线草稿");
-        return savedDoc;
-      }
-      const res = isPersisted
-        ? await updatePaper(
-            doc.meta.id,
-            doc,
-            doc.meta.revision,
-            doc.meta.version_digest
-          )
-        : await createPaper(doc);
-      failedAutoSaveSnapshotRef.current = null;
-      // A pending image may have finished while the save was in flight.
-      setHistory(prev => {
-        const saved = { doc: res.document, issues: res.checks.issues };
-        return prev.present.doc === snapshot
-          ? { ...prev, present: saved }
-          : { ...prev, past: prev.past.map(item => item.doc === snapshot ? saved : item) };
-      });
-      setClean(res.document);
-      setIsPersisted(true);
-      setAutoSaved(silent);
-      if (!silent) setToastMsg(null);
-      return res.document;
-    } catch (err) {
-      if (silent) failedAutoSaveSnapshotRef.current = snapshot;
-      if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
-        setPendingAction(null);
-        setConflictCurrent(err.current);
-        setShowConflictDiff(false);
-      } else {
-        setStatusError(err instanceof Error ? err.message : "保存失败");
-      }
-      return null;
-    } finally {
-      setSaving(false);
-      setSilentSaving(false);
-    }
-  }, [clearAutoSaveTimer, doc, snapshot, isPersisted, saving, runtimeMode]);
-
-  // Gentle debounced autosave while editing (silent, paused on conflict/modals/error on same snapshot)
-  useEffect(() => {
-    if (!editing || !isDirty || saving || conflictCurrent || pendingAction || pendingPrint || p0BlockModal || !runtimeChecked) {
-      return;
-    }
-    if (failedAutoSaveSnapshotRef.current === snapshot) {
-      return;
-    }
-    const hasValidEdit =
-      isPersisted ||
-      doc.meta.title.trim().length > 0 ||
-      numbering.questionCount > 0 ||
-      doc.sections.length > 0;
-    if (!hasValidEdit) {
-      return;
-    }
-    clearAutoSaveTimer();
-    autoSaveTimerRef.current = window.setTimeout(() => {
-      autoSaveTimerRef.current = null;
-      void handleSave({ silent: true });
-    }, 1600);
-    return clearAutoSaveTimer;
-  }, [
-    editing,
-    isDirty,
-    saving,
-    conflictCurrent,
-    pendingAction,
-    pendingPrint,
-    p0BlockModal,
-    runtimeChecked,
-    isPersisted,
-    snapshot,
-    doc.meta.title,
-    doc.sections.length,
-    numbering.questionCount,
-    clearAutoSaveTimer,
-    handleSave,
-  ]);
-
-  // Ctrl+S / Cmd+S shortcut
-  useEffect(() => {
-    function handleSaveShortcut(e: KeyboardEvent) {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
-      const key = e.key.toLowerCase();
-      if (key === "s") e.preventDefault();
-      if (!editing || saving || document.querySelector(".modal-backdrop, dialog[open]")) return;
-      if (key === "s") return void handleSave();
-      if (key !== "z" && key !== "y") return;
-      if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
-          e.target.closest("textarea, input:not([type=checkbox]):not([type=file])"))) return;
-      e.preventDefault();
-      setHistory(prev => key === "y" || e.shiftKey ? redoHistory(prev) : undoHistory(prev));
-    }
-    window.addEventListener("keydown", handleSaveShortcut);
-    return () => window.removeEventListener("keydown", handleSaveShortcut);
-  }, [handleSave, saving,editing]);
-
-  function runWithDirtyGuard(action: (saved?: PaperDocument) => void) {
-    if (isDirty) {
-      setPendingAction(() => action);
-    } else {
-      action();
-    }
-  }
-
-  async function handleOpenPaper(paperId: string) {
-    setShowDraftMenu(false);
-    runWithDirtyGuard(async () => {
-      try {
-        if (runtimeMode === "offline") {
-          const local = await getLocalPaper(paperId);
-          if (!local) {
-            throw new Error("未找到本地离线草稿");
-          }
-          loadDocument(local.document as unknown as PaperDocument, []);
-          setIsPersisted(true);
-          setPdfUrl((prev) => {
-            revokePdfUrl(prev);
-            return null;
-          });
-          setStatusError(null);
-          showToast(`已打开「${local.title}」`);
-          return;
-        }
-        const res = await getPaper(paperId);
-        loadDocument(res.document, res.checks.issues);
-        setIsPersisted(true);
-        setPdfUrl((prev) => {
-          revokePdfUrl(prev);
-          return null;
-        });
-        setStatusError(null);
-        showToast(`已打开「${res.document.meta.title}」`);
-      } catch (err) {
-        setStatusError(err instanceof Error ? err.message : "打开试卷失败");
-      }
-    });
-  }
-
-  const refreshPaperList = useCallback(async () => {
-    try {
-      if (runtimeMode === "offline") {
-        const locals = await listLocalPapers();
-        setPaperList(
-          locals.map((item) => ({
-            id: item.id,
-            title: item.title,
-            subject_id: item.subject_id,
-            updated_at: item.updated_at,
-            revision: item.revision,
-          }))
-        );
-      } else {
-        setPaperList(await listPapers());
-      }
-    } catch {
-      setPaperList([]);
-    }
-  }, [runtimeMode]);
-
-  useEffect(() => {
-    if (!runtimeChecked) return;
-    void refreshPaperList();
-  }, [runtimeChecked, refreshPaperList]);
-
-  async function handleToggleDraftMenu() {
-    setShowRevisionMenu(false);
-    if (!showDraftMenu) {
-      await refreshPaperList();
-    }
-    setShowDraftMenu((v) => !v);
-  }
-
-  async function handleToggleRevisionMenu() {
-    setShowDraftMenu(false);
-    if (!isPersisted) return;
-    if (!showRevisionMenu) {
-      try {
-        const list = await listRevisions(doc.meta.id);
-        setRevisions(list);
-      } catch {
-        setRevisions([]);
-      }
-    }
-    setShowRevisionMenu((v) => !v);
-  }
-
-  async function handleRestoreRevision(rev: RevisionInfo) {
-    setShowRevisionMenu(false);
-    runWithDirtyGuard(async (saved = doc) => {
-      try {
-        const res = await restoreRevision(saved.meta.id, {
-          target_revision: rev.revision,
-          target_digest: rev.version_digest,
-          expected_revision: saved.meta.revision,
-          expected_digest: saved.meta.version_digest,
-        });
-        loadDocument(res.document, res.checks.issues);
-        setIsPersisted(true);
-        setPdfUrl((prev) => {
-          revokePdfUrl(prev);
-          return null;
-        });
-        showToast("已恢复所选历史稿");
-      } catch (err) {
-        if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
-          setPendingAction(null);
-          setConflictCurrent(err.current);
-          setShowConflictDiff(false);
-        } else {
-          setStatusError(err instanceof Error ? err.message : "恢复版本失败");
-        }
-      }
-    });
-  }
-
-  async function handleSaveAsCopy() {
-    if (!conflictCurrent) return;
-    const copyDoc: PaperDocument = {
-      ...doc,
-      meta: {
-        ...doc.meta,
-        id: `${doc.meta.id}_copy_${Date.now().toString(36)}`,
-        title: `${doc.meta.title}（副本）`,
-      },
-    };
-    try {
-      const res = await createPaper(copyDoc);
-      loadDocument(res.document, res.checks.issues);
-      setIsPersisted(true);
-      setPdfUrl((prev) => {
-        revokePdfUrl(prev);
-        return null;
-      });
-      setConflictCurrent(null);
-      setStatusError(null);
-      showToast("已另存为新副本");
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "另存副本失败");
-    }
-  }
-
-  async function handleExport(format: ExportFormat, skipInvalid = false, target = doc, allowUnready = false) {
-    let resolvedTarget = target;
-    if (resolvedTarget === doc && (!isPersisted || isDirty)) {
-      const saved = await handleSave({ silent: true });
-      if (!saved) return;
-      resolvedTarget = saved;
-    }
-    setExporting(format);
-    setStatusError(null);
-    try {
-      const { blob, filename, warnings } = await exportPaper(resolvedTarget.meta.id, {
-        revision: resolvedTarget.meta.revision,
-        version_digest: resolvedTarget.meta.version_digest,
-        audience,
-        print_profile: resolvedTarget.meta.print_profile,
-        format,
-        skip_invalid: skipInvalid,
-        allow_unready: allowUnready,
-        compact: compactLayout,
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      setPreflightModal(null);
-      setP0BlockModal(null);
-      const warningSuffix = warnings.length > 0 ? `（${warnings[0]}）` : "";
-      showToast(`已导出 ${format === "word" ? "Word" : "PDF"}：${filename}${warningSuffix}`);
-    } catch (err) {
-      if (err instanceof ApiError && err.error_code === "unready_questions_blocked") {
-        const mappedItems: P0BlockItem[] = (err.unready_items ?? []).map((u: UnreadyP0Item) => ({
-          questionId: u.question_id || "",
-          questionNo: typeof u.question_no === "number" ? u.question_no : null,
-          code: u.code || u.raw_code || "missing_diagram",
-          message: u.message || err.message,
-        }));
-        setP0BlockModal({
-          items: mappedItems.length > 0 ? mappedItems : p0UnreadyItems,
-          actionLabel: format === "word" ? "导出 Word" : "导出 PDF",
-          confirmStep: false,
-          run: (forceDraft) => void handleExport(format, skipInvalid, resolvedTarget, Boolean(forceDraft)),
-        });
-      } else if (err instanceof ApiError && err.error_code === "export_confirmation_required" && err.preflight) {
-        setPreflightModal({
-          format,
-          preflight: err.preflight,
-          message: err.message,
-          allowUnready,
-        });
-      } else if (err instanceof ApiError && err.error_code === "revision_conflict" && err.current) {
-        setPreflightModal(null);
-        setConflictCurrent(err.current);
-        setShowConflictDiff(false);
-      } else {
-        setStatusError(err instanceof Error ? err.message : "导出失败");
-      }
-    } finally {
-      setExporting(null);
-    }
-  }
-
   const totalQuestions = numbering.questionCount;
   const hasKnownSubject = SUBJECT_OPTIONS.some((s) => s.value === doc.meta.subject_id);
-
-  const bundleInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [draftSearch, setDraftSearch] = useState("");
-  const [draftSubjectFilter, setDraftSubjectFilter] = useState("all");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  const ensureUniqueLocalPaperId = async (): Promise<string> => {
-    for (let i = 0; i < 8; i++) {
-      const candidate = generateEntityId("paper").slice(0, 64);
-      const existing = await getLocalPaper(candidate);
-      if (!existing) return candidate;
-    }
-    return `paper_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`.slice(0, 64);
-  };
-
-  const filteredPaperList = paperList
-    .slice()
-    .sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""))
-    .filter((p) => {
-      if (draftSubjectFilter !== "all" && p.subject_id !== draftSubjectFilter) {
-        return false;
-      }
-      const q = draftSearch.trim().toLowerCase();
-      if (q && !(p.title || p.id).toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
-
-  const handleDuplicatePaper = async (paperId: string) => {
-    setShowDraftMenu(false);
-    runWithDirtyGuard(async () => {
-      try {
-        if (runtimeMode === "offline") {
-          const source = await getLocalPaper(paperId);
-          if (!source) throw new Error("未找到要复制的本地草稿");
-          const newId = await ensureUniqueLocalPaperId();
-          const clonedDoc: PaperDocument = {
-            ...(source.document as unknown as PaperDocument),
-            meta: {
-              ...source.document.meta,
-              id: newId,
-              title: `${source.title || "未命名试卷"}（副本）`,
-              revision: 1,
-              updated_at: new Date().toISOString(),
-            },
-          };
-          const saved = await saveLocalPaper(clonedDoc, 0);
-          await refreshPaperList();
-          loadDocument(saved.document as unknown as PaperDocument, []);
-          setIsPersisted(true);
-
-          setMobilePane("edit");
-          setPdfUrl((prev) => {
-            revokePdfUrl(prev);
-            return null;
-          });
-          showToast(`已复制并打开「${saved.title}」`);
-          return;
-        }
-        const source = await getPaper(paperId);
-        const newId = generateEntityId("paper").slice(0, 64);
-        const clonedDoc: PaperDocument = {
-          ...source.document,
-          meta: {
-            ...source.document.meta,
-            id: newId,
-            title: `${source.document.meta.title || "未命名试卷"}（副本）`,
-            revision: 1,
-            updated_at: new Date().toISOString(),
-          },
-        };
-        const created = await createPaper(clonedDoc);
-        await refreshPaperList();
-        loadDocument(created.document, created.checks.issues);
-        setIsPersisted(true);
-
-        setMobilePane("edit");
-        setPdfUrl((prev) => {
-          revokePdfUrl(prev);
-          return null;
-        });
-        showToast(`已复制并打开「${created.document.meta.title}」`);
-      } catch (err) {
-        setStatusError(err instanceof Error ? err.message : "复制副本失败");
-      }
-    });
-  };
-
-  const handleConfirmDeletePaper = async (paperId: string) => {
-    try {
-      await deleteLocalPaper(paperId);
-      setConfirmDeleteId(null);
-      await refreshPaperList();
-      if (isPersisted && doc.meta.id === paperId) {
-        loadDocument(createEmptyDraft(doc.meta.subject_id), []);
-        setIsPersisted(false);
-        setPdfUrl((prev) => {
-          revokePdfUrl(prev);
-          return null;
-        });
-      }
-      showToast("已删除本地草稿");
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "删除草稿失败");
-    }
-  };
-
-  const handleExportBundle = async () => {
-    if (!isPersisted || isDirty) {
-      setToastMsg("请先保存当前试卷再导出整卷备份文件");
-      return;
-    }
-    try {
-      if (runtimeMode === "offline") {
-        const { buildPaperBundle, collectReferencedAssetIds } = await import(
-          "../../../packages/paper-core/src/bundle"
-        );
-        const assets: Record<string, { bytes: Uint8Array; ext: string }> = {};
-        const ids = collectReferencedAssetIds(doc as any);
-        await Promise.all(
-          ids.map(async (id) => {
-            const local = await getLocalAsset(id);
-            if (local) {
-              assets[id] = { bytes: local.bytes, ext: local.ext };
-            }
-          })
-        );
-        const zipBytes = buildPaperBundle(doc as any, assets);
-        await saveOrShareFile(`${doc.meta.title || "paper"}.paper.zip`, zipBytes, "application/zip");
-        setToastMsg("已导出整卷备份文件");
-        return;
-      }
-      const res = await exportPaperBundle(doc.meta.id);
-      const url = URL.createObjectURL(res.blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = res.filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      setToastMsg("已导出整卷备份文件");
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "导出整卷备份文件失败");
-    }
-  };
-
-  const handleImportBundle = async (file: File) => {
-    try {
-      if (runtimeMode === "offline") {
-        const { parsePaperBundle } = await import("../../../packages/paper-core/src/bundle");
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const parsed = await parsePaperBundle(bytes);
-        await Promise.all(
-          Object.entries(parsed.assets).map(([assetId, asset]) =>
-            saveLocalAsset(assetId, asset.bytes, asset.ext)
-          )
-        );
-        const incomingId = parsed.document.meta.id;
-        const existing = incomingId ? await getLocalPaper(incomingId) : null;
-        let docToSave = parsed.document;
-        let conflictRenamed = false;
-        if (existing) {
-          const newId = await ensureUniqueLocalPaperId();
-          docToSave = {
-            ...parsed.document,
-            meta: {
-              ...parsed.document.meta,
-              id: newId,
-              title: `${parsed.document.meta.title || "未命名试卷"}（导入副本）`,
-              revision: 1,
-              updated_at: new Date().toISOString(),
-            },
-          };
-          conflictRenamed = true;
-        }
-        const saved = await saveLocalPaper(docToSave, conflictRenamed ? 0 : undefined);
-        await refreshPaperList();
-        loadDocument(saved.document as unknown as PaperDocument, []);
-        setIsPersisted(true);
-
-        setToastMsg(
-          conflictRenamed
-            ? `这份试卷已存在，已另存为「${saved.title}」`
-            : "已导入整卷备份文件"
-        );
-        return;
-      }
-      const res = await importPaperBundle(file);
-      await refreshPaperList();
-      loadDocument(res.document, res.checks);
-      setIsPersisted(true);
-
-      setToastMsg("已导入整卷备份文件");
-    } catch (err) {
-      setStatusError("无法打开整卷备份，请确认是 Paper 导出的完整备份文件。");
-    }
-  };
-
-  const handleOfflineMobileDocx = async () => {
-    try {
-      const [{ collectReferencedAssetIds }, { generateMobileDocx }] = await Promise.all([
-        import("../../../packages/paper-core/src/bundle"),
-        import("../../../packages/paper-core/src/ooxml"),
-      ]);
-      const assets: Record<string, { bytes: Uint8Array; ext?: string }> = {};
-      const missingAssetIds: string[] = [];
-      const ids = collectReferencedAssetIds(doc as any);
-      await Promise.all(
-        ids.map(async (id) => {
-          const local = await getLocalAsset(id);
-          if (local) {
-            assets[id] = { bytes: local.bytes, ext: local.ext };
-            return;
-          }
-          if (runtimeMode === "desktop") {
-            try {
-              const resp = await fetch(`/api/assets/${encodeURIComponent(id)}`);
-              if (resp.ok) {
-                const ct = resp.headers.get("content-type") || "";
-                const ext = ct.includes("jpeg") ? "jpg" : ct.includes("webp") ? "webp" : "png";
-                assets[id] = { bytes: new Uint8Array(await resp.arrayBuffer()), ext };
-                return;
-              }
-            } catch {
-              // Record missing asset below
-            }
-          }
-          missingAssetIds.push(id);
-        })
-      );
-      const snapshot = projectDocumentForAudience(doc as any, audience);
-      const docxBytes = generateMobileDocx(snapshot, assets);
-      await saveOrShareFile(
-        `${doc.meta.title || "paper"}-${audienceNames[audience]}.docx`,
-        docxBytes,
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-      );
-      if (missingAssetIds.length > 0) {
-        setToastMsg(
-          `已本地离线生成简排 Word (.docx)，注意：${missingAssetIds.length} 张图片尚未下载，未能嵌入（完整印刷排版请用桌面端）`
-        );
-      } else {
-        setToastMsg("已本地离线生成简排 Word (.docx)（完整印刷排版请用桌面端）");
-      }
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "离线生成 Word 失败");
-    }
-  };
-
-  const handleDesktopPrint = async () => {
-    if (printing || saving) return;
-    setPrinting(true);
-    setStatusError(null);
-    let tempUrl: string | null = null;
-    try {
-      let target = doc;
-      if (!isPersisted || isDirty) {
-        const saved = await handleSave({ silent: true });
-        if (!saved) return;
-        target = saved;
-      }
-      const targetProfileKey = `${target.meta.print_profile.preset}:${target.meta.print_profile.show_binding_line}`;
-      const canReuse = Boolean(
-        pdfUrl &&
-        !isDirty &&
-        isPersisted &&
-        target === doc &&
-        pdfCompact === compactLayout &&
-        pdfAudience === audience &&
-        pdfProfileKey === targetProfileKey
-      );
-      let printUrl = pdfUrl;
-      if (!canReuse || !printUrl) {
-        const blob = await previewPaperPdf(target.meta.id, {
-          revision: target.meta.revision,
-          version_digest: target.meta.version_digest,
-          audience,
-          print_profile: target.meta.print_profile,
-          compact: compactLayout,
-        });
-        tempUrl = URL.createObjectURL(blob);
-        printUrl = tempUrl;
-      }
-
-      printCleanupRef.current?.();
-      const iframe = document.createElement("iframe");
-      iframe.setAttribute("aria-hidden", "true");
-      iframe.style.position = "fixed";
-      iframe.style.right = "0";
-      iframe.style.bottom = "0";
-      iframe.style.width = "0";
-      iframe.style.height = "0";
-      iframe.style.border = "0";
-      let cleaned = false;
-      const urlToRevoke = tempUrl;
-      const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
-        window.clearTimeout(fallbackTimer);
-        iframe.remove();
-        if (urlToRevoke) {
-          URL.revokeObjectURL(urlToRevoke);
-        }
-        if (printCleanupRef.current === cleanup) {
-          printCleanupRef.current = null;
-        }
-      };
-      const fallbackTimer = window.setTimeout(cleanup, 60_000);
-      printCleanupRef.current = cleanup;
-      iframe.onload = () => {
-        try {
-          const win = iframe.contentWindow;
-          if (!win) {
-            cleanup();
-            setStatusError("无法打开打印对话框，请先下载 PDF 后打印");
-            return;
-          }
-          win.addEventListener("afterprint", cleanup, { once: true });
-          win.focus();
-          win.print();
-        } catch {
-          cleanup();
-          setStatusError("无法打开打印对话框，请先下载 PDF 后打印");
-        }
-      };
-      iframe.onerror = () => {
-        cleanup();
-        setStatusError("打印预览加载失败，请稍后重试或下载 PDF 后打印");
-      };
-      iframe.src = printUrl;
-      document.body.appendChild(iframe);
-      // Ownership of tempUrl moves to cleanup() once iframe is appended.
-      tempUrl = null;
-    } catch (err) {
-      if (tempUrl) URL.revokeObjectURL(tempUrl);
-      setStatusError(err instanceof Error ? err.message : "打印准备失败，请稍后重试或下载 PDF 后打印");
-    } finally {
-      setPrinting(false);
-    }
-  };
-
-  const handleOfflinePrintPdf = useCallback(() => {
-
-
-    setMobilePane("preview");
-    setPreviewMode("content");
-    void import("../mobilePdf").then((m) => m.triggerOfflinePrintPdf());
-  }, []);
-
-  const handleSyncResult = useCallback(
-    async (res: SyncRunResult) => {
-      if (res.pulledUpserts > 0 || res.pulledDeletes > 0 || res.conflictCopies.length > 0) {
-        await refreshPaperList();
-        if (runtimeMode === "offline" && isPersisted && !isDirty) {
-          const latest = await getLocalPaper(doc.meta.id);
-          if (
-            latest &&
-            (latest.revision !== doc.meta.revision ||
-              latest.document.meta.version_digest !== doc.meta.version_digest)
-          ) {
-            loadDocument(latest.document as unknown as PaperDocument, []);
-          }
-        }
-      }
-      if (showSyncDialog) {
-        setToastMsg(null);
-        setStatusError(null);
-      } else if (res.status === "conflict_kept_both") {
-        setToastMsg(res.message);
-      } else if (res.status === "revoked") {
-        setStatusError(res.message);
-      }
-    },
-    [
-      doc.meta.id,
-      doc.meta.revision,
-      doc.meta.version_digest,
-      isDirty,
-      isPersisted,
-      refreshPaperList,
-      runtimeMode,
-      showSyncDialog,
-    ]
-  );
-
-  useEffect(() => {
-    if (
-      !syncConfig ||
-      !syncConfig.serverUrl.trim() ||
-      !syncConfig.deviceToken.trim() ||
-      !syncConfig.autoSyncEnabled ||
-      syncConfig.revoked
-    ) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      void import("../syncClient").then(async ({ getDefaultSyncClient }) => {
-        const client = getDefaultSyncClient();
-        const res = await client.syncNow();
-        const nextCfg = await client.getConfig();
-        setSyncConfig(nextCfg);
-        await handleSyncResult(res);
-      });
-    }, 90_000);
-    return () => window.clearInterval(timer);
-  }, [syncConfig, handleSyncResult]);
 
   return (
     <RuntimeModeContext.Provider value={runtimeMode}>
@@ -1475,7 +396,7 @@ export function Workspace() {
       {(statusError || toastMsg) && <button className={`notice badge ${statusError ? "badge-error" : "badge-info"}`}
         onClick={() => { setStatusError(null); setToastMsg(null); }}>{statusError || toastMsg} ×</button>}
 
-      {!editing?<Start paper={screen==="add"?doc:undefined} variant={screen==="add"?variant:""} initial={screen} current={!isHome} subject={doc.meta.subject_id} profile={doc.meta.print_profile}
+      {screen !== "edit"?<Start paper={screen==="add"?doc:undefined} variant={screen==="add"?variant:""} initial={screen} current={!isHome} subject={doc.meta.subject_id} profile={doc.meta.print_profile}
         resume={isHome&&recovery?()=>{
           startBlank(recovery.meta.subject_id)
           handleDocChange(updateMeta(recovery,{title:recovery.meta.title+"（恢复副本）"}),[])
@@ -1583,7 +504,7 @@ export function Workspace() {
         <section
           className={`pane pane-right ${mobilePane !== "preview" ? "pane-hidden-mobile" : ""}`}
         >
-          <Preview compact={pdfCompact}
+          <Preview compact={compactLayout}
             doc={doc}
             isDirty={isDirty || !isPersisted}
             audience={audience}
@@ -1593,7 +514,7 @@ export function Workspace() {
             onProfileChange={handleProfileChange}
             onSaveAndRefreshPdf={() => void handleSave()}
             saving={saving}
-            pdfUrl={pdfUrl}
+            pdfUrl={previewKey === previewIdentity(doc, audience, compactLayout) ? pdfUrl : null}
             pdfLoading={pdfLoading}
             pdfError={pdfError}
           />
@@ -1602,10 +523,10 @@ export function Workspace() {
             offlineMode={runtimeMode === "offline"}
             compact={compactLayout}
             onCompactChange={runtimeMode === "offline" ? undefined : setCompactLayout}
-            onPrint={runtimeMode === "offline" ? undefined : () => beforePrint(() => void handleDesktopPrint(), "打印试卷")}
-            onExport={fmt => beforePrint((allowUnready)=>{
+            onPrint={runtimeMode === "offline" ? undefined : () => beforePrint(() => void handleExport("pdf", false, doc, undefined, true), "打印试卷")}
+            onExport={fmt => beforePrint(()=>{
               if(runtimeMode==="offline")return fmt==="word"?void handleOfflineMobileDocx():handleOfflinePrintPdf()
-              void handleExport(fmt, false, doc, Boolean(allowUnready))
+              void handleExport(fmt)
             }, fmt === "word" ? "导出 Word" : "导出 PDF")} />
         </section>
       </main></>}
@@ -1615,11 +536,11 @@ export function Workspace() {
           <div className="modal modal-p0-block" role="alertdialog" aria-modal="true" aria-label="P0 未就绪导出拦截">
             <div className="modal-header modal-header-p0">
               <span className="p0-red-dot" aria-hidden="true" />
-              <span>导出前 P0 阻断：存在 {p0BlockModal.items.length} 处未就绪项</span>
+              <span>印发前请核对以下 {p0BlockModal.items.length} 项</span>
             </div>
             <div className="modal-body">
               <p className="p0-lead">
-                当前试卷仍有未就绪题目，已拦截「{p0BlockModal.actionLabel}」。请先补齐题图、表格或修复选项冲突后再正式印发。
+                已暂停「{p0BlockModal.actionLabel}」。请核对以下问题，修正后再正式印发。
               </p>
               <ul className="p0-issue-list">
                 {p0BlockModal.items.map((item, idx) => (
@@ -1627,7 +548,7 @@ export function Workspace() {
                     <div className="p0-issue-main">
                       <span className="p0-issue-badge">{P0_REASON_LABELS[item.code] || "P0 未就绪"}</span>
                       <strong className="p0-issue-qno">
-                        {item.questionNo !== null ? `第 ${item.questionNo} 题` : "未就绪题"}
+                        {item.paper ? "整卷" : item.questionNo !== null ? `第 ${item.questionNo} 题` : "未就绪题"}
                       </strong>
                       <span className="p0-issue-msg">{item.message}</span>
                     </div>
@@ -1651,7 +572,7 @@ export function Workspace() {
                 <div className="p0-confirm-box" role="alert">
                   <strong>二次确认（强制草稿导出）：</strong>
                   <span>
-                    强制导出的文件包含上述未就绪题目（可能缺图/缺表/选项冲突），严禁直接用于正式考试印发，仅限内部核对草稿使用。确认继续吗？
+                    强制导出的文件包含上述未解决的问题，严禁直接用于正式考试印发，仅限内部核对草稿使用。确认继续吗？
                   </span>
                 </div>
               )}
@@ -1678,7 +599,7 @@ export function Workspace() {
                       if (firstId) jump(firstId);
                     }}
                   >
-                    返回修改 / 定位首题
+                    返回修改
                   </button>
                 </>
               ) : (
@@ -1883,7 +804,7 @@ export function Workspace() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => handleExport(preflightModal.format, true, doc, Boolean(preflightModal.allowUnready))}
+                onClick={() => handleExport(preflightModal.format, true, preflightModal.target, preflightModal.acknowledged, preflightModal.print)}
               >
                 确认跳过并导出
               </button>

@@ -128,7 +128,7 @@ def save_settings(
     """Validate and store encrypted AI settings exclusively under Paper data dir.
 
     Never modifies TutorOS config files. If api_key is blank, reuses the existing
-    Paper or TutorOS key so teachers can switch models/endpoints smoothly.
+    key only for the same service and endpoint.
     """
     api, llm = modules()
     providers = getattr(api, "PROVIDERS", {})
@@ -145,16 +145,6 @@ def save_settings(
     if not clean_model or any(ord(ch) < 33 or ord(ch) > 126 for ch in clean_model):
         raise ValueError("请填写有效的模型名称（不含空格或换行）。")
 
-    key = (api_key or "").strip()
-    if not key:
-        existing, _ = settings()
-        if existing and existing.api_key:
-            key = existing.api_key
-        else:
-            raise ValueError("请先填写 API Key。")
-    elif any(not 33 <= ord(ch) <= 126 for ch in key):
-        raise ValueError("API Key 格式有误，请复制完整的密钥。")
-
     # If user overrides a preset's base URL with a custom proxy/compatible host, mark as Custom
     # so provider-specific parameters (like DeepSeek thinking) are not sent unexpectedly.
     preset_url = (preset.get("base_url") or "").rstrip("/")
@@ -162,6 +152,17 @@ def save_settings(
     if prov != "Custom" and preset_url and clean_url.rstrip("/") != preset_url:
         if urlsplit(clean_url).hostname != urlsplit(preset_url).hostname:
             effective_provider = "Custom"
+
+    key = (api_key or "").strip()
+    if not key:
+        existing, _ = settings()
+        if not existing or not existing.api_key:
+            raise ValueError("请先填写 API Key。")
+        if existing.provider != effective_provider or api.normalize_base_url(existing.base_url) != clean_url:
+            raise ValueError("服务商或地址已变更，请重新输入该服务的访问码。")
+        key = existing.api_key
+    if any(not 33 <= ord(ch) <= 126 for ch in key):
+        raise ValueError("API Key 格式有误，请复制完整的密钥。")
 
     directory = default_data_dir()
     directory.mkdir(parents=True, exist_ok=True)

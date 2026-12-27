@@ -14,6 +14,7 @@ _OVERRIDES = {
     "chinese": dict(indent=2, numbered_paragraphs=True, writing_lines=24, solution_lines=3),
     "english": dict(indent=2, cloze_grid=True, writing_lines=12, solution_lines=3),
     "math": dict(equations=True, solution_lines=7, working=True),
+    "science": dict(equations=True, chemistry=True, solution_lines=6, working=True),
     "zj_science": dict(equations=True, chemistry=True, solution_lines=6, working=True),
     "chemistry": dict(equations=True, chemistry=True, working=True),
     "physics": dict(equations=True, working=True),
@@ -71,13 +72,27 @@ def extract_duration_minutes(text: str) -> int | None:
     src = str(text or "")
     if not src.strip():
         return None
+    kw = r"(?:限时|时长|用时|时间|考试时间|考试时长|建议时间|建议时长|建议用时|作答时间|答题时间|控制在)"
     for pat in (
-        r"(?:限时|时长|用时|时间|建议时间|建议用时|作答时间)\s*[:：]?\s*(\d{1,3})\s*(?:分钟|min(?:utes?)?)",
+        rf"{kw}\s*[:：]?\s*(\d{{1,2}})\s*(?:个)?小时\s*(\d{{1,2}})\s*(?:分钟|分)",
+        rf"{kw}\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:个)?小时(?!前|后)",
+        rf"{kw}\s*[:：]?\s*(\d{{1,3}})\s*(?:分钟|min(?:utes?)?)",
+        r"(\d{1,2})\s*(?:个)?小时\s*(\d{1,2})\s*(?:分钟|分)",
         r"(\d{1,3})\s*分钟",
+        r"(\d+(?:\.\d+)?)\s*(?:个)?小时(?!前|后)",
     ):
-        matches = {int(v) for v in re.findall(pat, src, re.I) if 1 <= int(v) <= 600}
-        if len(matches) == 1:
-            return next(iter(matches))
+        found: set[int] = set()
+        for m in re.finditer(pat, src, re.I):
+            if m.lastindex == 2:
+                val = int(m.group(1)) * 60 + int(m.group(2))
+            elif "小时" in pat:
+                val = round(float(m.group(1)) * 60)
+            else:
+                val = int(m.group(1))
+            if 1 <= val <= 600:
+                found.add(val)
+        if len(found) == 1:
+            return next(iter(found))
     return None
 
 
@@ -87,6 +102,7 @@ def _round_to_5(value: float) -> int:
 
 def estimate_recommended_minutes(doc: dict) -> tuple[int, int]:
     """Estimate a realistic (min_minutes, max_minutes) exam duration range from PaperDocument."""
+    from backend.response_layout import grid_for
     low = 0.0
     high = 0.0
     word_pat = re.compile(r"(\d{1,4})\s*(?:个?单词|词|words?|字)", re.I)
@@ -110,7 +126,13 @@ def estimate_recommended_minutes(doc: dict) -> tuple[int, int]:
                     pts = float(pts)
                 stem = str(q.get("stem") or "")
                 qtype = str(q.get("qtype") or sec_type).strip().lower()
-                if sec_type == "writing" or qtype == "writing":
+                grid = None if passage or grp.get("media") else grid_for(
+                    dict(q, points_value=pts), sec_type, f"{sec.get('title', '')} {sec.get('student_direction', '')}"
+                )
+                if grid:
+                    low += 0.25 if grid.columns > 2 else 1.5
+                    high += 0.6 if grid.columns > 2 else 3.0
+                elif sec_type == "writing" or qtype == "writing":
                     sizes = [int(v) for v in word_pat.findall(stem)]
                     wc = max(sizes) if sizes else 0
                     if wc >= 400:
@@ -176,10 +198,73 @@ def _parse_count(token):
     return None
 
 
+_EXPLICIT_GRID_ROW_COL_RE = re.compile(
+    r"每行\s*(\d{1,2})\s*格\s*[，,、；;\s]*(?:共|合计|计)?\s*(\d{1,2})\s*行"
+)
+_EXPLICIT_GRID_COL_ROW_RE = re.compile(
+    r"(?:共|合计|计)?\s*(\d{1,2})\s*行\s*[，,、；;\s]*每行\s*(\d{1,2})\s*格"
+)
+_EXPLICIT_GRID_MULT_RE = re.compile(
+    r"(\d{1,2})\s*[×xX*]\s*(\d{1,2})\s*(?:个)?(?:作文)?方?格"
+)
+_EXPLICIT_GRID_TOTAL_RE = re.compile(
+    r"(?:合计|总计|共)\s*(\d{2,4})\s*(?:个)?(?:作文)?方?格"
+)
+
+
+def parse_explicit_essay_grid(text: str) -> tuple[int, int] | None:
+    """Return (rows, cols) when text explicitly declares a writing grid specification."""
+    s = str(text or "")
+    if not s:
+        return None
+    m = _EXPLICIT_GRID_ROW_COL_RE.search(s)
+    if m:
+        cols, rows = int(m.group(1)), int(m.group(2))
+        if 1 <= cols <= 40 and 1 <= rows <= 60:
+            return rows, cols
+    m = _EXPLICIT_GRID_COL_ROW_RE.search(s)
+    if m:
+        rows, cols = int(m.group(1)), int(m.group(2))
+        if 1 <= cols <= 40 and 1 <= rows <= 60:
+            return rows, cols
+    m = _EXPLICIT_GRID_MULT_RE.search(s)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        if 1 <= a <= 40 and 1 <= b <= 60:
+            # Prefer ESSAY_COLUMNS (20) as column count when ambiguous.
+            if a == ESSAY_COLUMNS:
+                return b, a
+            if b == ESSAY_COLUMNS:
+                return a, b
+            return b, a
+    m = _EXPLICIT_GRID_TOTAL_RE.search(s)
+    if m:
+        total = int(m.group(1))
+        if 20 <= total <= 1200:
+            return max(1, min(60, ceil(total / ESSAY_COLUMNS))), ESSAY_COLUMNS
+    return None
+
+
+def essay_grid_spec(q, stem, profile, fallback_rows: int = ESSAY_ROWS) -> tuple[int, int]:
+    """Single source of truth for essay grid (rows, cols)."""
+    section_title = q.get("section_title") or "" if isinstance(q, dict) else ""
+    direction = q.get("student_direction") or "" if isinstance(q, dict) else ""
+    combined = f"{section_title}\n{direction}\n{stem}"
+    explicit = parse_explicit_essay_grid(stem) or parse_explicit_essay_grid(combined)
+    if explicit is not None:
+        return explicit
+    return max(1, min(60, int(fallback_rows or ESSAY_ROWS))), ESSAY_COLUMNS
+
+
 def _writing_lines(q, stem, profile):
     section_title = q.get("section_title") or ""
     direction = q.get("student_direction") or ""
     combined = f"{section_title}\n{direction}\n{stem}"
+    if profile.get("numbered_paragraphs"):
+        explicit_grid = parse_explicit_essay_grid(stem) or parse_explicit_essay_grid(combined)
+        if explicit_grid is not None:
+            exp_rows, _exp_cols = explicit_grid
+            return "essay_grid", exp_rows
     word_pat = r"(\d{1,4})\s*(个?单词|词|words?|字)"
     matches = re.findall(word_pat, stem, re.I) or re.findall(word_pat, combined, re.I)
     if matches:
@@ -342,16 +427,34 @@ def is_inline_blank_only_text(text: str) -> bool:
     return True
 
 
+def _single_reaction(q, profile):
+    """A single symbolic response needs writing room, even in a calculation section."""
+    stem = q.get("stem") or ""
+    payload = q.get("payload") or {}
+    return (profile.get("chemistry") and not (q.get("options") or payload.get("subparts") or payload.get("work_lines"))
+            and (q.get("points_value") or 0) <= 3 and len(stem) <= 55
+            and re.fullmatch(r"(?:请)?(?:写出|书写|写下|配平)[^，,；;。？\n]{0,36}化学方程式[。．：:]?", stem)
+            and not re.search(r"计算|解释|说明|分别|各|两|[二三四五六\d]个|过程|步骤|并|推导", stem))
+
+
 def needs_working_prefix(q: dict, kind: str, profile: dict, *, parts: list | None = None, part_text: str | None = None) -> bool:
     """Only emit '解：' working blocks for math/physics calculation/proof solutions, never pure fills or non-calc prompts."""
     if not profile.get("working"):
+        return False
+    if not parts and part_text is None and _single_reaction(q, profile):
         return False
     if kind not in ("solution", "calculation"):
         return False
     section_title = str(q.get("section_title") or "")
     if any(k in section_title for k in ("实验", "探究", "简答", "填空", "阅读", "材料")):
         return False
-    if profile.get("chemistry"):
+    if q.get("options") or re.search(r"看图列式|口算|竖式|脱式|配平|直接写(?:出)?得数", section_title):
+        return False
+    if (not parts and part_text is None
+            and re.match(r"^(?:化简|因式分解|配平|竖式|脱式)[：:]", (q.get("stem") or "").strip())
+            and not re.search("证明|求证|解释|推导|讨论|说明理由", q["stem"])):
+        return False
+    if profile.get("chemistry") or not re.search("解答|证明|应用|实际问题", section_title):
         # Integrated science / chemistry: only use '解：' when the prompt/part genuinely involves calculation/proof.
         if "计算" in section_title:
             return True
@@ -382,6 +485,8 @@ def answer_area(q, kind, profile):
         return style, min(60, count) if type(count) is int and count > 0 else default
     if kind == "writing":
         return _writing_lines(q, stem, profile)
+    if kind in ("solution", "calculation", "short_answer") and _single_reaction(q, profile):
+        return "lines", 2
     options = q.get("options") or []
     is_tf = is_true_false_question(q, kind)
     section_title = q.get("section_title") or ""
@@ -391,6 +496,16 @@ def answer_area(q, kind, profile):
         ans = "".join(str(a).strip() for a in (q.get("answers") or []))
         if not ans or (len(ans) == 1 and ans.upper() in "ABCDE"):
             return "none", 0
+    if kind in {"general", "solution", "calculation", "short_answer"} and not options:
+        if "看图列式" in section_title + stem and not payload.get("subparts"):
+            return "lines", 2
+        # Short arithmetic with an answer sentence needs room for the expression and reply.
+        if (profile.get("working") and not payload.get("work_lines")
+                and re.search("答语|写出算式", stem + (q.get("student_direction") or ""))
+                and not re.search("证明|求证|推导|讨论|方程|函数", stem)
+                and len(stem) <= 125):
+            count = len(payload.get("subparts") or [])
+            return "lines", max(3, 2 * count, min(5, ceil((q.get("points_value") or 0) / 2)))
     if kind in ("short_answer", "task_reading", "solution", "calculation"):
         parts = payload.get("subparts") or []
         if parts:
@@ -459,6 +574,8 @@ def answer_area(q, kind, profile):
                 min_rows = 4 if score >= 8 else 3
                 return "lines", (max(min_rows, min(5, len(parts) + 1)) if parts else min_rows)
             by_score = ceil(score * 0.7) if score > 0 else 3
+            if len(parts) >= 2 and score >= 12 and q.get("subject_id") in {"history", "social", "zj_social"}:
+                return "lines", min(12, ceil(score * 2 / 3))
             rows = max(3, min(8, max(by_score, len(parts) * 2))) if parts else max(3, min(6, by_score))
             return "lines", rows
     if kind == "translation" and not options and not is_tf and not (q.get("passage_body") and not stem.strip()):
@@ -502,7 +619,11 @@ def part_lines(parts, lines):
         (parts[i].get("points") or 1) * (1.5 if re.search("分析|论述|证明|解释", parts[i].get("text") or "") else 1)
         for i in open_indices
     ]
-    for _ in range(lines):
+    # Reserve space for every response before distributing by relative weight.
+    floor = min(2, lines // len(open_indices))
+    for i in open_indices:
+        counts[i] = floor
+    for _ in range(lines - sum(counts)):
         pos = max(range(len(open_indices)), key=lambda k: (counts[open_indices[k]] == 0, weights[k] / (1 + counts[open_indices[k]])))
         counts[open_indices[pos]] += 1
     return counts
@@ -517,13 +638,13 @@ def section_break(kind, first, profile, previous):
 def print_instruction(base, kind):
     rules = []
     if kind in {"choice", "reading"}:
-        rules.append("给足条件与设问，不拆到 parts。题干不直接给答案。逐项代回确认只有一个正确选项。每个选项独立，不用“以上皆是”等依赖顺序的选项。解析按内容说明理由，不引用选项字母。")
+        rules.append("给足条件与设问，不拆到 parts。题干不直接给答案。单选确认唯一最佳项，多选列全。每个选项独立，不用“以上皆是”等依赖顺序的选项。解析按内容说明理由，不引用选项字母。")
     if kind == "reading":
         rules.append("阅读理解设问中的前提、引用原话和人物动作须能在原文中准确定位，严禁编造原文不存在的“反复出现/多次提到”；“找出相关句子”类题目须说明唯一指向或教师卷容纳全部合理位置；开放题采分点兼顾正反合理表态。")
     if base == "english" and kind == "choice":
         rules.append("完整读回填好答案的句子，核对动词与修饰语、词性和比较范围。每题一空，排除同样成立的口语变体。")
     if base == "english" and kind in {"grammar", "cloze", "writing"}:
-        rules.append("按学段约束语法范围（如八年级不滥用过去完成时/过去将来时）；语法填空收紧上下文避免多解，确有可接受替代词须在教师卷明确列出；作文全部评分要求须写进学生卷题干，杜绝隐藏评分标准。")
+        rules.append("按已学范围命题。语法括号给词按需可多词，无提示一般一词，教师指定优先。完形代回上下文说明最优依据。")
     if kind == "fill":
         rules.append("每个作答位置用 ____ 标记，不用空格或答案代替空位。")
     if kind == "writing":
@@ -536,7 +657,7 @@ def print_instruction(base, kind):
     if base in {"physics", "chemistry", "zj_science"}:
         rules.append(r"量符号用数学斜体，单位、化学式元素用 \mathrm 正体，数字下标规范。计算题给足常数、方向、初始状态和单位，确保条件齐全、答案唯一。连接体题明确轻绳只能承受拉力不能推物块，受拉力的物块必须在牵引方向前方。实验写清预处理、控制变量、点数/段数一致与观测条件，结论不能超出证据。")
     if base == "math":
-        rules.append(r"分式写 \frac{分子}{分母}，根式写 \sqrt{}，方程组用 cases，变量与标准函数分开。注意标明定义域与取值范围，确保条件齐全、答案唯一。主观大题教师卷须提供分步/小问采分点拆分。")
+        rules.append(r"分式写 \frac{分子}{分母}，根式写 \sqrt{}，方程组用 cases，变量与标准函数分开。注意标明定义域与取值范围，先确认构型可行，按题意列全所有解。主观大题教师卷须提供分步/小问采分点拆分。")
     return "\n".join(rules)
 
 

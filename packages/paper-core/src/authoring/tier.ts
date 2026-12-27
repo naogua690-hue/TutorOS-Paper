@@ -15,7 +15,7 @@ const NO_TABLE_NEGATION_RE =
   /(?:无[须需](?:额外)?(?:配表|附表|列表|表格)|不需要(?:额外)?(?:配表|附表|表格)|不(?:用|必)?配表|不依赖(?:表格|附表))/;
 
 const MD_TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$/m;
-const MD_TABLE_ROW_RE = /^\s*\|[^|\n]+\|[^|\n]*$/gm;
+const MD_TABLE_ROW_RE = /^\s*\|[^|\n]+\|[^|\n]+(?:\|[^|\n]*)*$/gm;
 
 export function stemRequiresDiagram(text: string): boolean {
   const s = String(text || "");
@@ -31,7 +31,7 @@ export function stemRequiresTable(text: string): boolean {
 
 function mediaHasVisual(media?: MediaItem[]): boolean {
   if (!Array.isArray(media)) return false;
-  return media.some((m) => m && m.type === "image" && Boolean(m.asset_id));
+  return media.some((m) => m && m.type === "image" && Boolean(m.asset_id) && !(m.alt ?? "").trimStart().startsWith("【教师解析图】"));
 }
 
 function mediaHasTable(media?: MediaItem[]): boolean {
@@ -67,8 +67,7 @@ function textHasTablePayload(text: string): boolean {
 export function hasBoundDiagram(q: Question, grp: QuestionGroup): boolean {
   if (mediaHasVisual(q.media) || mediaHasVisual(grp.media)) return true;
   if (q.subparts.some((sp) => mediaHasVisual(sp.media))) return true;
-  const combined = `${q.stem || ""} ${grp.passage_body || ""}`;
-  return /<svg/i.test(combined);
+  return false;
 }
 
 export function hasBoundTable(q: Question, grp: QuestionGroup): boolean {

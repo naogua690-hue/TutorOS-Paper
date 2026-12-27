@@ -21,13 +21,26 @@ export function normalizeGrade(grade: string) {
 export function extractDurationMinutes(text: string): number | undefined {
   const src = String(text || "");
   if (!src.trim()) return undefined;
-  const patterns = [
-    /(?:限时|时长|用时|时间|建议时间|建议用时|作答时间)\s*[:：]?\s*(\d{1,3})\s*(?:分钟|min(?:utes?)?)/gi,
-    /(\d{1,3})\s*分钟/g,
+  const kw = "(?:限时|时长|用时|时间|考试时间|考试时长|建议时间|建议时长|建议用时|作答时间|答题时间|控制在)";
+  const patterns: Array<{ re: RegExp; kind: "hm" | "h" | "m" }> = [
+    { re: new RegExp(`${kw}\\s*[:：]?\\s*(\\d{1,2})\\s*(?:个)?小时\\s*(\\d{1,2})\\s*(?:分钟|分)`, "gi"), kind: "hm" },
+    { re: new RegExp(`${kw}\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(?:个)?小时(?!前|后)`, "gi"), kind: "h" },
+    { re: new RegExp(`${kw}\\s*[:：]?\\s*(\\d{1,3})\\s*(?:分钟|min(?:utes?)?)`, "gi"), kind: "m" },
+    { re: /(\d{1,2})\s*(?:个)?小时\s*(\d{1,2})\s*(?:分钟|分)/gi, kind: "hm" },
+    { re: /(\d{1,3})\s*分钟/g, kind: "m" },
+    { re: /(\d+(?:\.\d+)?)\s*(?:个)?小时(?!前|后)/gi, kind: "h" },
   ];
-  for (const pat of patterns) {
-    const matches = [...src.matchAll(pat)].map((m) => Number(m[1])).filter((n) => Number.isInteger(n) && n >= 1 && n <= 600);
-    const unique = new Set(matches);
+  for (const { re, kind } of patterns) {
+    const unique = new Set<number>();
+    for (const m of src.matchAll(re)) {
+      const val =
+        kind === "hm"
+          ? Number(m[1]) * 60 + Number(m[2])
+          : kind === "h"
+            ? Math.round(Number(m[1]) * 60)
+            : Number(m[1]);
+      if (Number.isInteger(val) && val >= 1 && val <= 600) unique.add(val);
+    }
     if (unique.size === 1) return [...unique][0];
   }
   return undefined;

@@ -5,6 +5,7 @@ export const ZHEJIANG_CHINESE_BLUEPRINTS: RegionSpecV2[] = [
     id: "zhejiang.chinese.zhongkao_standard",
     name: "浙江初中语文综合模拟卷（120分标准结构）",
     region: "浙江",
+    stage: "junior",
     subjectId: "chinese",
     examType: "期末/中考模拟",
     applicableYear: "2025-2026",
