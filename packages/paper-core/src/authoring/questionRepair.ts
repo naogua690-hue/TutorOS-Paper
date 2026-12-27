@@ -120,7 +120,9 @@ export function repairPrompt(task: Repair, note: string, api: boolean) {
     [task.subject,task.grade,section.title,section.section_type,"第"+no+"题",points === null?"分值未设":points+"分"].filter(Boolean).join(" · "),
     teacher ? "仅补改指定教师字段，不改题面、材料、选项和分值。" :
       "只换这一道独立题。保持题型、分值、难度与考点，使用新情境。独立解答新题，不沿用旧答案。",
-    "只返回："+fields.map(k=>fieldLabels[k]).join("、")+"。",
+    api
+      ? "仅输出一个顶层 JSON 对象，键名必须且只能为：" + fields.join("、") + "（分别对应" + fields.map(k=>fieldLabels[k]).join("、") + "），不要嵌套 patch 或使用中文键名。"
+      : "只返回："+fields.map(k=>fieldLabels[k]).join("、")+"。",
     "先独立核算，确保题面可答。若有多组合理对照、立场或等价解，请在答案中给出可接受条件，不把示例当唯一答案。评分只覆盖设问，分项合计须与题分一致，互斥档次不累加。",
     ...subjectChecks(task.subject, [section.title, section.section_type, q.qtype, q.stem, section.student_direction,
       group.passage_body, ...partPrompts, note].join("\n"), teacher),

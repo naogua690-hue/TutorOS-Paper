@@ -10,6 +10,36 @@ FIELD_TYPES = {
     "explanation": "解析字符串，写清依据与推导",
     "rubric": "评分字符串数组，每项一条，写明分值，分档互斥",
 }
+_FIELD_ALIASES = {
+    "题干": "stem",
+    "题目": "stem",
+    "新题干": "stem",
+    "选项": "options",
+    "答案": "answers",
+    "参考答案": "answers",
+    "参考范文": "answers",
+    "范文": "answers",
+    "解析": "explanation",
+    "答案解析": "explanation",
+    "评分要点": "rubric",
+    "评分标准": "rubric",
+    "评分细则": "rubric",
+}
+
+
+def _normalize_repair_dict(raw):
+    if not isinstance(raw, dict):
+        return None
+    data = raw["patch"] if set(raw) == {"patch"} and isinstance(raw["patch"], dict) else raw
+    out = {}
+    for k, v in data.items():
+        if not isinstance(k, str):
+            return None
+        mapped = _FIELD_ALIASES.get(k.strip(), k.strip())
+        if mapped in out:
+            return None
+        out[mapped] = v
+    return out
 
 
 def repair_system(fields):
@@ -35,8 +65,20 @@ def repair_reply(reply, fields):
         data = parse_strict_json(reply.content)
     except SchemaValidationError:
         raise HTTPException(502, "局修结果不是完整、无重复字段的 JSON。") from None
-    if not isinstance(data, dict) or set(data) != set(fields):
-        raise HTTPException(502, "回复漏掉了所需内容或尝试修改未选字段。原题未改动。")
+    data = _normalize_repair_dict(data)
+    expected = set(fields)
+    if not isinstance(data, dict) or set(data) != expected:
+        missing = sorted(expected - set(data or {}))
+        extra = sorted(set(data or {}) - expected)
+        detail = "回复漏掉了所需内容或尝试修改未选字段。原题未改动。"
+        if missing or extra:
+            parts = []
+            if missing:
+                parts.append("缺少：" + ",".join(missing))
+            if extra:
+                parts.append("多余：" + ",".join(extra))
+            detail += f"（{'；'.join(parts)}）"
+        raise HTTPException(502, detail)
     for key, value in data.items():
         items = [value] if key in ("stem", "explanation") else value
         if not isinstance(items, list) or not items or not all(isinstance(v, str) and v.strip() for v in items):

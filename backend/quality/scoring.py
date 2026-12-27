@@ -29,6 +29,23 @@ _AWARD_CLAUSE_RE = re.compile(
     rf"(?:答(?:出|对|到)|写出|列出|列式|写对|算对|正确|完整|给|计|赋|记|(?<![获赢未不少])得)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
 )
 _ALT_CAP_HINT_RE = re.compile(r"任意|任选|任答|最多|至多|最高|封顶|上限|其中[一二两三四五六七八九十\d]+(?:要点|[点条句处个项方面])")
+_INLINE_ALT_AWARD_RE = re.compile(
+    rf"[；;，,。]\s*(?:(?:若|如果|或(?:者)?|如)[^；;。]*?(?:也|亦|同样|均|都)?(?:可?得|给|计)|[^；;。]*?(?:也|亦|同样)(?:可?得|给|计))\s*\d+(?:\.\d+)?\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+)
+_ADDITIVE_AWARD_RE = re.compile(r"(?:再|另|加|额外)(?:可?得|给|计)")
+_WHOLE_QUESTION_TOTAL_RE = re.compile(
+    rf"(?:总计|总分(?:为)?|满分(?:为)?|本题(?:共|满)?|该题(?:共|满)?)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}"
+)
+
+
+def _mask_inline_alt_awards(text: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        seg = match.group(0)
+        if _ADDITIVE_AWARD_RE.search(seg):
+            return seg
+        return " " * len(seg)
+
+    return _INLINE_ALT_AWARD_RE.sub(_repl, text)
 _STEM_SCORING_PROBLEM_RE = re.compile(r"(?:答对|答错|投中|投篮|比赛|得分|胜一?场|负一?场|平一?场).{0,10}\d+(?:\.\d+)?\s*分")
 _RUBRIC_ITEM_SCORE_RE = re.compile(
     rf"(?:[（(\[【:：]\s*(?:[^）)\]】；;]*[，,]\s*)?(?:可?得|给|计|占)?\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[）)\]】]?$|(?:^|[,，；;\s])(?:可?得|给|计|共)\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}|(?<![获赢未不少])得\s*(\d+(?:\.\d+)?)\s*分{_SCORE_UNIT_EXCLUDE_FOLLOW}\s*[。；;]?$)"
@@ -91,7 +108,7 @@ _NESTED_SUBPART_HEAD_RE = re.compile(
 def _extract_step_scores(text: str, *, allow_bare_award: bool) -> tuple[list[Decimal], list[Decimal], list[Decimal]]:
     """Return (explicit_totals, caps, step_scores) from one text field without double-counting."""
     # P2-05: mask parent subpart header totals ("第（1）问6分：...") when child step points follow, avoiding 6+2+4=12 double-count.
-    cleaned = _NESTED_SUBPART_HEAD_RE.sub(" ", text)
+    cleaned = _mask_inline_alt_awards(_NESTED_SUBPART_HEAD_RE.sub(" ", text))
     masked, explicit_totals = _mask_spans(cleaned, _EXPLICIT_TOTAL_RE)
     masked, caps = _mask_spans(masked, _CAP_AWARD_RE)
     masked, _ = _mask_spans(masked, _UNIT_SCORE_RE)
@@ -222,13 +239,28 @@ def _check_scoring_text_consistency(
             rub_item_effective_count += 1
             rub_item_effective_sum += val
             continue
-        masked, totals = _mask_spans(item, _EXPLICIT_TOTAL_RE)
+        cleaned_item = _mask_inline_alt_awards(item)
+        masked, totals = _mask_spans(cleaned_item, _EXPLICIT_TOTAL_RE)
         masked, caps = _mask_spans(masked, _CAP_AWARD_RE)
         masked, _ = _mask_spans(masked, _UNIT_SCORE_RE)
         masked, _ = _mask_spans(masked, _DEDUCT_SCORE_RE)
+        _, scores = _mask_spans(masked, _RUBRIC_ITEM_SCORE_RE)
+        if (
+            len(rubric_items) >= 2
+            and len(totals) == 1
+            and totals[0] < expected
+            and not _WHOLE_QUESTION_TOTAL_RE.search(cleaned_item)
+            and (not scores or sum(scores, Decimal("0")) == totals[0])
+        ):
+            val = totals[0]
+            rub_caps.extend(caps)
+            rub_tagged_count += 1
+            rub_item_scores.append(val)
+            rub_item_effective_count += 1
+            rub_item_effective_sum += val + sum(caps, Decimal("0"))
+            continue
         rub_totals.extend(totals)
         rub_caps.extend(caps)
-        _, scores = _mask_spans(masked, _RUBRIC_ITEM_SCORE_RE)
         if scores:
             rub_tagged_count += 1
             rub_item_scores.extend(scores)

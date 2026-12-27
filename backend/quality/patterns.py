@@ -19,7 +19,7 @@ _KNOWN_TEX_COMMANDS = {
     "begin", "end", "cases", "matrix", "pmatrix", "bmatrix", "aligned",
     "rightarrow", "leftarrow", "leftrightarrow", "Rightarrow", "Leftarrow", "Leftrightarrow",
     "uparrow", "downarrow", "to", "implies", "iff", "Longrightarrow", "Longleftarrow", "Longleftrightarrow",
-    "xrightarrow", "xleftarrow",
+    "xrightarrow", "xleftarrow", "xlongequal",
     "rightleftharpoons", "longrightarrow", "in", "notin", "subset", "subseteq", "cup", "cap",
     "emptyset", "varnothing", "forall", "exists", "because", "therefore", "dots", "cdots", "ldots",
     "quad", "qquad", ",", ";", ":", "!", " ", "{", "}", "%", "$", "&", "#", "_", "\\",
@@ -52,7 +52,7 @@ _PINYIN_SAME_STEM_RE = re.compile(r"读音.{0,6}(?:完全)?(?:相同|一致|一�
 _BRACKET_PINYIN_RE = re.compile(r"[（(]\s*([a-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]+)\s*[)）]", re.I)
 _DICTATION_HINT_RE = re.compile(r"默写|补写|名句|诗句|上句|下句|古诗文|填句|填入.{0,4}句")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
-_EQ_HINT_RE = re.compile(r"[=＝→⟶⇌]|->|\\rightarrow|\\xrightarrow|\\rightleftharpoons")
+_EQ_HINT_RE = re.compile(r"[=＝→⟶⇌]|->|\\rightarrow|\\xrightarrow|\\xlongequal|\\rightleftharpoons")
 _GENERIC_STOP_ANSWERS = {
     "正确", "错误", "对", "错", "是", "否", "true", "false", "t", "f",
     "以上都是", "以上均正确", "以上说法均正确", "都不正确", "无", "略",

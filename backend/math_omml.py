@@ -171,14 +171,15 @@ class _Formula:
                              lambda m: m[0] if m[0].startswith("\\") else r"\mathrm{" + m[0] + "}", formula)
             formula = formula.replace("<=>", r"\rightleftharpoons ").replace("->", r"\rightarrow ")
             return _element("box", _element("e", *_Formula(formula).sequence(depth=depth + 1)))
-        if token in (r"\xrightarrow", r"\xleftarrow"):
+        if token in (r"\xrightarrow", r"\xleftarrow", r"\xlongequal"):
             below = []
             if self.token == "[":
                 self.take()
                 below = self.sequence("]", depth + 1)
                 self.take("]")
             above = self.group(depth + 1)
-            arrow = _element("e", _text("⟶" if token == r"\xrightarrow" else "⟵"))
+            glyph = "⟶" if token == r"\xrightarrow" else ("⟵" if token == r"\xleftarrow" else "═")
+            arrow = _element("e", _text(glyph))
             if below:
                 return _element("sSubSup", arrow, _element("sub", *below), _element("sup", *above))
             return _element("sSup", arrow, _element("sup", *above))

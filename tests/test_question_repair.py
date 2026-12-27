@@ -132,3 +132,108 @@ def test_truncated_or_unauthorized_fields(bridge):
     assert client.post("/api/ai/repair", headers=HEADERS,
                        json={"prompt":"test","fields":["answers"]}).status_code == 502
     assert len(calls) == 1
+
+
+def test_p1_2_repair_normalizes_chinese_and_patch_wrapper_but_rejects_extra(bridge):
+    client, calls, reply = bridge
+    reply.finish_reason = "stop"
+    reply.content = (
+        '{"题干":"以《走廊里的掌声》为题写一篇记叙文。","答案":["参考范文正文"],'
+        '"解析":"结合细节评析。","评分要点":["内容完整6分","细节生动6分","结构清晰4分","语言通顺4分"]}'
+    )
+    res = client.post(
+        "/api/ai/repair",
+        headers=HEADERS,
+        json={"prompt": "test", "fields": ["stem", "answers", "explanation", "rubric"]},
+    )
+    assert res.status_code == 200
+    assert set(res.json()["patch"]) == {"stem", "answers", "explanation", "rubric"}
+
+    reply.content = '{"patch":{"answers":["答法一"],"explanation":"解析一"}}'
+    res2 = client.post(
+        "/api/ai/repair",
+        headers=HEADERS,
+        json={"prompt": "test", "fields": ["answers", "explanation"]},
+    )
+    assert res2.status_code == 200
+    assert res2.json()["patch"] == {"answers": ["答法一"], "explanation": "解析一"}
+
+    # Extra unrequested field (e.g. score/points or unrequested stem) MUST still be rejected with 502.
+    reply.content = '{"答案":["A"],"解析":"B","分值":"10"}'
+    res3 = client.post(
+        "/api/ai/repair",
+        headers=HEADERS,
+        json={"prompt": "test", "fields": ["answers", "explanation"]},
+    )
+    assert res3.status_code == 502
+    assert "多余" in res3.json()["detail"]
+
+
+def test_p1_1_and_p1_3_scoring_inline_alternative_and_item_subtotals():
+    from decimal import Decimal
+    from backend.quality.scoring import _check_scoring_text_consistency
+
+    # P1-1: B1 inline mutually-exclusive alternative award ("若答……也可得1分") must not double-count
+    b1_rubric = [
+        "答“不同意”得1分；若答“同意”并说明合理理由，也可得1分。",
+        "结合表中控制变量说明理由得1分。",
+        "指出实验结论适用范围得1分。",
+    ]
+    assert _check_scoring_text_consistency(
+        expected=Decimal("3"), stem="判断是否正确", answers=["不同意"], explanation="", rubric=b1_rubric
+    ) is None
+
+    # Additive phrasing ("再得1分") must still accumulate
+    additive_rubric = [
+        "答出结论，得1分；若写出化学方程式，再得1分。",
+        "说明理由得1分。",
+    ]
+    assert _check_scoring_text_consistency(
+        expected=Decimal("3"), stem="分析实验", answers=["结论"], explanation="", rubric=additive_rubric
+    ) is None
+
+    # P1-3: C Q8 mixed "共2分" + "得1分" item subtotals (2+1+2+1=6) must not trigger false mismatch
+    c_q8_rubric = [
+        "(1) 写出正确化学方程式，共2分。",
+        "(2) 指出实验现象得1分。",
+        "(3) 解释原因并说明控制变量，共2分。",
+        "(4) 写出结论得1分。",
+    ]
+    assert _check_scoring_text_consistency(
+        expected=Decimal("6"), stem="实验探究", answers=["略"], explanation="", rubric=c_q8_rubric
+    ) is None
+
+    # Negative: real sum mismatch (2+1+2+2=7 != 6) must still be caught
+    bad_q8_rubric = [
+        "(1) 写出正确化学方程式，共2分。",
+        "(2) 指出实验现象得1分。",
+        "(3) 解释原因，共2分。",
+        "(4) 写出结论得2分。",
+    ]
+    assert _check_scoring_text_consistency(
+        expected=Decimal("6"), stem="实验探究", answers=["略"], explanation="", rubric=bad_q8_rubric
+    ) is not None
+
+    # Negative: wrong whole-question total ("本题共4分" on a 6-pt question) must still be caught
+    bad_whole = ["本题共4分。", "(1) 得2分。", "(2) 得2分。"]
+    assert _check_scoring_text_consistency(
+        expected=Decimal("6"), stem="实验探究", answers=["略"], explanation="", rubric=bad_whole
+    ) is not None
+
+
+def test_p1_4_chemistry_xlongequal_supported_across_check_omml_and_typst():
+    from backend.quality.math_syntax import check_math_syntax
+    from backend.math_omml import equation
+    from tutoros_typst.compiler.escaper import compile_math
+
+    expr = r"2\mathrm{H}_2 + \mathrm{O}_2 \xlongequal{\text{点燃}} 2\mathrm{H}_2\mathrm{O}"
+    assert check_math_syntax(f"${expr}$") == []
+    omml = equation(expr)
+    assert omml is not None
+    typst_out = compile_math(expr, "latex")
+    assert "xlongequal" not in typst_out
+    assert "stretch" in typst_out or "=" in typst_out
+
+    expr_heat = r"2\mathrm{KMnO}_4 \xlongequal{\triangle} \mathrm{K}_2\mathrm{MnO}_4 + \mathrm{MnO}_2 + \mathrm{O}_2\uparrow"
+    assert check_math_syntax(f"${expr_heat}$") == []
+    assert "xlongequal" not in compile_math(expr_heat, "latex")

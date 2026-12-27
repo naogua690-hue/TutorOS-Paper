@@ -20,6 +20,7 @@ def _norm_leak_text(text: str) -> str:
     t = str(text or "").strip().lower()
     t = re.sub(r"\\(?:mathrm|ce|text|mathbf|mathit|mathbb)\{([^}]*)\}", r"\1", t)
     t = re.sub(r"\\(?:xrightarrow|xleftarrow)(?:\[[^\]]*\])?\{[^}]*\}", "→", t)
+    t = re.sub(r"\\xlongequal(?:\[[^\]]*\])?\{[^}]*\}", "=", t)
     t = re.sub(r"\\(?:rightarrow|longrightarrow|to)\b", "→", t)
     t = re.sub(r"\\rightleftharpoons\b", "⇌", t)
     t = re.sub(r"\\(?:uparrow|downarrow)\b", "", t)
